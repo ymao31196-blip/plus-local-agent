@@ -1,4 +1,5 @@
-"""CHAGENT dynamic route hints (additive, no MCP schema changes)."""
+"""CHAGENT dynamic route hints for component-first discovery."""
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -117,32 +118,44 @@ def test_server_search_adds_hot_route_without_new_tool_arguments(monkeypatch, tm
     register(registry, "wps-office", "wps_ppt_add_slide")
     register(registry, "office-enhancement", "pptx_overlay")
     register(registry, "drawio-official-mcp", "open_drawio_xml")
+    from capabilities.capability_broker import CapabilityBroker
+    from capabilities.core_capabilities import register_core_transaction_capabilities
+    from mcp_runtime.mcp_client_manager import MCPClientManager
+    broker = CapabilityBroker(registry, MCPClientManager(registry))
+    register_core_transaction_capabilities(registry, broker, server.TRANSACTION_STORE)
     monkeypatch.setattr(server, "CAPABILITY_REGISTRY", registry)
+    monkeypatch.setattr(server, "CAPABILITY_BROKER", broker)
+
+    def search(query):
+        return asyncio.run(server.capability_search(query))
     monkeypatch.setenv("PLA_DATA_ROOT", str(tmp_path))
     # No override yet: read source default from the repository.
-    default = server.capability_search("制作PPT")
+    default = search("制作PPT")
+    assert any(x["component_id"] == "office.ppt" for x in default["components"])
+    assert all(not p["candidate_capabilities"] for p in default["routing_advice"]["providers"])
     assert default["routing_advice"]["preferred_provider"] == "office"
     assert default["routing_advice"]["rule_id"] == "office-routine"
     assert default["routing_advice"]["source"] == "CHAGENT.md"
     assert "capability_search" in server.mcp.instructions
     assert "routing_advice" in server.mcp.instructions
     assert len(server.mcp.instructions) <= 512
-    assert server.capability_search("基于PPT模板制作汇报")["routing_advice"]["rule_id"] == "office-precision"
-    draw = server.capability_search("用draw.io绘制架构图")["routing_advice"]
+    assert search("基于PPT模板制作汇报")["routing_advice"]["rule_id"] == "office-precision"
+    draw = search("用draw.io绘制架构图")["routing_advice"]
     assert draw["rule_id"] == "drawio-explicit"
     assert draw["preferred_provider"] == "drawio-official-mcp"
-    assert server.capability_search("绘制技术路线图")["routing_advice"]["rule_id"] == "drawio-diagram"
-    assert server.capability_search("在PPT绘制流程图")["routing_advice"]["preferred_provider"] == "office"
-    assert server.capability_search("论文润色")["routing_advice"]["rule_id"] == "skill-workflow"
+    assert search("绘制技术路线图")["routing_advice"]["rule_id"] == "drawio-diagram"
+    assert search("在PPT绘制流程图")["routing_advice"]["preferred_provider"] == "office"
+    assert search("论文润色")["routing_advice"]["rule_id"] == "skill-workflow"
 
     override = tmp_path / "config" / "CHAGENT.md"
     override.parent.mkdir()
     override.write_text(DEFAULT.replace('"wps-office", "office-enhancement"',
                                         '"office-enhancement", "wps-office"'),
                         encoding="utf-8")
-    revised = server.capability_search("制作PPT")
+    revised = search("制作PPT")
     assert revised["routing_advice"]["preferred_provider"] == "office-enhancement"
     assert revised["routing_advice"]["revision"] != default["routing_advice"]["revision"]
-    assert set(("query", "provider_id", "capabilities",
+    assert set(("query", "components", "registry_revision", "skill_discovery",
                 "match_count", "returned_count", "truncated")) <= set(revised)
+    assert "capabilities" not in revised
 

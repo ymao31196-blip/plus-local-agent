@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "core",
+  "components": [
+    {
+      "id": "files",
+      "title": "Local files and text",
+      "description": "List, search, read, write, copy, move and edit local files; bounded multi-file glob reads, UTF-16 inspection and binary metadata/hash verification.",
+      "aliases": [
+        "file",
+        "files",
+        "folder",
+        "directory",
+        "text",
+        "path",
+        "文件",
+        "目录",
+        "路径",
+        "文本",
+        "源码",
+        "代码文件",
+        "重命名",
+        "压缩",
+        "解压"
+      ],
+      "capability_prefixes": [
+        "file_",
+        "list_directory",
+        "read_text",
+        "read_paths",
+        "write_text",
+        "replace_text",
+        "search_text",
+        "extract_document_text",
+        "apply_patch",
+        "apply_changeset"
+      ],
+      "use_cases": [
+        "搜索和读取本地文件",
+        "一次读取多个源码文件及各自指定的行范围",
+        "按通配符读取源码，检查二进制构建产物SHA-256及UTF-16文本",
+        "创建、编辑、复制和整理文件",
+        "检索项目源码与文档",
+        "Create and edit source files, README files and Markdown documents"
+      ],
+      "examples": [
+        "搜索项目源码中的函数定义",
+        "修改指定文本文件并保存",
+        "Edit a GitHub README and repair its inline and block math formatting",
+        "修改README中的行内公式和块公式",
+        "从PDF指定页面提取正文并保存为文本文件"
+      ],
+      "tags": [
+        "file",
+        "files",
+        "folder",
+        "directory",
+        "本地文件"
+      ],
+      "default": false
+    },
+    {
+      "id": "git",
+      "title": "Git repository operations",
+      "description": "Inspect and modify repositories using governed Git operations.",
+      "aliases": [
+        "git",
+        "repository",
+        "commit",
+        "diff",
+        "branch",
+        "仓库",
+        "提交",
+        "版本控制",
+        "分支",
+        "推送"
+      ],
+      "capability_prefixes": [
+        "git_"
+      ],
+      "use_cases": [
+        "查看仓库状态、历史和差异",
+        "执行受控暂存、提交和推送"
+      ],
+      "examples": [
+        "查看Git工作区未提交修改",
+        "比较README与上一次提交"
+      ],
+      "tags": [
+        "git",
+        "repository",
+        "version-control"
+      ],
+      "default": false
+    },
+    {
+      "id": "workspace",
+      "title": "Workspace and index",
+      "description": "Manage workspace roots and search workspace indexes.",
+      "aliases": [
+        "workspace",
+        "index",
+        "工作区",
+        "索引",
+        "项目检索"
+      ],
+      "capability_prefixes": [
+        "workspace_"
+      ],
+      "use_cases": [
+        "建立和刷新项目工作区索引",
+        "在授权目录中搜索文档内容",
+        "Locate source files, charts and reports through a project index"
+      ],
+      "examples": [
+        "为项目目录建立Markdown索引",
+        "搜索工作区中的风场细化资料",
+        "Find the source file corresponding to a previously generated chart",
+        "从之前生成的报告中定位图表对应的源文件"
+      ],
+      "tags": [
+        "workspace",
+        "index",
+        "project-search"
+      ],
+      "default": false
+    },
+    {
+      "id": "transactions",
+      "title": "Transactions and project governance",
+      "description": "Manage durable transactions and project acceptance.",
+      "aliases": [
+        "transaction",
+        "project",
+        "acceptance",
+        "事务",
+        "项目状态",
+        "验收",
+        "回滚",
+        "多文件修改"
+      ],
+      "capability_prefixes": [
+        "transaction_",
+        "project_"
+      ],
+      "use_cases": [
+        "查看持久化事务状态",
+        "记录项目决策、证据和验收结果",
+        "管理受控多文件修改事务"
+      ],
+      "examples": [
+        "查询多文件修改事务状态",
+        "记录项目验收检查结果"
+      ],
+      "tags": [
+        "transaction",
+        "governance",
+        "acceptance"
+      ],
+      "default": false
+    },
+    {
+      "id": "network",
+      "title": "Network operations",
+      "description": "Perform controlled HTTPS downloads and network diagnostics.",
+      "aliases": [
+        "http",
+        "https",
+        "download",
+        "dns",
+        "tcp",
+        "网络",
+        "下载",
+        "域名",
+        "端口"
+      ],
+      "capability_prefixes": [
+        "http_",
+        "network_"
+      ],
+      "use_cases": [
+        "检查公网HTTPS连通性",
+        "诊断DNS和TCP连接",
+        "下载公开数据与模型文件"
+      ],
+      "examples": [
+        "检查官方HTTPS站点是否可访问",
+        "下载公开模型权重文件"
+      ],
+      "tags": [
+        "network",
+        "https",
+        "dns",
+        "tcp",
+        "download"
+      ],
+      "default": false
+    },
+    {
+      "id": "artifacts",
+      "title": "Artifacts",
+      "description": "Verify, materialize and manage local artifact transfers.",
+      "aliases": [
+        "artifact",
+        "artifacts",
+        "产物",
+        "文件传输",
+        "交付"
+      ],
+      "capability_prefixes": [
+        "artifact_"
+      ],
+      "use_cases": [
+        "检查本地产物的来源和交付状态",
+        "导出或读取MCP ResourceLink产物"
+      ],
+      "examples": [
+        "将生成文件导出为ResourceLink",
+        "检查最近文件产物传输状态"
+      ],
+      "tags": [
+        "artifact",
+        "resource-link",
+        "delivery"
+      ],
+      "default": false
+    },
+    {
+      "id": "compose",
+      "title": "Capability composition and batch execution",
+      "description": "Compose explicit registered capability calls with prior-result bindings and conditional steps; each child retains its ordinary policy and receipts.",
+      "aliases": ["batch", "composition", "pipeline", "code mode", "批量调用", "跨组件编排", "结果引用", "条件执行"],
+      "capability_prefixes": ["capability_batch"],
+      "use_cases": ["一次编排多个已有能力，传递文件哈希或产物ID", "Compose bounded sequential tool calls with result references"],
+      "examples": ["Read a source file, bind its SHA-256 to a safe edit, and verify the result"],
+      "tags": ["batch", "orchestration", "pipeline"],
+      "default": false
+    },
+    {
+      "id": "audit",
+      "title": "Routing and runtime audit",
+      "description": "Inspect routing, events, observers and gates.",
+      "aliases": [
+        "audit",
+        "routing",
+        "event",
+        "log",
+        "日志",
+        "审计",
+        "路由",
+        "事件",
+        "调用记录"
+      ],
+      "capability_prefixes": [
+        "event_",
+        "gate_",
+        "hook_",
+        "capability_",
+        "routing_",
+        "component_"
+      ],
+      "use_cases": [
+        "检查工具调用日志和失败分类",
+        "查看路由规则与命中记录",
+        "审计运行时事件和策略拦截"
+      ],
+      "examples": [
+        "分析近期高频工具调用错误",
+        "查看路由命中记录及调用来源"
+      ],
+      "tags": [
+        "audit",
+        "routing",
+        "events",
+        "logs"
+      ],
+      "default": false
+    }
+  ]
+}

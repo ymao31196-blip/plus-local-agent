@@ -1,0 +1,9 @@
+
+    .pla-mode-stage-body{display:grid;gap:6px;padding:6px;min-width:0;overflow-wrap:anywhere}
+    .pla-stage-title{font-weight:600}
+    .pla-stage-detail{color:var(--muted);font-size:11px}
+    .pla-stage-steps,.pla-stage-history{margin:0;padding-inline-start:20px;display:grid;gap:3px}
+    .pla-stage-steps li[data-state=past]{color:var(--green)}
+    .pla-stage-steps li[data-state=current]{font-weight:600;color:var(--accent)}
+    .pla-stage-steps li[data-state=future]{color:var(--muted)}
+    .pla-stage-draft{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;font:inherit}

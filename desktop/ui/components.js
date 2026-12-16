@@ -39,6 +39,13 @@ function analyzeProviderStatus(row) {
         ? 'MCP 源码目录缺失，需要安装依赖。'
         : '缺少运行文件，需要先安装或检查系统前提。');
     primaryAction = { label: '安装组件', type: 'install' };
+  } else if (row.installation_version?.update_required === true) {
+    installStatus = { type: 'warning', text: '待更新 / 修复', detail: '安装收据或文件与当前审核版本不一致' };
+    warnings.push('当前组件仍可能正常连接，但安装版本已不一致。请审核安装计划后更新；不会自动替换运行中的组件。');
+    if (row.install_supported) primaryAction = { label: '更新组件', type: 'install' };
+  } else if (row.installation_version?.state === 'unverified') {
+    installStatus = { type: 'warning', text: '已安装 · 待核验', detail: '缺少版本校验依据' };
+    warnings.push('现有安装记录缺少完整版本证据或无法核验；可继续使用，按需执行审核后的修复。');
   } else {
     installStatus = { type: 'success', text: '已安装', detail: row.repository_installation ? `v${row.repository_installation.version}` : null };
   }
@@ -545,8 +552,10 @@ $('preview-install').onclick = () => action(previewInstall);
 
 function installReviewText(plan, needsDisable = false) {
   const specs = (plan.specs || []).map(item => `${item.name}\n${(item.content || '').trim()}`).join('\n\n');
+  const patchCount = item => (item.patch_hashes || []).length + (item.dependencies || []).reduce((n, dep) => n + patchCount(dep), 0);
+  const patches = patchCount(plan);
   const disconnect = needsDisable ? '当前组件已启用（包括连接失败的状态）。确认后将先停用该组件，再安装依赖。\n\n' : '';
-  return `确认安装 / 修复 ${plan.provider_id}？\n\n${disconnect}来源：${plan.skill_package_origin === 'bundled' ? '随 Desktop 提供的审核 Skill Library Wheel' : plan.skill_package || plan.source || '经审阅的内置组件'}\n目标：${plan.environment}\n\n固定依赖：\n${specs.slice(0, 2200)}${specs.length > 2200 ? '…（详细清单可在下方查看）' : ''}\n\n计划 SHA-256：${plan.sha256}\n\n可能需要联网和运行第三方程序。安装完成后仍需单独启用 MCP。`;
+  return `确认安装 / 修复 ${plan.provider_id}？\n\n${disconnect}来源：${plan.skill_package_origin === 'bundled' ? '随 Desktop 提供的审核 Skill Library Wheel' : plan.skill_package || plan.source || '经审阅的内置组件'}\n目标：${plan.environment}\n\n审核补丁：${patches} 个（SHA-256 已纳入计划）\n\n固定依赖：\n${specs.slice(0, 2200)}${specs.length > 2200 ? '…（详细清单可在下方查看）' : ''}\n\n计划 SHA-256：${plan.sha256}\n\n可能需要联网和运行第三方程序。安装完成后仍需单独启用 MCP。`;
 }
 
 async function installSelectedComponent() {

@@ -10,10 +10,14 @@ from typing import Any
 
 from tooling import local_tools
 from artifacts.artifact_bridge import (
+    ArtifactRollbackError,
+    _atomic_copy,
     artifact_snapshot_path,
+    revoke_artifact,
     import_internal_artifact,
     normalize_artifact_id,
 )
+from artifacts.recovery_journal import InvocationJournal
 from artifacts.artifact_policy import (
     mime_matches,
     normalize_artifact_policy,
@@ -35,11 +39,24 @@ class ArtifactInvocation:
         self.capability_id = capability_id
         self.policy = normalize_artifact_policy(policy)
         self.root = (local_tools.WORKSPACE / ".capability_io" / token).resolve()
-        self.root.mkdir(parents=True, exist_ok=False)
+        self._journal = InvocationJournal(local_tools.WORKSPACE, token)
+        try:
+            self.root.mkdir(parents=True, exist_ok=False)
+        except BaseException:
+            self._journal.release(discard=True)
+            raise
+        self._closed = False
+        self._rollback_started = False
         self._parents: list[str] = []
         self._replacements: dict[str, str] = {}
         self._output_count = 0
         self._output_bytes = 0
+        self._imported_ids: list[str] = []
+        self._unreverted_ids: list[str] = []
+        self._rolled_back_count = 0
+        self._input_paths: set[Path] = set()
+        self._output_paths: set[Path] = set()
+        self.cleanup_incomplete = False
 
     def _register_replacement_variants(
         self,
@@ -114,6 +131,7 @@ class ArtifactInvocation:
         resolved_path = destination.resolve()
         resolved = str(resolved_path)
         self._parents.append(artifact_id)
+        self._input_paths.add(resolved_path)
         self._register_path_replacements(resolved_path, artifact_id)
         if transport == "local_path":
             return resolved
@@ -170,6 +188,15 @@ class ArtifactInvocation:
                 f"Provider output MIME type {mime_type!r} is not allowed"
             )
 
+    @staticmethod
+    def _fingerprint(path: Path) -> tuple[int, ...]:
+        st = path.stat()
+        return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+    def _remaining_bytes(self) -> int:
+        return min(self.policy["max_output_bytes"],
+                   self.policy["max_total_output_bytes"] - self._output_bytes)
+
     def import_output(
         self,
         path_value: str,
@@ -195,8 +222,11 @@ class ArtifactInvocation:
             or mimetypes.guess_type(name or path.name)[0]
             or "application/octet-stream"
         )
+        if path in self._input_paths or path in self._output_paths:
+            raise ValueError("Provider output duplicates a staged input or another output")
+        fingerprint = self._fingerprint(path)
         self._check_output_policy(path, resolved_mime)
-        validate_artifact_content(path, resolved_mime)
+        validate_artifact_content(path, resolved_mime, complete_output=True)
         effective_ttl = (
             self.policy["output_ttl_seconds"]
             if ttl_seconds is None
@@ -207,15 +237,32 @@ class ArtifactInvocation:
                 "Provider output TTL exceeds capability artifact policy"
             )
 
-        metadata = import_internal_artifact(
-            path,
-            name=name or path.name,
-            mime_type=resolved_mime,
-            ttl_seconds=effective_ttl,
-            source_provider=self.provider_id,
-            source_capability=self.capability_id,
-            parent_artifacts=list(dict.fromkeys(self._parents)),
-        )
+        try:
+            metadata = import_internal_artifact(
+                path,
+                name=name or path.name,
+                mime_type=resolved_mime,
+                ttl_seconds=effective_ttl,
+                source_provider=self.provider_id,
+                source_capability=self.capability_id,
+                parent_artifacts=list(dict.fromkeys(self._parents)),
+                max_bytes=self._remaining_bytes(),
+                journal=self._journal,
+            )
+        except ArtifactRollbackError as exc:
+            self._imported_ids.append(exc.artifact_id)
+            raise
+        self._imported_ids.append(metadata["artifact_id"])
+        try:
+            if self._fingerprint(path) != fingerprint or metadata["size"] != fingerprint[2]:
+                raise ValueError("Provider output changed during publication")
+            _, snapshot = artifact_snapshot_path(metadata["artifact_id"])
+            validate_artifact_content(snapshot, resolved_mime, complete_output=True)
+            self._check_output_policy(snapshot, resolved_mime)
+        except BaseException:
+            self.rollback_outputs()
+            raise
+        self._output_paths.add(path)
         self._output_count += 1
         self._output_bytes += metadata["size"]
         self._register_path_replacements(path, metadata["artifact_id"])
@@ -232,6 +279,8 @@ class ArtifactInvocation:
         remove_source: bool = False,
     ) -> dict[str, Any]:
         """Import a provider-created file from one explicitly approved root."""
+        if remove_source:
+            raise ValueError("Discovered output source ownership is not established")
         source = source_path.resolve()
         root = allowed_root.resolve()
         try:
@@ -253,7 +302,12 @@ class ArtifactInvocation:
             / f"{self._output_count + 1}_{public_name}"
         )
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+        fingerprint = self._fingerprint(source)
+        resolved_mime = normalize_mime_type(mime_type or mimetypes.guess_type(public_name)[0] or "application/octet-stream")
+        self._check_output_policy(source, resolved_mime)
+        _atomic_copy(source, destination, self._remaining_bytes())
+        if self._fingerprint(source) != fingerprint or destination.stat().st_size != fingerprint[2]:
+            raise ValueError("Discovered output changed during copy")
 
         metadata = self.import_output(
             str(destination),
@@ -265,8 +319,6 @@ class ArtifactInvocation:
         if raw_alias:
             self._register_replacement_variants(raw_alias, artifact_id)
 
-        if remove_source:
-            source.unlink(missing_ok=True)
         return metadata
 
     def sanitize(self, value: Any) -> Any:
@@ -278,6 +330,12 @@ class ArtifactInvocation:
                 reverse=True,
             ):
                 sanitized = sanitized.replace(temporary, artifact_id)
+            # Unknown staging paths must not escape as reusable paths.
+            for root_variant in (str(self.root), self.root.as_posix(), self.root.as_uri()):
+                sanitized = sanitized.replace(root_variant, "[invocation workspace]")
+                for _ in range(5):
+                    root_variant = root_variant.replace("\\", "\\\\")
+                    sanitized = sanitized.replace(root_variant, "[invocation workspace]")
             return sanitized
         if isinstance(value, dict):
             return {
@@ -290,11 +348,64 @@ class ArtifactInvocation:
             return [self.sanitize(item) for item in value]
         return value
 
+    def rollback_outputs(self) -> tuple[int, list[str]]:
+        self._rollback_started = True
+        if not self._closed:
+            try:
+                self._journal.phase("rollback_pending")
+            except OSError:
+                self.cleanup_incomplete = True
+        unreverted = []
+        for artifact_id in reversed(self._imported_ids):
+            try:
+                revoke_artifact(artifact_id)
+                self._rolled_back_count += 1
+            except Exception:
+                unreverted.append(artifact_id)
+        self._imported_ids = list(reversed(unreverted))
+        self._unreverted_ids = self._imported_ids.copy()
+        return self._rolled_back_count, self._unreverted_ids.copy()
+
     def close(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
+        if self._closed:
+            return
+        if self._rollback_started:
+            # Keep a record for every surviving reserved ID, even if import
+            # failed before it returned the metadata to this process.
+            outstanding = any(
+                (local_tools.WORKSPACE / ".artifact_bridge" / artifact_id).exists()
+                for artifact_id in self._journal.record["artifact_ids"]
+            )
+            try:
+                self._journal.phase("rollback_pending" if outstanding else "aborted")
+            except OSError:
+                self.cleanup_incomplete = True
+            discard = not outstanding
+        else:
+            # A successful response may already have reached its caller after
+            # this boundary. Recovery must never revoke these committed IDs.
+            self._journal.phase("committed")
+            discard = True
+        try:
+            shutil.rmtree(self.root)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self.cleanup_incomplete = True
+        finally:
+            self._journal.release(discard=discard and not self.cleanup_incomplete)
+            self._closed = True
 
     def __enter__(self) -> "ArtifactInvocation":
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        self.close()
+        if exc_type is not None:
+            self.rollback_outputs()
+        try:
+            self.close()
+        except BaseException:
+            if not self._closed:
+                self.rollback_outputs()
+                self.close()
+            raise

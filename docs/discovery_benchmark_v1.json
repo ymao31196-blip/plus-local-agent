@@ -1,0 +1,1074 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "created_date": "2026-11-26",
+  "case_count": 100,
+  "description": "Curated relevance-labeled benchmark for logical component and Skill retrieval. Multiple relevant components are allowed; empty labels are intentional negative/no-local-tool cases.",
+  "labeling_notes": [
+    "Expected labels represent relevance, not exclusive routing decisions.",
+    "Component and Skill relevance are evaluated independently.",
+    "Negative cases intentionally expect no component or Skill result."
+  ],
+  "cases": [
+    {
+      "id": 1,
+      "category": "word-writing",
+      "language": "zh",
+      "query": "优化这篇论文的中文表达，去掉重复和空洞套话",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "academic-writing",
+        "humanize-writing"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "word-writing",
+      "language": "zh",
+      "query": "把英文论文摘要改写得更像期刊文章",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "academic-writing"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "word-editing",
+      "language": "zh",
+      "query": "检查Word文档里的修订和批注",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 4,
+      "category": "word-editing",
+      "language": "zh",
+      "query": "将DOCX里的表格和段落格式统一",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 5,
+      "category": "word-editing",
+      "language": "zh",
+      "query": "在论文中插入参考文献并统一格式",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "academic-writing"
+      ]
+    },
+    {
+      "id": 6,
+      "category": "word-writing",
+      "language": "en",
+      "query": "Rewrite this thesis chapter in concise academic English",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "academic-writing"
+      ]
+    },
+    {
+      "id": 7,
+      "category": "skill-only",
+      "language": "zh",
+      "query": "去除这段文字的AI腔，但不要改变事实和作者原意",
+      "expected_components": [],
+      "expected_skills": [
+        "humanize-writing"
+      ]
+    },
+    {
+      "id": 8,
+      "category": "word-writing",
+      "language": "zh",
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "academic-writing"
+      ]
+    },
+    {
+      "id": 9,
+      "category": "word-assets",
+      "language": "zh",
+      "query": "找出Word文档中的所有图片并筛选可复用素材",
+      "expected_components": [
+        "office.word"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 10,
+      "category": "pdf-assets",
+      "language": "zh",
+      "query": "整理PDF论文中的配图，并挑选适合插入PPT的图件",
+      "expected_components": [
+        "office.pdf-assets",
+        "office.ppt-content"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 11,
+      "category": "document-conversion",
+      "language": "zh",
+      "query": "将DOCX文件转换成Markdown格式",
+      "expected_components": [
+        "markitdown.conversion"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 12,
+      "category": "ppt-creation",
+      "language": "zh",
+      "query": "根据项目材料创建一份阶段汇报PPT",
+      "expected_components": [
+        "office.ppt",
+        "office.word"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 13,
+      "category": "ppt-design",
+      "language": "zh",
+      "query": "调整幻灯片中的形状对齐并统一间距",
+      "expected_components": [
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 14,
+      "category": "ppt-mixed",
+      "language": "zh",
+      "query": "把Excel图表插入PPT并保留可编辑性",
+      "expected_components": [
+        "office.excel",
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 15,
+      "category": "ppt-editing",
+      "language": "zh",
+      "query": "替换PPT里的图片，同时保持原来的版式",
+      "expected_components": [
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 16,
+      "category": "ppt-validation",
+      "language": "zh",
+      "query": "检查PPT每一页是否存在文字溢出或元素越界",
+      "expected_components": [
+        "office.ppt-content",
+        "office.ppt"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 17,
+      "category": "ppt-management",
+      "language": "zh",
+      "query": "将多个PPTX文件合并为一个演示文稿",
+      "expected_components": [
+        "office.ppt"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 18,
+      "category": "ppt-mixed",
+      "language": "en",
+      "query": "Create a PowerPoint deck from an existing Word report",
+      "expected_components": [
+        "office.ppt",
+        "office.word"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 19,
+      "category": "ppt-design",
+      "language": "en",
+      "query": "Make slide titles and subtitles consistent across the whole presentation",
+      "expected_components": [
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 20,
+      "category": "ppt-rendering",
+      "language": "en",
+      "query": "Render every slide to an image so I can review the presentation",
+      "expected_components": [
+        "office.ppt"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 21,
+      "category": "ppt-export",
+      "language": "zh",
+      "query": "将PPT演示文稿导出为PDF文件",
+      "expected_components": [
+        "office.shared",
+        "office.ppt"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 22,
+      "category": "ppt-theme",
+      "language": "zh",
+      "query": "修改PPT母版、主题颜色和全局字体",
+      "expected_components": [
+        "office.ppt",
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 23,
+      "category": "ppt-editing",
+      "language": "en",
+      "query": "Add speaker notes to selected PowerPoint slides",
+      "expected_components": [
+        "office.ppt-content",
+        "office.ppt"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 24,
+      "category": "excel-cleaning",
+      "language": "zh",
+      "query": "清洗Excel表格中的重复行、空值和异常单元格",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 25,
+      "category": "excel-analysis",
+      "language": "zh",
+      "query": "根据风电功率时间序列计算月度统计指标",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 26,
+      "category": "excel-formula",
+      "language": "zh",
+      "query": "在工作簿中添加VLOOKUP和IF公式",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 27,
+      "category": "excel-comparison",
+      "language": "zh",
+      "query": "比较两个Excel文件中的SNP位点差异",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 28,
+      "category": "excel-chart",
+      "language": "zh",
+      "query": "将CSV数据导入Excel并生成时间序列折线图",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 29,
+      "category": "excel-formatting",
+      "language": "zh",
+      "query": "给Excel表格设置条件格式和数据验证",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 30,
+      "category": "excel-formula",
+      "language": "en",
+      "query": "Merge cells and repair formulas in an XLSX workbook",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 31,
+      "category": "excel-export",
+      "language": "en",
+      "query": "Export one selected worksheet from an Excel workbook to CSV",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 32,
+      "category": "excel-chart",
+      "language": "zh",
+      "query": "制作储能SOC变化的柱状图并标注上下限",
+      "expected_components": [
+        "office.excel"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 33,
+      "category": "excel-mixed",
+      "language": "zh",
+      "query": "把表格数据整理成汇报图表，再放进PPT",
+      "expected_components": [
+        "office.excel",
+        "office.ppt-content"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 34,
+      "category": "pdf-operation",
+      "language": "zh",
+      "query": "把几个PDF文件合并成一个文件",
+      "expected_components": [
+        "pdf.documents"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 35,
+      "category": "pdf-operation",
+      "language": "zh",
+      "query": "给PDF报告添加文字水印",
+      "expected_components": [
+        "pdf.documents"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 36,
+      "category": "pdf-extraction",
+      "language": "zh",
+      "query": "提取PDF报告第3页的正文文本",
+      "expected_components": [
+        "core.files",
+        "markitdown.conversion"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 37,
+      "category": "pdf-conversion",
+      "language": "zh",
+      "query": "把一份PDF技术报告转换成Markdown",
+      "expected_components": [
+        "markitdown.conversion"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 38,
+      "category": "pdf-assets",
+      "language": "zh",
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "expected_components": [
+        "office.pdf-assets"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 39,
+      "category": "pdf-mixed",
+      "language": "zh",
+      "query": "提取PDF论文中的图片并插入Word文档",
+      "expected_components": [
+        "office.pdf-assets",
+        "office.word"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 40,
+      "category": "pdf-operation",
+      "language": "en",
+      "query": "Compress a large PDF file while keeping its pages readable",
+      "expected_components": [
+        "pdf.documents"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 41,
+      "category": "pdf-assets",
+      "language": "en",
+      "query": "Extract figures and experimental setup images from research paper PDFs",
+      "expected_components": [
+        "office.pdf-assets"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 42,
+      "category": "diagram-creation",
+      "language": "zh",
+      "query": "绘制一张可编辑的WRF技术路线图",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer",
+        "vivid-illustration-skill"
+      ]
+    },
+    {
+      "id": 43,
+      "category": "diagram-creation",
+      "language": "zh",
+      "query": "根据这段系统说明绘制软件架构图",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer"
+      ]
+    },
+    {
+      "id": 44,
+      "category": "diagram-editing",
+      "language": "zh",
+      "query": "重新排列现有draw.io文件中的节点和连线",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 45,
+      "category": "diagram-creation",
+      "language": "en",
+      "query": "Create a sequence diagram from these API interactions",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer"
+      ]
+    },
+    {
+      "id": 46,
+      "category": "diagram-conversion",
+      "language": "zh",
+      "query": "把Mermaid流程图转换成可编辑的draw.io文件",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer"
+      ]
+    },
+    {
+      "id": 47,
+      "category": "diagram-assets",
+      "language": "zh",
+      "query": "搜索draw.io中适合表示数据库、服务器和数据表的图元",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 48,
+      "category": "diagram-creation",
+      "language": "zh",
+      "query": "为论文绘制一张可编辑SVG格式的科学机制图",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer",
+        "vivid-illustration-skill"
+      ]
+    },
+    {
+      "id": 49,
+      "category": "data-visualization",
+      "language": "zh",
+      "query": "将CSV中的风速时间序列绘制为折线图并保存PNG",
+      "expected_components": [
+        "runtime.process"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 50,
+      "category": "diagram-creation",
+      "language": "zh",
+      "query": "画一张生态学概念机制图，不需要统计数据图表",
+      "expected_components": [
+        "drawio-official-mcp.diagrams"
+      ],
+      "expected_skills": [
+        "scientific-diagram-composer"
+      ]
+    },
+    {
+      "id": 51,
+      "category": "file-search",
+      "language": "zh",
+      "query": "搜索项目源码中定义component_expand的文件",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 52,
+      "category": "file-management",
+      "language": "zh",
+      "query": "列出D盘某个项目目录下的文件和子目录",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 53,
+      "category": "git-inspection",
+      "language": "zh",
+      "query": "比较README当前版本与上一次提交之间的差异",
+      "expected_components": [
+        "core.git"
+      ],
+      "expected_skills": [
+        "github-markdown-authoring"
+      ]
+    },
+    {
+      "id": 54,
+      "category": "git-inspection",
+      "language": "zh",
+      "query": "查看当前Git工作区有哪些未提交修改",
+      "expected_components": [
+        "core.git"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 55,
+      "category": "git-write",
+      "language": "zh",
+      "query": "将指定的两个源码文件加入Git暂存区",
+      "expected_components": [
+        "core.git"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 56,
+      "category": "file-management",
+      "language": "zh",
+      "query": "把一批日志文件压缩成ZIP归档",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 57,
+      "category": "file-management",
+      "language": "zh",
+      "query": "批量重命名桌面文件，但不要操作桌面窗口",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 58,
+      "category": "workspace-index",
+      "language": "zh",
+      "query": "为指定项目目录建立Markdown工作区索引",
+      "expected_components": [
+        "core.workspace"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 59,
+      "category": "workspace-index",
+      "language": "zh",
+      "query": "刷新已有工作区索引，然后搜索包含风场细化的文档",
+      "expected_components": [
+        "core.workspace"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 60,
+      "category": "file-search",
+      "language": "zh",
+      "query": "从之前生成的报告中定位图表对应的源文件",
+      "expected_components": [
+        "core.workspace",
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 61,
+      "category": "file-management",
+      "language": "en",
+      "query": "Copy a project folder to another authorized local directory",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 62,
+      "category": "network-download",
+      "language": "en",
+      "query": "Download a public dataset from its official HTTPS URL",
+      "expected_components": [
+        "core.network"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 63,
+      "category": "process-execution",
+      "language": "zh",
+      "query": "使用指定Python解释器运行本地脚本并读取标准输出",
+      "expected_components": [
+        "runtime.process"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 64,
+      "category": "process-execution",
+      "language": "zh",
+      "query": "在指定Conda环境中运行pytest并检查测试结果",
+      "expected_components": [
+        "runtime.process"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 65,
+      "category": "system-inspection",
+      "language": "zh",
+      "query": "查看本机CPU、GPU和内存实时使用率",
+      "expected_components": [
+        "windows-management.system"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 66,
+      "category": "system-inspection",
+      "language": "zh",
+      "query": "找出当前占用指定TCP端口的进程",
+      "expected_components": [
+        "windows-management.system"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 67,
+      "category": "system-inspection",
+      "language": "zh",
+      "query": "检查Windows系统服务的运行状态",
+      "expected_components": [
+        "windows-management.system"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 68,
+      "category": "background-task",
+      "language": "zh",
+      "query": "提交一个耗时的后台任务并查询执行进度",
+      "expected_components": [
+        "runtime.tasks"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 69,
+      "category": "background-task",
+      "language": "zh",
+      "query": "取消当前正在运行的持久化后台任务",
+      "expected_components": [
+        "runtime.tasks"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 70,
+      "category": "runtime-lifecycle",
+      "language": "zh",
+      "query": "检查并重启PLA本地运行时服务",
+      "expected_components": [
+        "runtime.lifecycle"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 71,
+      "category": "provider-management",
+      "language": "zh",
+      "query": "查看所有MCP Provider的运行状态和健康情况",
+      "expected_components": [
+        "runtime.providers"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 72,
+      "category": "package-management",
+      "language": "zh",
+      "query": "使用WinGet查找并安装一个指定的软件包",
+      "expected_components": [
+        "winget.packages"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 73,
+      "category": "browser-search",
+      "language": "zh",
+      "query": "搜索最新的BGE-M3多语言Embedding模型资料",
+      "expected_components": [
+        "browser.web"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 74,
+      "category": "browser-reading",
+      "language": "zh",
+      "query": "打开指定网页并提取文章正文",
+      "expected_components": [
+        "browser.web"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 75,
+      "category": "browser-interaction",
+      "language": "zh",
+      "query": "在浏览器页面中点击一个下载链接",
+      "expected_components": [
+        "browser.web"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 76,
+      "category": "network-diagnostics",
+      "language": "zh",
+      "query": "检查某个公网HTTPS站点是否能够正常访问",
+      "expected_components": [
+        "core.network"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 77,
+      "category": "network-diagnostics",
+      "language": "zh",
+      "query": "诊断域名DNS解析和TCP端口连通性",
+      "expected_components": [
+        "core.network"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 78,
+      "category": "network-download",
+      "language": "zh",
+      "query": "从官方服务器下载公开的模型权重文件",
+      "expected_components": [
+        "core.network"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 79,
+      "category": "browser-interaction",
+      "language": "en",
+      "query": "Fill out a form on the currently open website",
+      "expected_components": [
+        "browser.web"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 80,
+      "category": "browser-inspection",
+      "language": "zh",
+      "query": "查看当前浏览器已经打开的所有标签页",
+      "expected_components": [
+        "browser.web"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 81,
+      "category": "provider-management",
+      "language": "zh",
+      "query": "列出已安装的MCP组件，并区分启用、停用和异常状态",
+      "expected_components": [
+        "runtime.providers"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 82,
+      "category": "provider-management",
+      "language": "zh",
+      "query": "停用一个Provider，但保留组件文件和配置以便恢复",
+      "expected_components": [
+        "runtime.providers"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 83,
+      "category": "audit-inspection",
+      "language": "zh",
+      "query": "检查最近MCP工具调用失败的日志和错误分类",
+      "expected_components": [
+        "core.audit"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 84,
+      "category": "audit-inspection",
+      "language": "zh",
+      "query": "查看当前路由规则、命中记录和调用来源",
+      "expected_components": [
+        "core.audit"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 85,
+      "category": "transaction-inspection",
+      "language": "zh",
+      "query": "查询一次多文件修改事务的执行状态",
+      "expected_components": [
+        "core.transactions"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 86,
+      "category": "transaction-write",
+      "language": "zh",
+      "query": "准备一组带SHA256校验的多文件原子修改",
+      "expected_components": [
+        "core.files",
+        "core.transactions"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 87,
+      "category": "project-governance",
+      "language": "zh",
+      "query": "创建一个项目验收检查并记录结果",
+      "expected_components": [
+        "core.transactions"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 88,
+      "category": "artifact-management",
+      "language": "zh",
+      "query": "检查最近文件产物传输和ResourceLink交付状态",
+      "expected_components": [
+        "core.artifacts"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 89,
+      "category": "artifact-management",
+      "language": "zh",
+      "query": "把本地生成的文件导出为MCP ResourceLink",
+      "expected_components": [
+        "core.artifacts"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 90,
+      "category": "software-migration",
+      "language": "zh",
+      "query": "检查软件迁移计划、安装状态和迁移结果",
+      "expected_components": [
+        "software-migration.migration"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 91,
+      "category": "software-migration",
+      "language": "zh",
+      "query": "卸载旧版本软件并安装替代版本，同时迁移配置",
+      "expected_components": [
+        "software-migration.migration"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 92,
+      "category": "skill-github",
+      "language": "zh",
+      "query": "把GitHub README中的行内公式和块公式改成兼容格式",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": [
+        "github-markdown-authoring"
+      ]
+    },
+    {
+      "id": 93,
+      "category": "skill-authoring",
+      "language": "zh",
+      "query": "为一个新项目编写SKILL.md，并设计准确的触发条件",
+      "expected_components": [
+        "skill-library.library"
+      ],
+      "expected_skills": [
+        "skill-authoring"
+      ]
+    },
+    {
+      "id": 94,
+      "category": "skill-authoring",
+      "language": "zh",
+      "query": "检查现有Skill的描述、适用范围和触发条件是否准确",
+      "expected_components": [
+        "skill-library.library"
+      ],
+      "expected_skills": [
+        "skill-authoring"
+      ]
+    },
+    {
+      "id": 95,
+      "category": "document-assets",
+      "language": "zh",
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "expected_components": [
+        "office.pdf-assets",
+        "office.word"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 96,
+      "category": "document-assets",
+      "language": "en",
+      "query": "Find figures and charts in documents that can support a presentation slide",
+      "expected_components": [
+        "office.pdf-assets",
+        "office.ppt-content"
+      ],
+      "expected_skills": [
+        "document-asset-retrieval"
+      ]
+    },
+    {
+      "id": 97,
+      "category": "negative-disambiguation",
+      "language": "zh",
+      "query": "在桌面目录中新建一个文本文件并写入说明，不需要操作桌面窗口",
+      "expected_components": [
+        "core.files"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 98,
+      "category": "desktop-ui",
+      "language": "zh",
+      "query": "在桌面应用窗口中找到保存按钮并点击它",
+      "expected_components": [
+        "computer.desktop"
+      ],
+      "expected_skills": []
+    },
+    {
+      "id": 99,
+      "category": "negative-no-local-tool",
+      "language": "zh",
+      "query": "请解释RRF是什么，不需要搜索文件或运行本地工具",
+      "expected_components": [],
+      "expected_skills": []
+    },
+    {
+      "id": 100,
+      "category": "mixed-process-file",
+      "language": "en",
+      "query": "Write a Python script that calculates RRF scores and run its unit tests",
+      "expected_components": [
+        "core.files",
+        "runtime.process"
+      ],
+      "expected_skills": []
+    }
+  ]
+}

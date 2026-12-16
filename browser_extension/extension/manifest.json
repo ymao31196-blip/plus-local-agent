@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "PLA Browser Companion",
+  "version": "0.6.2",
+  "description": "Optional local runtime monitor and conversation workflows for Plus Local Agent.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApKQP62/XZPiJ3jyWLj+w7fxmlJoG/yOgiICehlqD1LkJds5twRWCMB91WRXi5W6FCQ/vQPGGuyAF9/ojHq313mrdlx0VnYqwYJd8IIF4Y7gMO6/Vwcu85uTKqUA+9VjRdMHAzJNs3toJi4rhv7WHa5GZ29oA24FlV4uxcelpxHh30c6bMdzcJp4oEsc+cQ7MpmdiroW+7OlUIQ3gcmZtZrcCyveGYTJ5GibL7DEO45jKlMtQjLzPluyd6nkldkeXgZZTec+0flxikUITPaEd3NLXdY3JtlOgOtUdl3rCX4zoTMg/BXaROScEqYT1KBs1cUMCBpXHSWdQpcLWtixFMwIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": ["nativeMessaging", "sidePanel", "storage", "debugger", "tabs", "alarms"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "PLA local runtime"},
+  "side_panel": {"default_path": "panel.html"},
+  "content_scripts": [{
+    "matches": ["https://chatgpt.com/*"],
+    "js": ["session_identity.js", "dom_adapter.js", "pairing_adapter.js", "judge_protocol.js", "helper_page.js", "temporary_judge.js", "window_workflow.js", "content.js"],
+    "run_at": "document_idle"
+  }]
+}

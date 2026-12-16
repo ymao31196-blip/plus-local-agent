@@ -167,6 +167,89 @@ def test_management_rejects_general_execution_and_user_programs(tmp_path):
         manager.dispatch('configure', {'runtime_command': 'cmd.exe'})
 
 
+def test_host_shell_authorization_modes_are_desktop_private_and_switchable(tmp_path):
+    from capabilities.host_shell_session_capabilities import host_shell_session_descriptors
+    from capabilities.reviewed_shell_capabilities import reviewed_shell_descriptors
+
+    manager = Manager(tmp_path / "data", tmp_path / "resources")
+    initial = manager.dispatch("host_shell_authorization", {"operation": "get"})
+    assert initial["mode"] == "reviewed"
+    trusted = manager.dispatch("host_shell_authorization", {
+        "operation": "set", "mode": "trusted", "duration_seconds": 900,
+        "expected_sha256": initial["config_sha256"],
+    })
+    assert trusted["mode"] == "trusted"
+    assert trusted["allowed_roots"] == ["workspace"]
+    assert trusted["expires_at"] > trusted["changed_at"]
+
+    with pytest.raises(ValueError, match="explicit confirmation"):
+        manager.dispatch("host_shell_authorization", {
+            "operation": "set", "mode": "unrestricted", "confirm_unrestricted": False,
+            "expected_sha256": trusted["config_sha256"],
+        })
+    unrestricted = manager.dispatch("host_shell_authorization", {
+        "operation": "set", "mode": "unrestricted", "confirm_unrestricted": True,
+        "expected_sha256": trusted["config_sha256"],
+    })
+    assert unrestricted["mode"] == "unrestricted"
+    assert unrestricted["expires_at"] is None
+
+    reviewed = manager.dispatch("host_shell_authorization", {
+        "operation": "set", "mode": "reviewed", "expected_sha256": unrestricted["config_sha256"],
+    })
+    assert reviewed["mode"] == "reviewed"
+    with pytest.raises(ValueError):
+        manager.dispatch("host_shell_authorization", {"operation": "get", "mode": "unrestricted"})
+    with pytest.raises(ValueError):
+        manager.dispatch("host_shell_authorization", {
+            "operation": "set", "mode": "unrestricted", "confirm_unrestricted": True,
+            "expected_sha256": reviewed["config_sha256"], "extra": True,
+        })
+
+    public_ids = {item.id for item in (*host_shell_session_descriptors(), *reviewed_shell_descriptors())}
+    assert not any("authorization" in item or "policy_set" in item for item in public_ids)
+    with pytest.raises(ValueError):
+        manager.dispatch("host_shell_authorization_set", {"mode": "unrestricted"})
+
+    # The Tauri command gate is a separate boundary from Manager.dispatch.
+    # Keep the Desktop-local policy RPC reachable by its UI without exposing it
+    # as an MCP capability.
+    tauri_source = Path(__file__).parents[1] / "desktop" / "src-tauri" / "src" / "main.rs"
+    assert 'command != "host_shell_authorization"' in tauri_source.read_text(encoding="utf-8")
+    native_ui = Path(__file__).parents[1] / "desktop" / "verification" / "native-ui.cjs"
+    native_ui_source = native_ui.read_text(encoding="utf-8")
+    assert "host_shell_authorization" in native_ui_source
+    assert all(f"#host-shell-mode-{mode}" in native_ui_source
+               for mode in ("reviewed", "trusted", "unrestricted"))
+
+
+def test_mode_change_revokes_active_policy_authorized_shell_work(tmp_path, monkeypatch):
+    from execution import host_shell_session, reviewed_shell
+    from unittest.mock import Mock
+
+    manager = Manager(tmp_path / "data", tmp_path / "resources")
+    initial = manager.dispatch("host_shell_authorization", {"operation": "get"})
+    monkeypatch.setattr(reviewed_shell, "cancel_policy_authorized_active", lambda _root: 2)
+    monkeypatch.setattr(host_shell_session, "desktop_list", lambda _root: {
+        "active": [
+            {"request_id": "a" * 32, "approval_source": "desktop_trusted_policy"},
+            {"request_id": "b" * 32, "approval_source": "desktop_unrestricted_policy"},
+            {"request_id": "c" * 32, "approval_source": "desktop_local_review"},
+        ]
+    })
+    terminate = Mock(return_value={"status": "termination_requested"})
+    monkeypatch.setattr(host_shell_session, "desktop_terminate", terminate)
+    result = manager.dispatch("host_shell_authorization", {
+        "operation": "set", "mode": "reviewed", "expected_sha256": initial["config_sha256"],
+    })
+    assert result["revoked_active_work"] == {
+        "one_shot_cancelled": 2, "interactive_termination_requested": 2,
+        "complete": True, "errors": [],
+    }
+    assert terminate.call_count == 2
+    assert {call.args[0] for call in terminate.call_args_list} == {"a" * 32, "b" * 32}
+
+
 def test_port_conflict_is_refused_without_killing_listener(tmp_path):
     manager = Manager(tmp_path / 'data', tmp_path / 'resources')
     with socket.socket() as listener:
@@ -221,9 +304,13 @@ def test_developer_overrides_and_keys_are_not_inherited(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENAI_API_KEY', 'sk-not-for-desktop')
     monkeypatch.setenv('PLA_EXTERNAL_PROVIDERS', '*')
     monkeypatch.setenv('CONTROL_PLANE_API_KEY', 'sk-not-for-desktop')
+    monkeypatch.setenv('PLA_SANDBOX_GO_HOME', str(tmp_path / 'trusted-go'))
+    monkeypatch.setenv('PLA_SANDBOX_UNREVIEWED_HOME', str(tmp_path / 'blocked'))
     env = Manager(tmp_path / 'data', tmp_path / 'resources')._environment()
     assert 'OPENAI_API_KEY' not in env and 'CONTROL_PLANE_API_KEY' not in env
     assert env['PLA_EXTERNAL_PROVIDERS'] == ''
+    assert env['PLA_SANDBOX_GO_HOME'] == str(tmp_path / 'trusted-go')
+    assert 'PLA_SANDBOX_UNREVIEWED_HOME' not in env
     assert Path(env['AGENT_WORKSPACE']).is_relative_to(tmp_path / 'data')
 
 

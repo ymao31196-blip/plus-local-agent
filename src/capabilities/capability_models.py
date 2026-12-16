@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
+from jsonschema import Draft202012Validator
+
 
 CAPABILITY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)+$")
 PROVIDER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -111,6 +113,7 @@ class CapabilityDescriptor:
     tags: tuple[str, ...] = ()
     routing_authority: str = "recommendation"
     routing: dict[str, Any] = field(default_factory=dict)
+    materialize_defaults: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not CAPABILITY_ID_RE.fullmatch(self.id):
@@ -146,6 +149,29 @@ class CapabilityDescriptor:
         if not isinstance(self.routing, dict):
             raise TypeError("routing must be a dictionary")
         _validate_routing_metadata(self.routing)
+        fields = self.materialize_defaults
+        if not isinstance(fields, tuple) or any(
+            not isinstance(name, str) or not name for name in fields
+        ) or len(set(fields)) != len(fields):
+            raise ValueError("materialize_defaults must contain unique field names")
+        if fields:
+            properties = self.input_schema.get("properties", {})
+            excluded = set(self.input_schema.get("required", []))
+            excluded.update(self.artifact_inputs)
+            for key in ("inputs", "input_arrays", "output_paths", "outputs"):
+                excluded.update(self.artifact_contract.get(key, []))
+            for name in fields:
+                prop = properties.get(name)
+                if (
+                    name in excluded
+                    or not isinstance(prop, dict)
+                    or prop.get("type") not in ("string", "number", "integer", "boolean")
+                    or "default" not in prop
+                    or not Draft202012Validator(prop).is_valid(prop["default"])
+                ):
+                    raise ValueError(
+                        f"Invalid materialized default for optional scalar field: {name}"
+                    )
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -172,4 +198,6 @@ class CapabilityDescriptor:
             "routing_authority": self.routing_authority,
             "routing": self.routing,
         })
+        if self.materialize_defaults:
+            value["materialize_defaults"] = list(self.materialize_defaults)
         return value

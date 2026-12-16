@@ -50,7 +50,7 @@ fn quit_app(app: tauri::AppHandle) { app.exit(0); }
 #[tauri::command]
 async fn manage(command: String, args: Value, state: State<'_, Backend>) -> Result<Value,String> {
     const ALLOWED: &[&str] = &["activity_recent","routing_guide_read","routing_guide_save","update_check","update_preflight","autostart_preference","status","web_api_token","web_api_test","pet_status","pet_action","start","stop","restart","connect","configure","credential","workspace_save","workspace_remove","program_permissions","verify","diagnose","logs","detect_legacy","provider_catalog","provider_import","provider_package","provider_bundle","provider_configuration","provider_details","provider_action","skill_action","provider_install","installation_status","skill_permissions","repository_list","repository_add","repository_remove","provider_discover","provider_details_remote","provider_install_remote","provider_upgrade_remote","provider_uninstall_remote","provider_health_check","provider_installed_list"];
-    if !ALLOWED.contains(&command.as_str()) { return Err("Unsupported management command".into()); }
+    if !ALLOWED.contains(&command.as_str()) && command != "reviewed_shell" && command != "host_shell_session" && command != "host_shell_authorization" { return Err("Unsupported management command".into()); }
     if signed_updates::is_installing() && !matches!(command.as_str(), "status" | "logs") {
         return Err("Signed update in progress; management changes are temporarily disabled".into());
     }
@@ -151,6 +151,10 @@ fn main() {
             std::fs::create_dir_all(&data)?;
             let mut child = Command::new(resources.join("runtime/pla-runtime.exe"))
                 .args(["manager","--data-dir"]).arg(&data).arg("--resources").arg(&resources)
+                // Provider assets live under the immutable Desktop resource tree.
+                // Managed Python 3.11 providers must not rewrite packaged __pycache__
+                // files after installation, otherwise the resource manifest drifts.
+                .env("PYTHONDONTWRITEBYTECODE", "1")
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x08000000).spawn()?;
             let job = unsafe {
                 let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());

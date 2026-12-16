@@ -16,10 +16,23 @@ OUTPUT_EVENT_CHUNK_CHARACTERS = 4096
 
 class CapturedText(str):
     """A bounded tail carrying the length before truncation."""
-    def __new__(cls, value: str, original_length: int):
+    def __new__(cls, value: str, original_length: int, capture_issue: str | None = None):
         instance = super().__new__(cls, value)
         instance.original_length = original_length
+        instance.capture_issue = capture_issue
         return instance
+
+
+def output_capture_info(stdout, stderr) -> dict:
+    """Distinguish a verified empty stream from incomplete capture, without inventing output."""
+    issues = {name: value.capture_issue for name, value in
+              (("stdout", stdout), ("stderr", stderr))
+              if getattr(value, "capture_issue", None)}
+    return {
+        "status": "incomplete" if issues else "complete",
+        "issues": issues,
+        "empty": not stdout and not stderr,
+    }
 
 
 def _read_available(pipe) -> bytes | None:
@@ -48,7 +61,8 @@ def _read_available(pipe) -> bytes | None:
 
 
 def controlled_run(command, *, cwd, timeout, shell=False, env=None,
-                   input=None, capture_output=True, text=False):
+                   input=None, capture_output=True, text=False,
+                   creationflags=0, on_spawn=None, observe_output=True, on_terminate=None):
     """Internal run-shaped backend; termination uses the spawned handle only."""
     checkpoint()
     context = CURRENT.get()
@@ -60,8 +74,10 @@ def controlled_run(command, *, cwd, timeout, shell=False, env=None,
         process = subprocess.Popen(
             command, cwd=cwd, env=env, shell=False, stdin=source,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=creationflags,
         )
-        tails, lengths, errors = ["", ""], [0, 0], []
+        tails, lengths = ["", ""], [0, 0]
+        issues, eof = [None, None], [False, False]
         pending_events = ["", ""]
         stream_names = ("stdout", "stderr")
         stop = Event()
@@ -69,7 +85,7 @@ def controlled_run(command, *, cwd, timeout, shell=False, env=None,
         last_published = [0.0, 0.0]
 
         def publish_output(index: int, value: str = "", final: bool = False) -> None:
-            if not context:
+            if not context or not observe_output:
                 return
             pending_events[index] += value
 
@@ -126,43 +142,82 @@ def controlled_run(command, *, cwd, timeout, shell=False, env=None,
                     if value:
                         publish_output(index, value)
                     if not block:
+                        eof[index] = True
                         publish_output(index, final=True)
                         return
-            except Exception as exc:
-                errors.append(str(exc))
+                # The direct child is gone but a descendant may still own a
+                # pipe. Preserve bytes already read; do not claim complete EOF.
+                value = decoder.decode(b"", final=True)
+                tails[index] = (tails[index] + value)[-20_000:]
+                lengths[index] += len(value)
+                publish_output(index, value, final=True)
+            except Exception:
+                issues[index] = "pipe_read_failed"
             finally:
                 pipe.close()
 
         readers = [Thread(target=read_pipe, args=(pipe, i), daemon=True)
                    for i, pipe in enumerate((process.stdout, process.stderr))]
         timed_out = False
+        termination_hook_called = False
+
+        def terminate_child():
+            nonlocal termination_hook_called
+            if on_terminate is not None and not termination_hook_called:
+                termination_hook_called = True
+                try:
+                    on_terminate()
+                finally:
+                    if process.poll() is None:
+                        terminate_owned_process_tree(process)
+            elif process.poll() is None:
+                terminate_owned_process_tree(process)
+
         try:
             if context:
                 context.register(process)
+            if on_spawn is not None:
+                on_spawn(process)
             for reader in readers:
                 reader.start()
             try:
                 process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                terminate_owned_process_tree(process)
+                terminate_child()
             deadline = time.monotonic() + 1
             for reader in readers:
                 reader.join(max(0, deadline - time.monotonic()))
             if any(reader.is_alive() for reader in readers):
-                raise RuntimeError("Descendant still owns output pipes; capture incomplete; direct child has exited")
-            if errors:
-                raise RuntimeError("Process output capture failed: " + errors[0])
-            outputs = [CapturedText(tails[i], lengths[i]) for i in range(2)]
+                stop.set()
+                for reader in readers:
+                    reader.join(timeout=0.2)
+            # Partial capture must preserve evidence already collected and
+            # surface a failure, not turn into an apparently empty result.
+            outputs = [
+                CapturedText(tails[i], lengths[i],
+                             issues[i] or (None if eof[i] else "pipe_eof_not_observed"))
+                for i in range(2)
+            ]
             if timed_out:
                 raise subprocess.TimeoutExpired(command, timeout, output=outputs[0], stderr=outputs[1])
             return subprocess.CompletedProcess(command, process.returncode, *outputs)
         finally:
             stop.set()
-            if process.poll() is None:
-                terminate_owned_process_tree(process)
+            termination_error = None
+            try:
+                if on_terminate is not None and not termination_hook_called:
+                    termination_hook_called = True
+                    on_terminate()
+            except Exception as exc:
+                termination_error = exc
+            finally:
+                if process.poll() is None:
+                    terminate_owned_process_tree(process)
             for reader in readers:
                 if reader.ident is not None:
                     reader.join(timeout=1)
             if context:
                 context.unregister(process)
+            if termination_error is not None:
+                raise RuntimeError("Shell-specific process-group cleanup could not be verified") from termination_error

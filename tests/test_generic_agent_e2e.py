@@ -23,7 +23,8 @@ SERVER_PARAMS = StdioServerParameters(
 
 
 async def run_with_backend(backend, *, max_steps=10, workspace=None):
-    SERVER_PARAMS.env = {"AGENT_TASK_DB": os.environ["AGENT_TASK_DB"]}
+    SERVER_PARAMS.env = {"AGENT_TASK_DB": os.environ["AGENT_TASK_DB"],
+                         "PLA_EVENT_DB": str(Path(os.environ["AGENT_TASK_DB"]).with_name("events.sqlite3"))}
     if workspace is not None:
         SERVER_PARAMS.env['AGENT_WORKSPACE'] = str(workspace)
         SERVER_PARAMS.env['PLA_DATA_ROOT'] = str(workspace / '.runtime-data')
@@ -46,8 +47,12 @@ async def run_with_backend(backend, *, max_steps=10, workspace=None):
 def test_fake_model_agent_completes_full_mcp_loop(tmp_path):
     # Automatic mutation must not race with packaging or modify the deliberately
     # broken manual acceptance fixture in the repository.
-    fixture = tmp_path / 'agent_test'
-    fixture.mkdir()
+    # The new inline TaskStore receipt, like background tasks, requires its
+    # state DB to be outside the workspace. conftest places that DB in the
+    # sibling subprocess-state directory, not inside this workspace.
+    workspace = tmp_path / 'workspace'
+    fixture = workspace / 'agent_test'
+    fixture.mkdir(parents=True)
     (fixture / 'test_calculator.py').write_bytes((CALCULATOR.parent / 'test_calculator.py').read_bytes())
     calculator = fixture / 'calculator.py'
     calculator.write_text(
@@ -56,29 +61,34 @@ def test_fake_model_agent_completes_full_mcp_loop(tmp_path):
     )
     backend = FakeModelBackend(
         responses=[
-            '{"action":"read_text","arguments":{"path":"agent_test/calculator.py"}}',
-            '{"action":"run_process","arguments":{"program":"pytest","args":["agent_test"],"env":{"PYTHONDONTWRITEBYTECODE":"1"}}}',
-            '{"action":"replace_text","arguments":{"path":"agent_test/calculator.py","old":"return a - b","new":"return a + b"}}',
-            '{"action":"run_process","arguments":{"program":"pytest","args":["agent_test"],"env":{"PYTHONDONTWRITEBYTECODE":"1"}}}',
+            '{"action":"capability_search","arguments":{"query":"local file and Python process"}}',
+            '{"action":"component_expand","arguments":{"component_id":"core.files"}}',
+            '{"action":"capability_describe","arguments":{"capability_id":"core.read_text"}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"core.read_text","arguments":{"path":"agent_test/calculator.py"}}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"runtime.run_process","arguments":{"program":"pytest","args":["agent_test"],"env":{"PYTHONDONTWRITEBYTECODE":"1"}}}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"core.replace_text","arguments":{"path":"agent_test/calculator.py","old":"return a - b","new":"return a + b"}}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"runtime.run_process","arguments":{"program":"pytest","args":["agent_test"],"env":{"PYTHONDONTWRITEBYTECODE":"1"}}}}',
             '{"action":"finish","arguments":{}}',
         ]
     )
 
-    result = asyncio.run(run_with_backend(backend, workspace=tmp_path))
+    result = asyncio.run(run_with_backend(backend, workspace=workspace))
     final_code = calculator.read_text(encoding="utf-8")
 
     assert result.status == "completed"
-    assert result.steps == 5
+    assert result.steps == 8
     assert [item["action"] for item in result.history] == [
-        "read_text",
-        "run_process",
-        "replace_text",
-        "run_process",
+        "capability_search", "component_expand", "capability_describe",
+        "capability_invoke", "capability_invoke", "capability_invoke", "capability_invoke",
     ]
-    first_pytest = result.history[1]["result"]["structured_content"]
-    second_pytest = result.history[3]["result"]["structured_content"]
+    first_pytest = result.history[4]["result"]["structured_content"]["data"]
+    second_pytest = result.history[6]["result"]["structured_content"]["data"]
     assert first_pytest["returncode"] != 0
     assert second_pytest["returncode"] == 0, second_pytest
+    receipts = [result.history[index]["result"]["structured_content"]["meta"]["execution_receipt"]
+                for index in (4, 5, 6)]
+    assert [r["task_status"] for r in receipts] == ["failed", "completed", "completed"]
+    assert len({r["task_id"] for r in receipts}) == 3
     assert "return a + b" in final_code
 
 
@@ -93,8 +103,8 @@ def test_unknown_tool_is_rejected_before_execution():
 def test_step_limit_stops_model_that_never_finishes():
     backend = FakeModelBackend(
         responses=[
-            '{"action":"read_text","arguments":{"path":"agent_test/calculator.py"}}',
-            '{"action":"read_text","arguments":{"path":"agent_test/calculator.py"}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"core.read_text","arguments":{"path":"agent_test/calculator.py"}}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"core.read_text","arguments":{"path":"agent_test/calculator.py"}}}',
         ]
     )
     result = asyncio.run(run_with_backend(backend, max_steps=2))
@@ -107,7 +117,7 @@ def test_step_limit_stops_model_that_never_finishes():
 def test_tool_failure_becomes_observation_and_loop_continues():
     backend = FakeModelBackend(
         responses=[
-            '{"action":"read_text","arguments":{"path":"missing.txt"}}',
+            '{"action":"capability_invoke","arguments":{"capability_id":"core.read_text","arguments":{"path":"missing.txt"}}}',
             '{"action":"finish","arguments":{}}',
         ]
     )

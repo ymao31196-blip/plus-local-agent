@@ -1,0 +1,187 @@
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -35,6 +35,15 @@
+         }
+         return $null
+     }
++}
++
++# Resolve an explicitly requested worksheet without falling back to another sheet.
++function Get-TargetExcelSheet($excel, $p) {
++    $wb = $excel.ActiveWorkbook
++    if ($null -eq $wb) { throw "No active workbook" }
++    $sheet = if ($p.sheet) { $wb.Sheets.Item([string]$p.sheet) } else { $excel.ActiveSheet }
++    if ($null -eq $sheet) { throw "Worksheet not found or no active worksheet" }
++    return $sheet
+ }
+ 
+ function Get-WpsWord {
+@@ -554,11 +563,18 @@
+     "getCellValue" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $cell = $sheet.Cells.Item($p.row, $p.col)
+-        Output-Json @{ success = $true; data = @{ value = $cell.Value2; text = $cell.Text; formula = $cell.Formula } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $sheet = Get-TargetExcelSheet $excel $p
++            if ($p.row -lt 1 -or $p.col -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row -or [math]::Floor([double]$p.col) -ne [double]$p.col) {
++                throw "Cell row and column must be positive integers"
++            }
++            $cell = $sheet.Cells.Item($p.row, $p.col)
++            if ($null -eq $cell) { throw "Cell not found" }
++            Output-Json @{ success = $true; data = @{ value = $cell.Value2; text = $cell.Text; formula = $cell.Formula } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setCellValue" {
+@@ -573,16 +589,21 @@
+     "getRangeData" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $range = $sheet.Range($p.range)
+-        $data = @()
+-        for ($r = 1; $r -le $range.Rows.Count; $r++) {
+-            $row = @()
+-            for ($c = 1; $c -le $range.Columns.Count; $c++) { $row += $range.Cells.Item($r, $c).Value2 }
+-            $data += ,@($row)
+-        }
+-        Output-Json @{ success = $true; data = @{ data = $data } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $sheet = Get-TargetExcelSheet $excel $p
++            $range = $sheet.Range($p.range)
++            if ($null -eq $range) { throw "Range not found" }
++            $data = @()
++            for ($r = 1; $r -le $range.Rows.Count; $r++) {
++                $row = @()
++                for ($c = 1; $c -le $range.Columns.Count; $c++) { $row += $range.Cells.Item($r, $c).Value2 }
++                $data += ,@($row)
++            }
++            Output-Json @{ success = $true; data = @{ data = $data } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setRangeData" {
+@@ -1056,12 +1077,18 @@
+     "getFormula" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $cell = $sheet.Range($p.cell)
+-        $formula = if ($cell.Formula) { $cell.Formula } else { "" }
+-        $formulaLocal = ""
+-        try { $formulaLocal = $cell.FormulaLocal } catch { $formulaLocal = "" }
+-        Output-Json @{ success = $true; data = @{ cell = $p.cell; formula = $formula; formulaLocal = $formulaLocal; hasFormula = ($formula -like "=*") } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $sheet = Get-TargetExcelSheet $excel $p
++            $cell = $sheet.Range($p.cell)
++            if ($null -eq $cell -or $cell.Count -ne 1) { throw "Expected one valid cell" }
++            $formula = if ($cell.Formula) { $cell.Formula } else { "" }
++            $formulaLocal = ""
++            try { $formulaLocal = $cell.FormulaLocal } catch { $formulaLocal = "" }
++            Output-Json @{ success = $true; data = @{ cell = $p.cell; formula = $formula; formulaLocal = $formulaLocal; hasFormula = ($formula -like "=*") } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setArrayFormula" {
+@@ -1076,16 +1103,22 @@
+     "getCellInfo" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $cell = $sheet.Range($p.cell)
+-        $value = $cell.Value2
+-        $formula = if ($cell.Formula) { $cell.Formula } else { "" }
+-        $numberFormat = if ($cell.NumberFormat) { $cell.NumberFormat } else { "" }
+-        $fontName = if ($cell.Font.Name) { $cell.Font.Name } else { "" }
+-        $fontSize = if ($cell.Font.Size) { $cell.Font.Size } else { 0 }
+-        $bold = if ($null -ne $cell.Font.Bold) { [bool]$cell.Font.Bold } else { $false }
+-        $bgColor = if ($null -ne $cell.Interior.Color) { $cell.Interior.Color } else { 0 }
+-        Output-Json @{ success = $true; data = @{ cell = $p.cell; value = $value; formula = $formula; numberFormat = $numberFormat; font = @{ name = $fontName; size = $fontSize; bold = $bold }; backgroundColor = $bgColor } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $sheet = Get-TargetExcelSheet $excel $p
++            $cell = $sheet.Range($p.cell)
++            if ($null -eq $cell -or $cell.Count -ne 1) { throw "Expected one valid cell" }
++            $value = $cell.Value2
++            $formula = if ($cell.Formula) { $cell.Formula } else { "" }
++            $numberFormat = if ($cell.NumberFormat) { $cell.NumberFormat } else { "" }
++            $fontName = if ($cell.Font.Name) { $cell.Font.Name } else { "" }
++            $fontSize = if ($cell.Font.Size) { $cell.Font.Size } else { 0 }
++            $bold = if ($null -ne $cell.Font.Bold) { [bool]$cell.Font.Bold } else { $false }
++            $bgColor = if ($null -ne $cell.Interior.Color) { $cell.Interior.Color } else { 0 }
++            Output-Json @{ success = $true; data = @{ cell = $p.cell; value = $value; formula = $formula; numberFormat = $numberFormat; font = @{ name = $fontName; size = $fontSize; bold = $bold }; backgroundColor = $bgColor } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "refreshLinks" {
+@@ -1401,14 +1434,21 @@
+     "getSheetList" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheets = @()
+-        for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
+-            $sheet = $wb.Sheets.Item($i)
+-            $sheets += @{ name = $sheet.Name; index = $i; visible = $sheet.Visible }
+-        }
+-        Output-Json @{ success = $true; data = @{ sheets = $sheets; count = $sheets.Count; activeSheet = $excel.ActiveSheet.Name } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $wb = $excel.ActiveWorkbook
++            if ($null -eq $wb) { throw "No active workbook" }
++            $activeName = $excel.ActiveSheet.Name
++            $sheets = @()
++            for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
++                $sheet = $wb.Sheets.Item($i)
++                # The TypeScript handler displays index + 1; COM is 1-based.
++                $sheets += @{ name = $sheet.Name; index = ($i - 1); active = ($sheet.Name -eq $activeName); visible = $sheet.Visible }
++            }
++            Output-Json @{ success = $true; data = @{ sheets = $sheets; count = $sheets.Count; activeSheet = $activeName } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "switchSheet" {
+@@ -1542,10 +1582,20 @@
+     "getSelection" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sel = $excel.Selection
+-        if ($null -eq $sel) { Output-Json @{ success = $false; error = "No selection" }; exit }
+-        $addr = $sel.Address()
+-        Output-Json @{ success = $true; data = @{ address = $addr; rows = $sel.Rows.Count; columns = $sel.Columns.Count } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $sel = $excel.Selection
++            if ($null -eq $sel) { throw "No selection" }
++            $addr = $sel.Address()
++            $rows = $sel.Rows.Count
++            $columns = $sel.Columns.Count
++            $sheet = $excel.ActiveSheet.Name
++            if (-not $addr -or -not $sheet -or $rows -lt 1 -or $columns -lt 1) { throw "No valid cell range selection" }
++            # Retain existing rows/columns for callers and match the TS contract.
++            Output-Json @{ success = $true; data = @{ address = $addr; sheet = $sheet; rowCount = $rows; columnCount = $columns; rows = $rows; columns = $columns } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "clearRange" {

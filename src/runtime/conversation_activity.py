@@ -159,6 +159,10 @@ _SAFE_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,95}$")
 CURRENT_CONVERSATION_NUMBER: ContextVar[int | None] = ContextVar(
     "pla_current_conversation_number", default=None
 )
+# Telemetry-only request scope; never used for authorization.
+CURRENT_DESKTOP_MANAGEMENT: ContextVar[bool] = ContextVar(
+    "pla_current_desktop_management", default=False
+)
 
 
 def current_conversation_number() -> int | None:

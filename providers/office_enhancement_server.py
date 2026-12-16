@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+from contextlib import contextmanager
 import importlib.metadata
 import json
 import mimetypes
@@ -11,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import winreg
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -18,6 +21,11 @@ from typing import Any
 
 from fastmcp import FastMCP
 from lxml import etree
+
+if __package__:
+    from . import office_batch_recovery
+else:
+    import office_batch_recovery
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
@@ -142,6 +150,203 @@ def _require_pdf(path: Path) -> None:
         raise ValueError(f"PDF file does not exist: {path}")
 
 
+def _validate_generated_file(path: Path) -> None:
+    """Lightweight output checks; an old destination is never evidence of success."""
+    if not path.is_file() or path.stat().st_size == 0:
+        raise RuntimeError("Office engine did not create a nonempty output")
+    suffix = path.suffix.casefold()
+    if suffix == ".pptx":
+        with zipfile.ZipFile(path) as archive:
+            if not {"[Content_Types].xml", "ppt/presentation.xml"} <= set(archive.namelist()):
+                raise RuntimeError("Generated PPTX lacks required package members")
+    elif suffix == ".pdf":
+        with path.open("rb") as handle:
+            if handle.read(5) != b"%PDF-":
+                raise RuntimeError("Generated PDF lacks PDF signature")
+            handle.seek(max(0, path.stat().st_size - 8192))
+            if not handle.read().rstrip().endswith(b"%%EOF"):
+                raise RuntimeError("Generated PDF lacks terminal EOF")
+    elif suffix == ".png":
+        with path.open("rb") as handle:
+            if handle.read(8) != bytes.fromhex("89504e470d0a1a0a"):
+                raise RuntimeError("Generated PNG lacks PNG signature")
+            if path.stat().st_size < 20:
+                raise RuntimeError("Generated PNG is truncated")
+            handle.seek(-12, os.SEEK_END)
+            if handle.read() != bytes.fromhex("0000000049454e44ae426082"):
+                raise RuntimeError("Generated PNG lacks terminal IEND")
+
+
+@contextmanager
+def _staged_output(target: Path):
+    # Same parent/volume: preserve an existing destination until verified.
+    with tempfile.TemporaryDirectory(prefix=".pla-office-", dir=target.parent) as directory:
+        staged = Path(directory) / target.name
+        yield staged
+        _validate_generated_file(staged)
+        os.replace(staged, target)
+
+
+# The batch API does not overwrite existing outputs. Hard-link publication
+# reserves each absent name atomically (including a concurrent create).
+MAX_BATCH_OUTPUTS = 128
+MAX_BATCH_FILE_BYTES = 64 * 1024 * 1024
+MAX_BATCH_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_EXTRACT_PAGES = 1000
+MAX_EXTRACT_IMAGE_REFS = 10000
+
+
+def _output_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class _OfficeOutputBatch:
+    """Stage on each destination volume; reserve names without clobbering."""
+    def __init__(self):
+        self._dirs: dict[Path, Path] = {}
+        self._items: list[tuple[Path, Path, str]] = []
+        self._written_bytes = 0
+        self.cleanup_incomplete = False
+        self.batch_id = uuid.uuid4().hex
+        self._leases = {}
+        self._preserve = False
+
+    def _record(self, phase, verified=()):
+        digests = {target: digest for target, _, _, digest in verified}
+        for parent, directory in self._dirs.items():
+            office_batch_recovery.save(directory, {
+                "version": 1, "batch_id": self.batch_id, "phase": phase,
+                "group_size": len(self._items),
+                "entries": [{"target": target.name, "staged": staged.name,
+                             "sha256": digests.get(target)}
+                            for target, staged, _ in self._items if target.parent == parent],
+            })
+
+    def stage(self, target: Path, label: str) -> Path:
+        if len(self._items) >= MAX_BATCH_OUTPUTS:
+            raise ValueError("Office output batch exceeds file count limit")
+        if target.exists() or target.is_symlink():
+            raise FileExistsError("Office batch output already exists; choose a new path")
+        if any(target == existing for existing, _, _ in self._items):
+            raise ValueError("Duplicate Office batch output")
+        parent = target.parent
+        if parent not in self._dirs:
+            self._dirs[parent] = Path(tempfile.mkdtemp(prefix=".pla-office-batch-", dir=parent))
+            self._leases[parent] = office_batch_recovery.create_lease(self._dirs[parent])
+        staged = self._dirs[parent] / f"{len(self._items):04d}{target.suffix}"
+        self._items.append((target, staged, label))
+        self._record("staging")
+        return staged
+
+    def stage_bytes(self, target: Path, label: str, payload: bytes) -> None:
+        if not isinstance(payload, bytes) or not payload:
+            raise ValueError("Extracted image is empty or not bytes")
+        if len(payload) > MAX_BATCH_FILE_BYTES or self._written_bytes + len(payload) > MAX_BATCH_TOTAL_BYTES:
+            raise ValueError("Office output batch exceeds byte limit")
+        staged = self.stage(target, label)
+        with staged.open("xb") as handle:
+            handle.write(payload)
+        self._written_bytes += len(payload)
+
+    def publish(self) -> dict[str, Any]:
+        verified = []
+        total = 0
+        for target, staged, label in self._items:
+            if staged.is_symlink():
+                raise RuntimeError("Office staging output must be an ordinary file")
+            _validate_generated_file(staged)
+            size = staged.stat().st_size
+            total += size
+            if size > MAX_BATCH_FILE_BYTES or total > MAX_BATCH_TOTAL_BYTES:
+                raise ValueError("Office output batch exceeds byte limit")
+            verified.append((target, staged, label, _output_digest(staged)))
+        # Check every target before making any visible. os.link still protects
+        # against a competing creator between these checks and publication.
+        for target, _, _, _ in verified:
+            if target.exists() or target.is_symlink():
+                raise FileExistsError("Office batch output already exists; choose a new path")
+        self._record("prepared", verified)
+        published = []
+        try:
+            for target, staged, label, digest in verified:
+                os.link(staged, target)
+                published.append((target, staged, label, digest))
+                if _output_digest(target) != digest:
+                    raise RuntimeError("Office output changed during publication")
+        except Exception as exc:
+            rolled_back = []
+            unresolved = []
+            for target, staged, label, digest in reversed(published):
+                try:
+                    if not target.exists() and not target.is_symlink():
+                        rolled_back.append(label)
+                    elif (
+                        not target.is_symlink() and target.samefile(staged)
+                        and _output_digest(target) == digest
+                    ):
+                        target.unlink()
+                        rolled_back.append(label)
+                    else:
+                        unresolved.append(label)
+                except OSError:
+                    unresolved.append(label)
+            self._preserve = bool(unresolved)
+            try:
+                self._record("rollback_incomplete" if unresolved else "rolled_back", verified)
+            except OSError:
+                self._preserve = True
+            return {
+                "batch_id": self.batch_id,
+                "status": "indeterminate" if unresolved else "failed",
+                "publication_status": "rollback_incomplete" if unresolved else "rolled_back",
+                "rolled_back_paths": rolled_back,
+                "unreverted_paths": unresolved,
+                "retry_safe": False,
+                "error": {
+                    "type": "OfficeBatchPublicationError",
+                    "cause_type": type(exc).__name__,
+                    "message": "Office output batch publication failed; inspect the reported paths before retrying",
+                },
+            }
+        try:
+            self._record("committed", verified)
+        except OSError as exc:
+            self._preserve = True
+            return {"status": "indeterminate", "publication_status": "published_record_incomplete",
+                    "batch_id": self.batch_id, "retry_safe": False,
+                    "error": {"type": "OfficeBatchPublicationError", "cause_type": type(exc).__name__,
+                              "message": "Outputs were published; verify recovery record before retrying"}}
+        return {"status": "completed", "publication_status": "published", "batch_id": self.batch_id}
+
+    def close(self) -> None:
+        for lease in self._leases.values():
+            if not lease.closed:
+                lease.close()
+        if self._preserve:
+            self.cleanup_incomplete = True
+            return
+        for directory in self._dirs.values():
+            try:
+                shutil.rmtree(directory)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                self.cleanup_incomplete = True
+
+    def finish(self, result: dict[str, Any] | None) -> None:
+        self.close()
+        if result is not None and self.cleanup_incomplete:
+            result["staging_cleanup_incomplete"] = True
+            if self._preserve:
+                result["recovery_inspection_required"] = True
+        elif result is None and self.cleanup_incomplete:
+            raise RuntimeError("Office staging cleanup incomplete; inspect output directory before retrying")
+
+
 def _node_executable() -> str:
     if os.environ.get('PLA_DESKTOP_RUNTIME') == '1':
         node = Path(os.environ['PLA_INSTALL_RESOURCES']) / 'node.exe'
@@ -205,9 +410,9 @@ def _normalize_overlay_spec(root: str, spec: dict[str, Any]) -> dict[str, Any]:
 
 
 @mcp.tool
-def office_enhancement_status() -> dict[str, Any]:
+def office_enhancement_status(root: str = "workspace", recovery_directory: str | None = None) -> dict[str, Any]:
     """Report Office enhancement dependencies, COM registrations and artifact-tool availability."""
-    return {
+    result = {
         "status": "ready",
         "provider_version": "0.1.0",
         "python": sys.version.split()[0],
@@ -222,6 +427,10 @@ def office_enhancement_status() -> dict[str, Any]:
             "wps_ket": _com_registered("Ket.Application"),
         },
     }
+
+    if recovery_directory is not None:
+        result["batch_recovery"] = office_batch_recovery.inspect(_resolve(root, recovery_directory, "read"))
+    return result
 
 
 @mcp.tool
@@ -249,55 +458,39 @@ def artifact_build_overlay(
     if not helper.is_file():
         raise RuntimeError("artifact-tool helper is missing")
 
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        suffix=".json",
-        prefix="pla-office-overlay-",
-        delete=False,
-        encoding="utf-8",
-    ) as handle:
-        json.dump(normalized, handle, ensure_ascii=False)
-        spec_path = Path(handle.name)
-
+    batch = _OfficeOutputBatch()
+    result = None
     try:
-        argv = [
-            _node_executable(),
-            str(helper),
-            str(info["root"]),
-            str(spec_path),
-            str(output),
-            str(preview) if preview else "-",
-        ]
-        completed = subprocess.run(
-            argv,
-            cwd=str(PROJECT_ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=180,
-            shell=False,
-            check=False,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                completed.stderr[-6000:].strip()
-                or completed.stdout[-6000:].strip()
-                or f"artifact-tool exited with {completed.returncode}"
+        staged_output = batch.stage(output, output_path)
+        staged_preview = batch.stage(preview, preview_path) if preview is not None else None
+        with tempfile.TemporaryDirectory(prefix="pla-office-overlay-") as directory:
+            spec_path = Path(directory) / "spec.json"
+            spec_path.write_text(json.dumps(normalized, ensure_ascii=False), encoding="utf-8")
+            argv = [
+                _node_executable(), str(helper), str(info["root"]), str(spec_path),
+                str(staged_output), str(staged_preview) if staged_preview else "-",
+            ]
+            completed = subprocess.run(
+                argv, cwd=str(PROJECT_ROOT), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=180, shell=False, check=False,
             )
-        if not output.is_file():
-            raise RuntimeError("artifact-tool did not create the requested PPTX")
-        return {
-            "status": "completed",
+            if completed.returncode != 0:
+                raise RuntimeError("artifact-tool failed with exit code " + str(completed.returncode))
+        output_bytes = staged_output.stat().st_size if staged_output.is_file() else 0
+        result = batch.publish()
+        if result["status"] != "completed":
+            return result
+        result.update({
             "output_path": output_path,
-            "output_bytes": output.stat().st_size,
-            "preview_path": preview_path if preview and preview.is_file() else None,
+            "output_bytes": output_bytes,
+            "preview_path": preview_path if preview is not None else None,
             "artifact_tool_version": info["version"],
             "element_count": len(normalized["elements"]),
-            "stdout": completed.stdout[-4000:],
-        }
+            "helper_stdout_omitted": True,
+        })
+        return result
     finally:
-        spec_path.unlink(missing_ok=True)
+        batch.finish(result)
 
 
 def _slide_path(index: int) -> str:
@@ -421,8 +614,8 @@ def pptx_merge_overlay(
     _require_pptx(overlay)
     if output.suffix.casefold() != ".pptx":
         raise ValueError("output_path must end with .pptx")
-    if output.resolve() == source.resolve():
-        raise ValueError("output_path must differ from input_path")
+    if output.resolve() in {source.resolve(), overlay.resolve()}:
+        raise ValueError("output_path must differ from input_path and overlay_path")
 
     target_slide_path = _slide_path(target_slide)
     donor_slide_path = _slide_path(overlay_slide)
@@ -559,9 +752,10 @@ def pptx_merge_overlay(
             content_types, xml_declaration=True, encoding="UTF-8", standalone=True
         )
 
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as out_zip:
-        for name, data in package.items():
-            out_zip.writestr(name, data)
+    with _staged_output(output) as staged:
+        with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as out_zip:
+            for name, data in package.items():
+                out_zip.writestr(name, data)
 
     return {
         "status": "completed",
@@ -705,17 +899,16 @@ def powerpoint_render_slide(
     if not (320 <= width <= 7680 and 240 <= height <= 4320):
         raise ValueError("render dimensions are out of bounds")
 
-    pythoncom, app, presentation = _open_powerpoint(source)
-    try:
-        if slide_number > presentation.Slides.Count:
-            raise ValueError("slide_number exceeds slide count")
-        presentation.Slides(slide_number).Export(
-            str(output), "PNG", int(width), int(height)
-        )
-    finally:
-        _close_powerpoint(pythoncom, app, presentation)
-    if not output.is_file():
-        raise RuntimeError("PowerPoint did not create the PNG")
+    with _staged_output(output) as staged:
+        pythoncom, app, presentation = _open_powerpoint(source)
+        try:
+            if slide_number > presentation.Slides.Count:
+                raise ValueError("slide_number exceeds slide count")
+            presentation.Slides(slide_number).Export(
+                str(staged), "PNG", int(width), int(height)
+            )
+        finally:
+            _close_powerpoint(pythoncom, app, presentation)
     return {
         "status": "completed",
         "input_path": input_path,
@@ -740,13 +933,12 @@ def powerpoint_render_pdf(
     if output.suffix.casefold() != ".pdf":
         raise ValueError("output_path must end with .pdf")
 
-    pythoncom, app, presentation = _open_powerpoint(source)
-    try:
-        presentation.SaveAs(str(output), 32)
-    finally:
-        _close_powerpoint(pythoncom, app, presentation)
-    if not output.is_file():
-        raise RuntimeError("PowerPoint did not create the PDF")
+    with _staged_output(output) as staged:
+        pythoncom, app, presentation = _open_powerpoint(source)
+        try:
+            presentation.SaveAs(str(staged), 32)
+        finally:
+            _close_powerpoint(pythoncom, app, presentation)
     return {
         "status": "completed",
         "input_path": input_path,
@@ -777,56 +969,70 @@ def pdf_extract_images(
     source = _resolve(root, input_path, "read")
     _require_pdf(source)
     out_dir = _resolve(root, output_dir, "write")
-    out_dir.mkdir(parents=True, exist_ok=True)
     if not (1 <= min_width <= 10000 and 1 <= min_height <= 10000):
         raise ValueError("minimum image dimensions are out of bounds")
-
-    document = fitz.open(source)
+    if page_numbers is not None and (
+        len(page_numbers) > MAX_EXTRACT_PAGES
+        or any(type(page_no) is not int for page_no in page_numbers)
+    ):
+        raise ValueError("invalid or excessive page selection")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    batch = _OfficeOutputBatch()
+    result = None
     try:
-        selected = (
-            set(page_numbers)
-            if page_numbers
-            else set(range(1, document.page_count + 1))
-        )
-        outputs = []
-        seen_xrefs = set()
-        for page_no in sorted(selected):
-            if not 1 <= page_no <= document.page_count:
-                raise ValueError(f"invalid page number: {page_no}")
-            page = document.load_page(page_no - 1)
-            for image_index, image in enumerate(page.get_images(full=True), start=1):
-                xref = int(image[0])
-                if xref in seen_xrefs:
-                    continue
-                seen_xrefs.add(xref)
-                info = document.extract_image(xref)
-                width = int(info.get("width", 0))
-                height = int(info.get("height", 0))
-                if width < min_width or height < min_height:
-                    continue
-                ext = str(info.get("ext") or "bin").casefold()
-                filename = f"page_{page_no:03d}_image_{image_index:02d}_xref_{xref}.{ext}"
-                target = out_dir / filename
-                target.write_bytes(info["image"])
-                outputs.append(
-                    {
-                        "page": page_no,
-                        "xref": xref,
-                        "width": width,
-                        "height": height,
-                        "path": str(PurePosixPath(output_dir) / filename),
-                        "bytes": target.stat().st_size,
-                    }
-                )
-        return {
-            "status": "completed",
-            "input_path": input_path,
-            "output_dir": output_dir,
-            "image_count": len(outputs),
-            "images": outputs,
-        }
+        document = fitz.open(source)
+        try:
+            if page_numbers is None and document.page_count > MAX_EXTRACT_PAGES:
+                raise ValueError("PDF has too many pages for one extraction; select a bounded range")
+            selected = (
+                set(page_numbers) if page_numbers is not None
+                else set(range(1, document.page_count + 1))
+            )
+            if any(not 1 <= page_no <= document.page_count for page_no in selected):
+                raise ValueError("invalid page number in selection")
+            outputs = []
+            seen_xrefs = set()
+            scanned = 0
+            for page_no in sorted(selected):
+                page = document.load_page(page_no - 1)
+                for image_index, image in enumerate(page.get_images(full=True), start=1):
+                    scanned += 1
+                    if scanned > MAX_EXTRACT_IMAGE_REFS:
+                        raise ValueError("PDF image reference count exceeds extraction limit")
+                    xref = int(image[0])
+                    if xref in seen_xrefs:
+                        continue
+                    seen_xrefs.add(xref)
+                    info = document.extract_image(xref)
+                    width = int(info.get("width", 0))
+                    height = int(info.get("height", 0))
+                    if width < min_width or height < min_height:
+                        continue
+                    ext = str(info.get("ext") or "bin").casefold()
+                    if not re.fullmatch(r"[a-z0-9]{1,8}", ext):
+                        raise ValueError("Invalid extracted image extension")
+                    filename = f"page_{page_no:03d}_image_{image_index:02d}_xref_{xref}.{ext}"
+                    target = out_dir / filename
+                    label = str(PurePosixPath(output_dir) / filename)
+                    payload = info["image"]
+                    batch.stage_bytes(target, label, payload)
+                    outputs.append({
+                        "page": page_no, "xref": xref, "width": width, "height": height,
+                        "path": label, "bytes": len(payload),
+                    })
+        finally:
+            document.close()
+        # Closing the document is also part of staging, before publication.
+        result = batch.publish()
+        if result["status"] != "completed":
+            return result
+        result.update({
+            "input_path": input_path, "output_dir": output_dir,
+            "image_count": len(outputs), "images": outputs,
+        })
+        return result
     finally:
-        document.close()
+        batch.finish(result)
 
 
 @mcp.tool
@@ -866,7 +1072,8 @@ def pdf_render_region(
             clip=rect,
             alpha=False,
         )
-        pixmap.save(output)
+        with _staged_output(output) as staged:
+            pixmap.save(staged)
         return {
             "status": "completed",
             "input_path": input_path,

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "windows-management",
+  "components": [
+    {
+      "id": "system",
+      "title": "Windows system management",
+      "description": "Inspect and manage Windows system settings.",
+      "aliases": [
+        "windows",
+        "system",
+        "service",
+        "系统",
+        "服务",
+        "注册表",
+        "磁盘",
+        "cpu",
+        "gpu",
+        "memory",
+        "内存",
+        "使用率",
+        "系统信息"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "检查CPU、GPU和内存状态",
+        "查看Windows服务和系统信息",
+        "诊断本机端口与进程"
+      ],
+      "examples": [
+        "查看本机CPU和GPU使用率",
+        "检查指定TCP端口占用进程"
+      ],
+      "tags": [
+        "windows",
+        "system",
+        "services",
+        "hardware"
+      ],
+      "default": true
+    }
+  ]
+}

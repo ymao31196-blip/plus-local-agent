@@ -23,13 +23,19 @@ from jsonschema.exceptions import SchemaError
 
 from artifacts.artifact_runtime import ArtifactInvocation
 from capabilities.capability_registry import CapabilityRegistry
+from capabilities.office_transfer_cache import CACHE_TOOLS, OfficeTransferCache
 from runtime.event_runtime import EventStore
 from runtime.conversation_activity import current_conversation_number
+from runtime.activity_runtime import result_failed, _safe_program_name
 from runtime.failure_diagnostics import exception_diagnostic, result_diagnostic
 from hooks.observer_hook_runtime import ObserverHookRuntime
 from hooks.gate_hook_runtime import GateHookRuntime
-from mcp_runtime.mcp_client_manager import MCPClientManager
+from mcp_runtime.mcp_client_manager import (
+    MCPClientManager, ProviderBusyError, ProviderInvocationIndeterminate,
+    APPROVED_CONTRACT, ProviderContractChanged, contract_fingerprint, check_approved_contract,
+)
 from runtime.runtime_context import INVOCATION_TRACE, InvocationTrace
+from runtime.sync_receipt import SynchronousResult
 
 
 def _jsonable(value: Any) -> Any:
@@ -46,12 +52,28 @@ def _jsonable(value: Any) -> Any:
 
 
 _SEMANTIC_FAILURE_STATUSES = {
-    "failed",
-    "error",
-    "timeout",
-    "precondition_failed",
-    "blocked",
-    "not_ready",
+    "failed", "error", "timeout", "precondition_failed", "blocked",
+    "not_ready", "partial", "cancelled", "indeterminate",
+}
+# These operations observe existing state rather than performing the observed
+# work. A terminal failure of that work is not a failed query.
+_STATE_OBSERVATION_CAPABILITIES = {
+    "runtime.task_result", "runtime.cancel_task",
+    "runtime.execution_runner_result", "runtime.restart_status",
+    "runtime.desktop_install_status", "windows.service_control_status",
+    "core.transaction_get", "core.capability_route",
+    "windows.service_control_preflight",
+    "runtime.lifecycle_status", "runtime.browser_status",
+    # Backend readiness and prior elevation-worker outcomes are observations.
+    # Actual install/uninstall invocations still use normal failure semantics.
+    "computer.status", "software-migration.elevation_broker_status",
+    "software-migration.elevated_install_status",
+    "software-migration.elevated_uninstall_status",
+}
+# Only bounded, recognized state labels are safe to put in audit events.
+_OBSERVED_STATE_LABELS = _SEMANTIC_FAILURE_STATUSES | {
+    "completed", "ready", "degraded", "queued", "running", "stopped",
+    "missing", "external_pending", "pending_external", "pending",
 }
 
 
@@ -66,16 +88,38 @@ def _stable_sha256(value: Any) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def _semantic_result_status(result: dict[str, Any]) -> str:
+def _semantic_result_status(result: dict[str, Any], capability_id: str | None = None) -> str:
+    top = result.get("status")
+    if isinstance(top, str) and top in _SEMANTIC_FAILURE_STATUSES:
+        return top
     if result.get("is_error") is True:
         return "failed"
-    top = result.get("status")
     data = result.get("data")
     if isinstance(data, dict):
+        if (capability_id or result.get("capability_id")) in _STATE_OBSERVATION_CAPABILITIES:
+            return "error" if data.get("status") == "error" else str(top or "completed")
         nested = data.get("status")
+        if isinstance(nested, str) and nested in _SEMANTIC_FAILURE_STATUSES:
+            return nested
+        if data.get("timeout") is True:
+            return "timeout"
+        if data.get("ok") is False or data.get("success") is False:
+            return "failed"
+        if (capability_id or result.get("capability_id")) in {
+            "computer.activate", "computer.click", "computer.focus", "computer.invoke",
+            "computer.press", "computer.reveal", "computer.scroll", "computer.set_value",
+            "computer.type", "computer.screenshot", "computer.wait",
+        } and (nested == "not_matched" or (
+            type(data.get("returncode")) is int and data["returncode"] != 0
+        )):
+            return "failed"
         if isinstance(nested, str) and nested:
             return nested
     return str(top or "completed")
+
+
+def _semantic_failed(result: dict[str, Any], capability_id: str | None = None) -> bool:
+    return _semantic_result_status(result, capability_id) in _SEMANTIC_FAILURE_STATUSES
 
 
 def _public_artifact(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -100,13 +144,6 @@ from runtime.paths import data_root
 PROJECT_ROOT = data_root()
 _BROWSER_DOWNLOAD_PROVIDER_ID = "browser"
 _BROWSER_DOWNLOAD_REMOTE_NAME = "browser_click"
-_BROWSER_DOWNLOAD_RECOVERY_TIMEOUT_SECONDS = 4.0
-_BROWSER_DOWNLOAD_RECOVERY_POLL_SECONDS = 0.25
-_BROWSER_PARTIAL_SUFFIXES = {".crdownload", ".part", ".partial", ".tmp"}
-_BROWSER_RUNTIME_OBSERVATION_PATTERNS = (
-    re.compile(r"^page-.*\.ya?ml$", re.IGNORECASE),
-    re.compile(r"^(?:console|network)-.*\.log$", re.IGNORECASE),
-)
 
 
 def _approved_result_path_root(specification: dict[str, Any]) -> Path:
@@ -121,93 +158,138 @@ def _approved_result_path_root(specification: dict[str, Any]) -> Path:
     return approved_root
 
 
-def _snapshot_result_files(root: Path) -> dict[Path, tuple[int, int]]:
-    snapshot: dict[Path, tuple[int, int]] = {}
-    if not root.exists():
-        return snapshot
-    for candidate in root.rglob("*"):
-        try:
-            if not candidate.is_file():
-                continue
-            stat = candidate.stat()
-        except OSError:
-            continue
-        snapshot[candidate.resolve()] = (stat.st_size, stat.st_mtime_ns)
-    return snapshot
-
-
-def _is_browser_download_candidate(path: Path) -> bool:
-    if path.suffix.casefold() in _BROWSER_PARTIAL_SUFFIXES:
-        return False
-    name = path.name
-    return not any(
-        pattern.fullmatch(name)
-        for pattern in _BROWSER_RUNTIME_OBSERVATION_PATTERNS
+def _provider_invocation_failure(
+    descriptor: dict[str, Any], capability_id: str,
+    exc: ProviderBusyError | ProviderInvocationIndeterminate,
+    *, provider_recovery: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    busy = isinstance(exc, ProviderBusyError)
+    message = (
+        "Provider queue was busy; this request was not submitted."
+        if busy else
+        "No terminal provider response. The operation may have taken effect; "
+        "inspect the target before retrying. No automatic replay was attempted."
     )
+    data: dict[str, Any] = {
+        "status": "timeout" if busy else "indeterminate",
+        "timeout": busy or getattr(exc, "timed_out", False),
+        "request_submitted": False if busy else None,
+        "execution_complete": False if busy else None,
+        "retry_safe": busy,
+        "error": {"type": type(exc).__name__, "message": message},
+    }
+    if provider_recovery is not None:
+        data["provider_recovery"] = provider_recovery
+        data["artifact_attribution_verified"] = False
+        data["recovery_note"] = (
+            "Transport recovery does not verify the prior operation or identify its files. "
+            "No shared-directory file was imported or removed."
+        )
+    return {
+        "status": data["status"], "provider_id": descriptor["provider_id"],
+        "capability_id": capability_id, "remote_name": descriptor["remote_name"],
+        "data": data, "content": [{"type": "text", "text": message}],
+        "artifacts": [], "is_error": True,
+    }
 
 
-def _browser_download_looks_complete(path: Path) -> bool:
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return False
-    if size <= 0:
-        return False
-    if path.suffix.casefold() != ".pdf":
-        return True
-    try:
-        with path.open("rb") as handle:
-            if handle.read(5) != b"%PDF-":
-                return False
-            handle.seek(max(0, size - 8192))
-            tail = handle.read()
-    except OSError:
-        return False
-    return b"%%EOF" in tail
+# Source-reviewed legacy Windows Management functions return errors as plain
+# strings, not protocol exceptions. Scope matching to those exact tools and
+# leading phrases; document/page text from other providers is never parsed.
+_WINDOWS_LEGACY_ERROR_PREFIXES = {
+    "get_process_details": ("Error: No process found", "Error: Access denied", "Error getting process details:"),
+    "get_process_tree": ("Error: No process found", "Error building process tree:"),
+    "list_env_vars": ("Error: scope must be", "Error reading environment variables:"),
+    "get_gpu_details": ("Error retrieving GPU details:",),
+    "get_gpu_usage": ("Error fetching GPU usage:",),
+    "list_services": ("Error: psutil.win_service_iter",),
+    "analyze_directory_space": ("Error: Directory ", "Error: Permission denied"),
+}
+_WINDOWS_LEGACY_UNVERIFIED = {
+    "get_smart_disk_health": "No disk health data returned.",
+    "get_volume_health": "No volume health data returned.",
+    "get_windows_update_status": "No Windows Update status returned.",
+    "get_security_status": "No security status returned.",
+}
 
 
-async def _wait_for_browser_downloads(
-    contexts: list[
-        tuple[
-            dict[str, Any],
-            Path,
-            dict[Path, tuple[int, int]],
-        ]
-    ],
-) -> list[tuple[dict[str, Any], Path, Path]]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _BROWSER_DOWNLOAD_RECOVERY_TIMEOUT_SECONDS
-    last_signatures: dict[Path, tuple[int, int]] = {}
-    stable_polls: dict[Path, int] = {}
+def _windows_legacy_outcome(
+    capability_id: str, data: Any, content: list[dict[str, Any]],
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not capability_id.startswith("windows-management."):
+        return None
+    name = capability_id.split(".", 1)[1]
+    if isinstance(data, dict) and isinstance(data.get("powershell"), dict):
+        if data.get("status") in {"partial", "failed"}:
+            return None
+    text = data if isinstance(data, str) else None
+    if isinstance(data, dict) and isinstance(data.get("result"), str):
+        text = data["result"]
+    if text is None and len(content) == 1 and content[0].get("type") == "text":
+        text = content[0].get("text")
+    if not isinstance(text, str):
+        if name != "uninstall_software":
+            return None
+        text = ""
+    text = text.strip()
+    if any(text.startswith(prefix) for prefix in _WINDOWS_LEGACY_ERROR_PREFIXES.get(name, ())):
+        return {"status": "failed", "result": data, "error": {"type": "LegacyProviderError",
+                "message": "Provider returned a reviewed failure message; see original content"}}
+    if name in _WINDOWS_LEGACY_UNVERIFIED and text == _WINDOWS_LEGACY_UNVERIFIED[name]:
+        return {"status": "partial", "result": data, "error": {"type": "LegacyProviderError",
+                "message": "Provider returned no verified health data"}}
+    if name == "uninstall_software":
+        # The upstream Start-Process wrapper neither propagates the child exit
+        # code nor verifies registry removal. Its launch message is not proof.
+        if text.startswith(("No uninstall entry found", "Query matched ", "No uninstall command is available",
+                            "Uninstaller returned exit code ")):
+            return {"status": "failed", "result": data, "retry_safe": False,
+                    "error": {"type": "LegacyProviderError", "message": "Uninstall was rejected or failed; inspect original content"}}
+        if arguments.get("dry_run", True) is False:
+            return {"status": "indeterminate", "result": data, "retry_safe": False,
+                    "execution_complete": None, "error": {"type": "LegacyProviderError",
+                    "message": "Uninstaller outcome was not verified; inspect installed software before retrying"}}
+        if not text.startswith("Dry run. Would uninstall "):
+            return {"status": "failed", "result": data,
+                    "error": {"type": "LegacyProviderError", "message": "Uninstall preview was not confirmed"}}
+    return None
 
-    while True:
-        ready: list[tuple[dict[str, Any], Path, Path]] = []
-        for specification, approved_root, before in contexts:
-            current = _snapshot_result_files(approved_root)
-            for path, signature in current.items():
-                if before.get(path) == signature:
-                    continue
-                if not _is_browser_download_candidate(path):
-                    continue
 
-                if last_signatures.get(path) == signature:
-                    stable_polls[path] = stable_polls.get(path, 1) + 1
-                else:
-                    stable_polls[path] = 1
-                last_signatures[path] = signature
-
-                if (
-                    stable_polls[path] >= 2
-                    and _browser_download_looks_complete(path)
-                ):
-                    ready.append((specification, approved_root, path))
-
-        if ready:
-            ready.sort(key=lambda item: str(item[2]).casefold())
-            return ready
-        if loop.time() >= deadline:
-            return []
-        await asyncio.sleep(_BROWSER_DOWNLOAD_RECOVERY_POLL_SECONDS)
+def _external_reply_outcome(capability_id: str, content: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Reviewed exact provider reply contracts, never inspect document body text."""
+    if capability_id == "qmd-pilot.multi_get":
+        # QMD 2.8.3 emits errors and skipped entries as top-level TextContent;
+        # retrieved documents are ResourceContent, not these control messages.
+        texts = [item.get("text", "") for item in content if item.get("type") == "text"]
+        errors = sum(isinstance(t, str) and t.startswith("Errors:\n") for t in texts)
+        skipped = sum(isinstance(t, str) and t.startswith("[SKIPPED: ") and t.endswith("]") for t in texts)
+        if errors or skipped:
+            return {"status": "partial", "complete": False,
+                    "retrieved_count": sum(i.get("type") == "resource" for i in content),
+                    "error_blocks": errors, "skipped_count": skipped,
+                    "error": {"type": "LegacyProviderError",
+                              "message": "QMD returned incomplete results; inspect original content"}}
+    if capability_id in {
+        "drawio-official-mcp.open_drawio_xml", "drawio-official-mcp.open_drawio_csv",
+        "drawio-official-mcp.open_drawio_mermaid",
+    }:
+        # draw.io 1.10.0 creates a URL and launches a detached process; an
+        # asynchronous spawn failure is logged, not returned. Keep the URL.
+        prefix = "Draw.io Editor URL:\n"
+        claim = "\n\nThe diagram has been opened in your default browser."
+        for item in content:
+            t = item.get("text")
+            if item.get("type") != "text" or not isinstance(t, str) or not t.startswith(prefix) or claim not in t:
+                continue
+            url, _, notes = t[len(prefix):].partition(claim)
+            item["text"] = prefix + url + "\n\nBrowser launch requested; actual editor opening/rendering not verified." + notes
+            return {"status": "indeterminate", "editor_url": url,
+                    "browser_open_verified": False, "retry_safe": False,
+                    "execution_complete": None,
+                    "error": {"type": "LegacyProviderError",
+                              "message": "Editor URL generated; inspect browser before retrying"}}
+    return None
 
 
 class CapabilityBroker:
@@ -225,6 +307,7 @@ class CapabilityBroker:
         self._observer_hooks = observer_hooks
         self._gate_hooks = gate_hooks
         self._internal_handlers: dict[str, Callable[[dict[str, Any]], Any]] = {}
+        self._office_transfer_cache = OfficeTransferCache()
 
     def register_internal_handler(
         self,
@@ -240,6 +323,8 @@ class CapabilityBroker:
         self._internal_handlers[capability_id] = handler
 
     def _browser_provider_needs_recovery(self, exc: Exception) -> bool:
+        if isinstance(exc, (ProviderBusyError, ProviderContractChanged)):
+            return False
         try:
             state = self._mcp_clients.provider_status(
                 _BROWSER_DOWNLOAD_PROVIDER_ID
@@ -296,7 +381,7 @@ class CapabilityBroker:
         if not isinstance(arguments, dict):
             raise TypeError("arguments must be an object")
 
-        descriptor = self._registry.describe(capability_id)
+        descriptor = deepcopy(self._registry.describe(capability_id))
         if not descriptor["available"]:
             raise ValueError(f"Capability is unavailable: {capability_id}")
 
@@ -339,8 +424,14 @@ class CapabilityBroker:
                 f"Capability input schema is invalid: {capability_id}"
             ) from exc
 
+        provider_arguments = deepcopy(arguments)
+        # Only reviewed, explicitly opted-in public defaults are materialized.
+        for name in descriptor.get("materialize_defaults", ()):
+            provider_arguments.setdefault(
+                name, deepcopy(validation_schema["properties"][name]["default"])
+            )
         errors = sorted(
-            validator.iter_errors(arguments),
+            validator.iter_errors(provider_arguments),
             key=lambda error: tuple(str(part) for part in error.absolute_path),
         )
         if errors:
@@ -349,7 +440,7 @@ class CapabilityBroker:
             raise ValueError(
                 f"Invalid arguments for {capability_id} at {location}: {first.message}"
             )
-        return descriptor, dict(arguments)
+        return descriptor, provider_arguments
 
     def validate_invocation(
         self,
@@ -423,6 +514,7 @@ class CapabilityBroker:
         confirmation: str | None = None,
         transaction_context: bool = False,
         transaction_id: str | None = None,
+        expected_contract_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         if transaction_id is not None:
             if not transaction_context:
@@ -442,19 +534,31 @@ class CapabilityBroker:
                 confirmation,
                 transaction_context,
             )
-        except PermissionError as exc:
-            # Record only known capability IDs; never persist arbitrary caller strings.
+        except (PermissionError, ValueError, TypeError) as exc:
+            # Record only known capabilities; do not persist rejected values.
             try:
                 known_descriptor = self._registry.describe(capability_id)
+                diagnostic = exception_diagnostic(exc)
+                if isinstance(exc, PermissionError):
+                    event_type = "capability.policy_denied"
+                else:
+                    event_type = "capability.failed"
+                    diagnostic["failure_stage"] = "preflight"
+                    if not known_descriptor["available"]:
+                        diagnostic["failure_class"] = "dependency_error"
+                        diagnostic["failure_detail"] = "capability_unavailable"
                 self._emit_runtime_event(
-                    "capability.policy_denied", known_descriptor, capability_id,
+                    event_type, known_descriptor, capability_id,
                     correlation_id=uuid4().hex, causation_id=None,
-                    transaction_id=None,
-                    payload=exception_diagnostic(exc),
+                    transaction_id=transaction_id,
+                    payload=diagnostic,
                 )
             except Exception:
                 pass  # Telemetry cannot change enforcement or invocation.
             raise
+        approved_fingerprint = contract_fingerprint(descriptor)
+        if expected_contract_fingerprint is not None and approved_fingerprint != expected_contract_fingerprint:
+            raise ProviderContractChanged()
         correlation_id = uuid4().hex
         arguments_sha256 = _stable_sha256(provider_arguments)
         control_tags = {"event-control", "hook-control", "gate-control"}
@@ -527,6 +631,8 @@ class CapabilityBroker:
             payload={
                 "arguments_sha256": arguments_sha256,
                 "argument_keys": sorted(provider_arguments),
+                **({"program": label} if capability_id == "runtime.run_process"
+                   and (label := _safe_program_name(provider_arguments.get("program"))) else {}),
                 "risk_level": descriptor.get("risk_level"),
                 "requires_confirmation": bool(
                     descriptor.get("requires_confirmation")
@@ -548,14 +654,30 @@ class CapabilityBroker:
                 transaction_id=transaction_id,
             )
         )
+        contract_token = APPROVED_CONTRACT.set((
+            self._registry, capability_id, descriptor["provider_id"], approved_fingerprint,
+        ))
         try:
+            check_approved_contract()
             result = await self._invoke_without_events(
-                capability_id,
+                descriptor,
                 provider_arguments,
-                confirmation=confirmation,
                 transaction_context=transaction_context,
             )
-        except Exception as exc:
+        except ProviderContractChanged as exc:
+            message = str(exc)
+            result = {
+                "status": "failed", "provider_id": descriptor["provider_id"],
+                "capability_id": capability_id, "remote_name": descriptor["remote_name"],
+                "data": {
+                    "status": "failed", "request_submitted": False,
+                    "execution_complete": False, "retry_safe": False,
+                    "retry_after_rediscovery": True,
+                    "error": {"type": "ProviderContractChanged", "message": message},
+                },
+                "content": [{"type": "text", "text": message}], "artifacts": [], "is_error": True,
+            }
+        except (Exception, asyncio.CancelledError) as exc:
             self._emit_runtime_event(
                 "capability.failed",
                 descriptor,
@@ -575,13 +697,33 @@ class CapabilityBroker:
             )
             raise
         finally:
+            APPROVED_CONTRACT.reset(contract_token)
             INVOCATION_TRACE.reset(trace_token)
 
-        semantic_status = _semantic_result_status(result)
-        failed = (
-            result.get("is_error") is True
-            or semantic_status in _SEMANTIC_FAILURE_STATUSES
-        )
+        semantic_status = _semantic_result_status(result, capability_id)
+        failed = semantic_status in _SEMANTIC_FAILURE_STATUSES
+        # Normalize the public result to match the event, but diagnose the
+        # original provider result first to retain its business error category.
+        diagnostic = result_diagnostic(result) if failed else {}
+        if not failed and capability_id in _STATE_OBSERVATION_CAPABILITIES:
+            data = result.get("data")
+            observed_status = data.get("status") if isinstance(data, dict) else None
+            if isinstance(observed_status, str) and observed_status in _OBSERVED_STATE_LABELS:
+                diagnostic["observed_status"] = observed_status
+        if semantic_status == "accepted" and capability_id in {
+            "runtime.run_process", "runtime.run_powershell", "runtime.execute_actions", "runtime.submit_task",
+        }:
+            data = result.get("data")
+            if isinstance(data, dict) and isinstance(data.get("task_id"), str):
+                diagnostic["observed_status"] = "accepted"
+                diagnostic["task_id"] = data["task_id"]
+        metadata = result.get("meta")
+        receipt = metadata.get("execution_receipt") if isinstance(metadata, dict) else None
+        if isinstance(receipt, dict) and isinstance(receipt.get("task_id"), str):
+            diagnostic["task_id"] = receipt["task_id"]
+        if failed:
+            result["status"] = "failed"
+            result["is_error"] = True
         self._emit_runtime_event(
             "capability.failed" if failed else "capability.succeeded",
             descriptor,
@@ -594,7 +736,7 @@ class CapabilityBroker:
                 "result_sha256": _stable_sha256(result),
                 "semantic_status": semantic_status,
                 "is_error": bool(result.get("is_error")),
-                **(result_diagnostic(result) if failed else {}),
+                **diagnostic,
                 "artifact_ids": [
                     item.get("artifact_id")
                     for item in result.get("artifacts", [])
@@ -606,16 +748,39 @@ class CapabilityBroker:
 
     async def _invoke_without_events(
         self,
-        capability_id: str,
-        arguments: dict[str, Any],
+        descriptor: dict[str, Any],
+        provider_arguments: dict[str, Any],
         *,
-        confirmation: str | None = None,
         transaction_context: bool = False,
     ) -> dict[str, Any]:
-        descriptor, provider_arguments = self._validated_descriptor_and_arguments(
-            capability_id, arguments, confirmation, transaction_context
-        )
+        # Use exactly the descriptor and arguments that passed validation and
+        # Gate Hooks, never silently revalidate against a newer contract.
+        check_approved_contract()
+        capability_id = descriptor["id"]
         contract = descriptor.get("artifact_contract") or {}
+
+        if transaction_context and capability_id in {
+            "runtime.run_process", "runtime.run_powershell", "runtime.execute_actions",
+            "runtime.submit_task",
+        }:
+            from capabilities.native_capabilities import requires_durable_execution
+            if capability_id == "runtime.submit_task" or requires_durable_execution(
+                descriptor["remote_name"], provider_arguments,
+            ):
+                raise ValueError("Background execution cannot complete a transaction step; no task was submitted")
+
+        if capability_id in CACHE_TOOLS and descriptor["provider_id"] == "office":
+            if contract:
+                raise ValueError("Office transfer cache cannot have an artifact contract")
+            if "cache_id" not in descriptor.get("input_schema", {}).get("properties", {}):
+                raise ValueError("Office transfer cache requires the updated scoped provider contract")
+            data = self._office_transfer_cache.execute(capability_id, provider_arguments)
+            return {
+                "status": "completed", "provider_id": descriptor["provider_id"],
+                "capability_id": capability_id, "remote_name": descriptor["remote_name"],
+                "data": data, "content": [], "artifacts": [], "is_error": False,
+                "meta": {"runtime_transfer_cache": True},
+            }
 
         if capability_id == "browser.download":
             from browser.browser_download import download_browser_target
@@ -626,6 +791,13 @@ class CapabilityBroker:
                     target=provider_arguments["target"],
                     policy=contract.get("policy") or {},
                 )
+            except (ProviderBusyError, ProviderInvocationIndeterminate) as exc:
+                recovery = None
+                if self._browser_provider_needs_recovery(exc):
+                    recovery = await self._restore_browser_provider_after_failure()
+                # Failure here is from the metadata MCP call, before HTTP transfer.
+                return _provider_invocation_failure(descriptor, capability_id, exc,
+                                                    provider_recovery=recovery)
             except Exception as exc:
                 if self._browser_provider_needs_recovery(exc):
                     await self._restore_browser_provider_after_failure()
@@ -652,12 +824,25 @@ class CapabilityBroker:
                 raise ValueError(
                     f"Internal capability cannot declare an artifact contract: {capability_id}"
                 )
-            value = internal_handler(provider_arguments)
-            if inspect.isawaitable(value):
-                value = await value
+            # Internal handlers may perform their own nested broker calls.
+            # Do not attach the outer approval to independent provider work.
+            internal_token = APPROVED_CONTRACT.set(None)
+            try:
+                value = internal_handler(provider_arguments)
+                if inspect.isawaitable(value):
+                    value = await value
+            finally:
+                APPROVED_CONTRACT.reset(internal_token)
             json_data = _jsonable(value)
+            native_failed = "native-action" in descriptor.get("tags", ()) and result_failed(json_data)
+            if capability_id in {"runtime.task_result", "runtime.cancel_task"}:
+                native_failed = isinstance(json_data, dict) and json_data.get("status") == "error"
+            accepted = (capability_id in {"runtime.run_process", "runtime.run_powershell",
+                                           "runtime.execute_actions"}
+                        and isinstance(json_data, dict) and json_data.get("status") == "accepted"
+                        and isinstance(json_data.get("task_id"), str))
             return {
-                "status": "completed",
+                "status": "failed" if native_failed else "accepted" if accepted else "completed",
                 "provider_id": descriptor["provider_id"],
                 "capability_id": capability_id,
                 "remote_name": descriptor["remote_name"],
@@ -674,17 +859,21 @@ class CapabilityBroker:
                     }
                 ],
                 "artifacts": [],
-                "is_error": False,
-                "meta": {"internal": True},
+                "is_error": native_failed,
+                "meta": {"internal": True, **({"execution_receipt": value.receipt}
+                         if isinstance(value, SynchronousResult) else {})},
             }
 
         if not contract:
-            result = await self._mcp_clients.call_tool(
-                descriptor["provider_id"],
-                descriptor["remote_name"],
-                provider_arguments,
-            )
-            return self._normalize_plain_result(descriptor, capability_id, result)
+            try:
+                result = await self._mcp_clients.call_tool(
+                    descriptor["provider_id"],
+                    descriptor["remote_name"],
+                    provider_arguments,
+                )
+            except (ProviderBusyError, ProviderInvocationIndeterminate) as exc:
+                return _provider_invocation_failure(descriptor, capability_id, exc)
+            return self._normalize_plain_result(descriptor, capability_id, result, provider_arguments)
 
         transport = contract.get("transport")
         if transport not in {"local_path", "file_uri"}:
@@ -707,28 +896,26 @@ class CapabilityBroker:
         ):
             raise ValueError(f"Invalid artifact contract for {capability_id}")
 
+        if (any(not isinstance(field, str) or not field for field in output_fields)
+            or len(set(output_fields)) != len(output_fields)
+            or set(output_fields).intersection(output_paths)):
+            raise ValueError(f"Duplicate or invalid output fields for {capability_id}")
+        checked_result_paths = []
+        for specification in result_path_specs:
+            if not isinstance(specification, dict):
+                raise ValueError(f"Invalid result path specification for {capability_id}")
+            pattern, group = specification.get("pattern"), specification.get("group")
+            if not isinstance(pattern, str) or not isinstance(group, str):
+                raise ValueError(f"Invalid result path contract for {capability_id}")
+            compiled = re.compile(pattern)
+            if group not in compiled.groupindex:
+                raise ValueError(f"Missing named result path group for {capability_id}")
+            checked_result_paths.append((compiled, group, _approved_result_path_root(specification), specification))
+
         browser_download_invocation = bool(
             descriptor["provider_id"] == _BROWSER_DOWNLOAD_PROVIDER_ID
             and descriptor["remote_name"] == _BROWSER_DOWNLOAD_REMOTE_NAME
         )
-        browser_recovery_contexts: list[
-            tuple[
-                dict[str, Any],
-                Path,
-                dict[Path, tuple[int, int]],
-            ]
-        ] = []
-        if browser_download_invocation:
-            for specification in result_path_specs:
-                approved_root = _approved_result_path_root(specification)
-                browser_recovery_contexts.append(
-                    (
-                        specification,
-                        approved_root,
-                        _snapshot_result_files(approved_root),
-                    )
-                )
-
         with ArtifactInvocation(
             descriptor["provider_id"],
             capability_id,
@@ -796,225 +983,172 @@ class CapabilityBroker:
                     browser_download_invocation
                     and self._browser_provider_needs_recovery(exc)
                 ):
-                    recovered_candidates = await _wait_for_browser_downloads(
-                        browser_recovery_contexts
+                    # The shared download directory has no request identity.
+                    # Even a complete newly-created file may belong to another
+                    # conversation or a manual download. Never infer ownership
+                    # or delete/import those files after a lost response.
+                    provider_recovery = await self._restore_browser_provider_after_failure()
+                    uncertain = (exc if isinstance(exc, ProviderInvocationIndeterminate)
+                                 else ProviderInvocationIndeterminate(exc))
+                    return _provider_invocation_failure(
+                        descriptor, capability_id, uncertain,
+                        provider_recovery=provider_recovery,
                     )
-                    recovered_artifacts: list[dict[str, Any]] = []
-                    recovered_outputs: dict[str, str] = {}
-                    import_errors: list[dict[str, str]] = []
-
-                    for (
-                        specification,
-                        approved_root,
-                        source_path,
-                    ) in recovered_candidates[
-                        : invocation.policy["max_output_artifacts"]
-                    ]:
-                        try:
-                            metadata = invocation.import_discovered_output(
-                                source_path,
-                                approved_root,
-                                name=source_path.name,
-                                mime_type=specification.get("mime_type"),
-                                remove_source=bool(
-                                    specification.get("remove_source", False)
-                                ),
-                            )
-                        except (OSError, ValueError) as import_exc:
-                            import_errors.append(
-                                {
-                                    "type": type(import_exc).__name__,
-                                    "message": str(import_exc)[:500],
-                                }
-                            )
-                            continue
-
-                        public = _public_artifact(metadata)
-                        recovered_artifacts.append(public)
-                        recovered_outputs[
-                            f"result_{len(recovered_outputs) + 1}"
-                        ] = public["artifact_id"]
-
-                    provider_recovery = (
-                        await self._restore_browser_provider_after_failure()
-                    )
-                    if recovered_artifacts:
-                        recovery_meta: dict[str, Any] = {
-                            "download_recovered": True,
-                            "provider_recovered": bool(
-                                provider_recovery.get("ok")
-                            ),
-                            "provider_failure": {
-                                "type": type(exc).__name__,
-                                "message": str(exc)[:500],
-                            },
-                            "provider_recovery": provider_recovery,
-                        }
-                        if import_errors:
-                            recovery_meta["import_errors"] = import_errors
-                        return {
-                            "status": "completed",
-                            "provider_id": descriptor["provider_id"],
-                            "capability_id": capability_id,
-                            "remote_name": descriptor["remote_name"],
-                            "data": {
-                                "download_recovered": True,
-                                "provider_recovered": bool(
-                                    provider_recovery.get("ok")
-                                ),
-                                "artifact_count": len(recovered_artifacts),
-                            },
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": (
-                                        "Recovered browser download after "
-                                        "provider transport failure."
-                                    ),
-                                }
-                            ],
-                            "content_omitted_for_artifact_contract": False,
-                            "artifacts": recovered_artifacts,
-                            "artifact_outputs": recovered_outputs,
-                            "meta": recovery_meta,
-                            "is_error": False,
-                        }
+                if isinstance(exc, (ProviderBusyError, ProviderInvocationIndeterminate)):
+                    return _provider_invocation_failure(descriptor, capability_id, exc)
                 raise
 
-            raw_data = result.data
-            if raw_data is None:
-                raw_data = result.structured_content
-            json_data = _jsonable(raw_data)
-            raw_content = [
-                item.model_dump(mode="json", by_alias=True)
-                if hasattr(item, "model_dump")
-                else _jsonable(item)
-                for item in result.content
-            ]
-
-            artifacts: list[dict[str, Any]] = []
-            artifact_outputs: dict[str, str] = {}
-
-            if not result.is_error and output_fields:
-                if not isinstance(json_data, dict):
-                    raise ValueError(
-                        f"Artifact-producing capability {capability_id} returned non-object data"
-                    )
-                for field in output_fields:
-                    path_value = json_data.get(field)
-                    if not isinstance(path_value, str) or not path_value:
-                        raise ValueError(
-                            f"Artifact-producing capability {capability_id} did not return "
-                            f"a valid path in field {field!r}"
-                        )
-                    metadata = invocation.import_output(path_value)
-                    public = _public_artifact(metadata)
-                    artifacts.append(public)
-                    artifact_outputs[field] = public["artifact_id"]
-
-            if not result.is_error:
-                for argument_name, (
-                    output_path,
-                    specification,
-                ) in managed_output_locations.items():
-                    metadata = invocation.import_output(
-                        output_path,
-                        name=specification.get("filename"),
-                        mime_type=specification.get("mime_type"),
-                    )
-                    public = _public_artifact(metadata)
-                    artifacts.append(public)
-                    artifact_outputs[argument_name] = public["artifact_id"]
-
-            if not result.is_error and result_path_specs:
-                text_fragments = [
-                    item.get("text", "")
-                    for item in raw_content
-                    if isinstance(item, dict) and isinstance(item.get("text"), str)
+            try:
+                raw_data = result.data
+                if raw_data is None:
+                    raw_data = result.structured_content
+                json_data = _jsonable(raw_data)
+                raw_content = [
+                    item.model_dump(mode="json", by_alias=True)
+                    if hasattr(item, "model_dump")
+                    else _jsonable(item)
+                    for item in result.content
                 ]
-                result_text = "\n".join(text_fragments)
-                seen_sources: set[Path] = set()
 
-                for specification in result_path_specs:
-                    if not isinstance(specification, dict):
+                artifacts: list[dict[str, Any]] = []
+                artifact_outputs: dict[str, str] = {}
+                failed = _semantic_failed({
+                    "is_error": bool(result.is_error), "data": json_data,
+                    "status": "completed",
+                }, capability_id)
+
+                if not failed and output_fields:
+                    if not isinstance(json_data, dict):
                         raise ValueError(
-                            f"Invalid result path specification for {capability_id}"
+                            f"Artifact-producing capability {capability_id} returned non-object data"
                         )
-                    pattern = specification.get("pattern")
-                    group = specification.get("group")
-                    root = specification.get("root")
-                    if (
-                        not isinstance(pattern, str)
-                        or not isinstance(group, str)
-                        or not isinstance(root, str)
-                    ):
-                        raise ValueError(
-                            f"Invalid result path contract for {capability_id}"
-                        )
+                    for field in output_fields:
+                        path_value = json_data.get(field)
+                        if not isinstance(path_value, str) or not path_value:
+                            raise ValueError(
+                                f"Artifact-producing capability {capability_id} did not return "
+                                f"a valid path in field {field!r}"
+                            )
+                        metadata = invocation.import_output(path_value)
+                        public = _public_artifact(metadata)
+                        artifacts.append(public)
+                        artifact_outputs[field] = public["artifact_id"]
 
-                    approved_root = _approved_result_path_root(
-                        specification
-                    )
-
-                    for match in re.finditer(pattern, result_text):
-                        raw_path = match.group(group)
-                        candidate = Path(raw_path)
-                        source_path = (
-                            candidate.resolve()
-                            if candidate.is_absolute()
-                            else (PROJECT_ROOT / candidate).resolve()
-                        )
-                        if source_path in seen_sources:
-                            continue
-                        seen_sources.add(source_path)
-
-                        metadata = invocation.import_discovered_output(
-                            source_path,
-                            approved_root,
-                            raw_alias=raw_path,
+                if not failed:
+                    for argument_name, (
+                        output_path,
+                        specification,
+                    ) in managed_output_locations.items():
+                        metadata = invocation.import_output(
+                            output_path,
+                            name=specification.get("filename"),
                             mime_type=specification.get("mime_type"),
-                            remove_source=bool(
-                                specification.get("remove_source", False)
-                            ),
                         )
                         public = _public_artifact(metadata)
                         artifacts.append(public)
-                        artifact_outputs[
-                            f"result_{len(artifact_outputs) + 1}"
-                        ] = public["artifact_id"]
+                        artifact_outputs[argument_name] = public["artifact_id"]
 
-            normalized_data = invocation.sanitize(json_data)
-            for field in output_fields:
-                if isinstance(normalized_data, dict) and field in artifact_outputs:
-                    normalized_data[field] = artifact_outputs[field]
+                if not failed and result_path_specs:
+                    text_fragments = [
+                        item.get("text", "")
+                        for item in raw_content
+                        if isinstance(item, dict) and isinstance(item.get("text"), str)
+                    ]
+                    result_text = "\n".join(text_fragments)
+                    seen_sources: set[Path] = set()
 
-            produces_managed_artifacts = bool(output_fields or output_paths)
-            if produces_managed_artifacts:
-                normalized_content = []
-                content_omitted = True
-            else:
-                normalized_content = invocation.sanitize(_jsonable(raw_content))
-                content_omitted = False
+                    for pattern, group, approved_root, specification in checked_result_paths:
+                        for match in pattern.finditer(result_text):
+                            raw_path = match.group(group)
+                            candidate = Path(raw_path)
+                            source_path = (
+                                candidate.resolve()
+                                if candidate.is_absolute()
+                                else (PROJECT_ROOT / candidate).resolve()
+                            )
+                            if source_path in seen_sources:
+                                continue
+                            seen_sources.add(source_path)
 
-            return {
-                "status": "failed" if result.is_error else "completed",
-                "provider_id": descriptor["provider_id"],
-                "capability_id": capability_id,
-                "remote_name": descriptor["remote_name"],
-                "data": normalized_data,
-                "content": normalized_content,
-                "content_omitted_for_artifact_contract": content_omitted,
-                "artifacts": artifacts,
-                "artifact_outputs": artifact_outputs,
-                "meta": _jsonable(result.meta or {}),
-                "is_error": bool(result.is_error),
-            }
+                            metadata = invocation.import_discovered_output(
+                                source_path,
+                                approved_root,
+                                raw_alias=raw_path,
+                                mime_type=specification.get("mime_type"),
+                                remove_source=False,
+                            )
+                            public = _public_artifact(metadata)
+                            artifacts.append(public)
+                            artifact_outputs[
+                                f"result_{len(artifact_outputs) + 1}"
+                            ] = public["artifact_id"]
+
+                normalized_data = invocation.sanitize(json_data)
+                for field in output_fields:
+                    if isinstance(normalized_data, dict) and field in artifact_outputs:
+                        normalized_data[field] = artifact_outputs[field]
+
+                produces_managed_artifacts = bool(output_fields or output_paths)
+                if produces_managed_artifacts and not failed:
+                    normalized_content = []
+                    content_omitted = True
+                else:
+                    normalized_content = invocation.sanitize(_jsonable(raw_content))
+                    content_omitted = False
+
+                result_meta = _jsonable(result.meta or {})
+                invocation.close()
+                if invocation.cleanup_incomplete:
+                    result_meta = {**result_meta, "staging_cleanup_incomplete": True}
+                return {
+                    "status": "failed" if result.is_error else "completed",
+                    "provider_id": descriptor["provider_id"],
+                    "capability_id": capability_id,
+                    "remote_name": descriptor["remote_name"],
+                    "data": normalized_data,
+                    "content": normalized_content,
+                    "content_omitted_for_artifact_contract": content_omitted,
+                    "artifacts": artifacts,
+                    "artifact_outputs": artifact_outputs,
+                    "meta": result_meta,
+                    "is_error": bool(result.is_error),
+                }
+            except Exception as exc:
+                rolled_back, unreverted = invocation.rollback_outputs()
+                invocation.close()
+                return {
+                    "status": "failed",
+                    "provider_id": descriptor["provider_id"],
+                    "capability_id": capability_id,
+                    "remote_name": descriptor["remote_name"],
+                    "data": {
+                        "status": "indeterminate",
+                        "provider_response_received": True,
+                        "provider_reported_error": bool(result.is_error),
+                        "publication_status": "rollback_incomplete" if unreverted else "rolled_back",
+                        "rolled_back_count": rolled_back,
+                        "unreverted_artifact_ids": unreverted,
+                        "staging_cleanup_incomplete": invocation.cleanup_incomplete,
+                        "retry_safe": False,
+                        "error": {
+                            "type": "ArtifactPublicationError",
+                            "cause_type": type(exc).__name__,
+                            "message": "Provider responded but output publication failed; inspect external effects before retrying",
+                        },
+                    },
+                    "content": [],
+                    "artifacts": [],
+                    "artifact_outputs": {},
+                    "meta": {},
+                    "is_error": True,
+                }
 
     @staticmethod
     def _normalize_plain_result(
         descriptor: dict[str, Any],
         capability_id: str,
         result: Any,
+        provider_arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         content = [
             item.model_dump(mode="json", by_alias=True)
@@ -1025,13 +1159,30 @@ class CapabilityBroker:
         data = result.data
         if data is None:
             data = result.structured_content
+        legacy_outcome = (None if result.is_error else
+                          _windows_legacy_outcome(capability_id, data, content, provider_arguments or {}))
+        if legacy_outcome is None and not result.is_error:
+            legacy_outcome = _external_reply_outcome(capability_id, content)
+        if legacy_outcome is not None:
+            data = legacy_outcome
+        duplicate = False
+        if (capability_id == "skill-library.load" and not result.is_error
+                and isinstance(data, dict) and len(content) == 1):
+            item = content[0]
+            if (isinstance(item, dict) and item.get("type") == "text"
+                    and not item.get("annotations") and not item.get("_meta")):
+                try:
+                    duplicate = json.loads(item["text"]) == _jsonable(data)
+                except (ValueError, TypeError, KeyError):
+                    pass
         return {
             "status": "failed" if result.is_error else "completed",
             "provider_id": descriptor["provider_id"],
             "capability_id": capability_id,
             "remote_name": descriptor["remote_name"],
             "data": _jsonable(data),
-            "content": _jsonable(content),
+            "content": [] if duplicate else _jsonable(content),
+            **({"content_omitted_as_duplicate": True} if duplicate else {}),
             "artifacts": [],
             "meta": _jsonable(result.meta or {}),
             "is_error": bool(result.is_error),

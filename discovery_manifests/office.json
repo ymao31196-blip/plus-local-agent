@@ -1,0 +1,296 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "office",
+  "components": [
+    {
+      "id": "word",
+      "title": "Word documents",
+      "description": "Read, edit and format word-processing documents.",
+      "aliases": [
+        "word",
+        "docx",
+        "文档",
+        "论文",
+        "段落",
+        "文字处理",
+        "文档编辑",
+        "修订",
+        "批注"
+      ],
+      "capability_prefixes": [
+        "wps_word_",
+        "word_",
+        "docx_",
+        "wps_get_active_document"
+      ],
+      "use_cases": [
+        "润色和编辑Word论文",
+        "检查修订与批注",
+        "统一段落和表格格式",
+        "Draft and revise academic papers, thesis chapters and research reports",
+        "根据项目材料整理Word阶段报告和汇报文稿"
+      ],
+      "examples": [
+        "优化DOCX论文语言并直接修改原文件",
+        "检查Word文档中的修订和批注",
+        "Rewrite a thesis chapter in concise academic English",
+        "Polish a Word report while preserving its evidence and citations",
+        "Create a project report from source materials"
+      ],
+      "tags": [
+        "word",
+        "docx",
+        "document",
+        "论文",
+        "文档"
+      ],
+      "default": false
+    },
+    {
+      "id": "ppt-content",
+      "title": "PowerPoint slide content and design",
+      "description": "Edit slide objects, text, images, charts, tables and visual layouts.",
+      "aliases": [
+        "ppt",
+        "pptx",
+        "powerpoint",
+        "slides",
+        "幻灯片",
+        "演示文稿",
+        "排版",
+        "美化",
+        "图形",
+        "图表",
+        "文本框",
+        "版式",
+        "layout",
+        "design",
+        "shapes"
+      ],
+      "capability_prefixes": [
+        "wps_ppt_add_chart",
+        "wps_ppt_add_shape",
+        "wps_ppt_add_textbox",
+        "wps_ppt_add_title_decoration",
+        "wps_ppt_align_",
+        "wps_ppt_apply_color_scheme",
+        "wps_ppt_auto_",
+        "wps_ppt_beautify",
+        "wps_ppt_create_3d_",
+        "wps_ppt_create_donut_",
+        "wps_ppt_create_flow_",
+        "wps_ppt_create_gauge",
+        "wps_ppt_create_grid",
+        "wps_ppt_create_kpi_",
+        "wps_ppt_create_mini_",
+        "wps_ppt_create_org_",
+        "wps_ppt_create_progress_",
+        "wps_ppt_create_styled_",
+        "wps_ppt_create_timeline",
+        "wps_ppt_delete_ppt_image",
+        "wps_ppt_delete_shape",
+        "wps_ppt_delete_textbox",
+        "wps_ppt_distribute_shapes",
+        "wps_ppt_duplicate_shape",
+        "wps_ppt_find_ppt_text",
+        "wps_ppt_get_shapes",
+        "wps_ppt_get_table_cell",
+        "wps_ppt_get_textboxes",
+        "wps_ppt_group_shapes",
+        "wps_ppt_insert_image",
+        "wps_ppt_insert_ppt_",
+        "wps_ppt_insert_slide_image",
+        "wps_ppt_insert_table",
+        "wps_ppt_replace_ppt_",
+        "wps_ppt_set_3d_",
+        "wps_ppt_set_background",
+        "wps_ppt_set_font_color",
+        "wps_ppt_set_image_style",
+        "wps_ppt_set_ppt_chart_",
+        "wps_ppt_set_shape_",
+        "wps_ppt_set_slide_background",
+        "wps_ppt_set_slide_content",
+        "wps_ppt_set_slide_layout",
+        "wps_ppt_set_slide_subtitle",
+        "wps_ppt_set_slide_theme",
+        "wps_ppt_set_slide_title",
+        "wps_ppt_set_table_",
+        "wps_ppt_set_textbox_",
+        "wps_ppt_smart_distribute",
+        "wps_ppt_unify_font"
+      ],
+      "use_cases": [
+        "调整幻灯片中的形状、文字、图片和图表",
+        "统一多页幻灯片的版式与视觉样式",
+        "制作可编辑的幻灯片内容"
+      ],
+      "examples": [
+        "统一整份PPT的字体和间距",
+        "替换PPT图片并保留原版式"
+      ],
+      "tags": [
+        "powerpoint",
+        "slides",
+        "layout",
+        "design",
+        "图表",
+        "排版"
+      ],
+      "default": false
+    },
+    {
+      "id": "ppt",
+      "title": "PowerPoint presentation management",
+      "description": "Create, open, save, organize, inspect and render presentations and slides.",
+      "aliases": [
+        "ppt",
+        "pptx",
+        "powerpoint",
+        "slides",
+        "presentation",
+        "幻灯片",
+        "演示文稿",
+        "汇报",
+        "演示",
+        "创建PPT",
+        "新建PPT",
+        "create presentation",
+        "slide count"
+      ],
+      "capability_prefixes": [
+        "wps_ppt_",
+        "ppt_",
+        "pptx_",
+        "powerpoint_",
+        "presentation_",
+        "slides_",
+        "wps_get_active_presentation"
+      ],
+      "use_cases": [
+        "创建、打开和保存演示文稿",
+        "合并、检查和渲染幻灯片",
+        "管理演示文稿及页面"
+      ],
+      "examples": [
+        "根据项目材料创建阶段汇报PPT",
+        "将PPT逐页渲染为图片"
+      ],
+      "tags": [
+        "powerpoint",
+        "presentation",
+        "slides",
+        "演示文稿"
+      ],
+      "default": false
+    },
+    {
+      "id": "excel",
+      "title": "Excel spreadsheets",
+      "description": "Read and edit spreadsheet data, formulas and charts.",
+      "aliases": [
+        "excel",
+        "xlsx",
+        "xls",
+        "spreadsheet",
+        "worksheet",
+        "表格",
+        "电子表格",
+        "工作簿",
+        "公式",
+        "单元格"
+      ],
+      "capability_prefixes": [
+        "wps_excel_",
+        "excel_",
+        "xlsx_",
+        "spreadsheet_",
+        "wps_get_active_workbook",
+        "wps_get_cell_value",
+        "wps_set_cell_value"
+      ],
+      "use_cases": [
+        "清洗和比较Excel数据",
+        "编辑公式、单元格和工作表",
+        "生成表格统计与图表"
+      ],
+      "examples": [
+        "比较两个Excel文件中的SNP位点",
+        "根据储能SOC数据生成统计图"
+      ],
+      "tags": [
+        "excel",
+        "spreadsheet",
+        "worksheet",
+        "表格",
+        "公式"
+      ],
+      "default": false
+    },
+    {
+      "id": "pdf-assets",
+      "title": "PDF visual asset extraction",
+      "description": "Extract images and render selected PDF regions for document and presentation work.",
+      "aliases": [
+        "pdf",
+        "pdf图片",
+        "pdf配图",
+        "图像提取",
+        "文档素材",
+        "extract images",
+        "render region"
+      ],
+      "capability_prefixes": [
+        "pdf_"
+      ],
+      "use_cases": [
+        "提取PDF中的图片和图表",
+        "渲染PDF页面或指定区域",
+        "筛选论文配图素材"
+      ],
+      "examples": [
+        "提取论文中的实验装置图",
+        "截取PDF中的指定图表区域"
+      ],
+      "tags": [
+        "pdf",
+        "images",
+        "figures",
+        "素材检索"
+      ],
+      "default": false
+    },
+    {
+      "id": "shared",
+      "title": "Office shared operations",
+      "description": "Open, save, convert and manage Office applications.",
+      "aliases": [
+        "office",
+        "wps",
+        "文档转换",
+        "格式转换",
+        "办公软件",
+        "打开文档",
+        "保存文档"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "在Office应用之间打开和保存文件",
+        "执行Office通用格式转换",
+        "Convert Office documents between formats, including presentations to PDF"
+      ],
+      "examples": [
+        "保存当前WPS文档",
+        "转换Office文件格式",
+        "Export a PowerPoint presentation to PDF",
+        "将PPT演示文稿导出为PDF文件"
+      ],
+      "tags": [
+        "office",
+        "wps",
+        "conversion"
+      ],
+      "default": true
+    }
+  ]
+}

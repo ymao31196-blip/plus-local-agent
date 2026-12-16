@@ -1,0 +1,315 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 2,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 11,
+      "query": "将DOCX文件转换成Markdown格式",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "docx"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 12,
+      "query": "根据项目材料创建一份阶段汇报PPT",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "汇报"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 13,
+      "query": "调整幻灯片中的形状对齐并统一间距",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "幻灯片"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "幻灯片"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 14,
+      "query": "把Excel图表插入PPT并保留可编辑性",
+      "components": [
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "图表"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 5
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 15,
+      "query": "替换PPT里的图片，同时保持原来的版式",
+      "components": [
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "版式"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 16,
+      "query": "检查PPT每一页是否存在文字溢出或元素越界",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 17,
+      "query": "将多个PPTX文件合并为一个演示文稿",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 11,
+          "match_terms": [
+            "pptx",
+            "演示文稿",
+            "演示"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 8,
+          "match_terms": [
+            "pptx",
+            "演示文稿"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 18,
+      "query": "Create a PowerPoint deck from an existing Word report",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 10,
+          "match_terms": [
+            "powerpoint"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 10,
+          "match_terms": [
+            "powerpoint"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "word"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 19,
+      "query": "Make slide titles and subtitles consistent across the whole presentation",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 20,
+      "query": "Render every slide to an image so I can review the presentation",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

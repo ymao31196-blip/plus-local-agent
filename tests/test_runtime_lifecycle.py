@@ -18,6 +18,8 @@ from capabilities.runtime_lifecycle_capabilities import runtime_lifecycle_descri
 
 def test_lifecycle_status_absent_broker(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime_lifecycle, "BROKER_STATUS", tmp_path / "missing.json")
+    monkeypatch.setenv("PLA_RUNTIME_PORT", "8766")
+    monkeypatch.setenv("PLA_TUNNEL_HEALTH_PORT", "18081")
     monkeypatch.setattr(
         runtime_lifecycle,
         "_tcp_listening",

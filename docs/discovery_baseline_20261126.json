@@ -1,0 +1,3716 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "baseline_id": "pla-installed-runtime-2026-11-26",
+  "captured_date": "2026-11-26",
+  "runtime": "Installed PLA Desktop queried through PLA_TEST MCP",
+  "requested_component_limit": 10,
+  "metrics": {
+    "case_count": 100,
+    "component": {
+      "positive_queries": 98,
+      "negative_queries": 2,
+      "micro_recall_at_5": 0.8157894736842105,
+      "macro_recall_at_5": 0.826530612244898,
+      "precision_at_5_positive_only": 0.18979591836734694,
+      "precision_at_5_all_queries": 0.186,
+      "mrr_at_5": 0.8095238095238094,
+      "negative_query_false_positive_rate": 0.5,
+      "negative_queries_with_any_result": 1,
+      "negative_candidate_count": 1,
+      "multi_intent_queries": 16,
+      "multi_intent_exact_coverage_at_5": 0.5625
+    },
+    "skill": {
+      "positive_queries": 23,
+      "negative_queries": 77,
+      "micro_recall_at_5": 0.7307692307692307,
+      "macro_recall_at_5": 0.7391304347826086,
+      "precision_at_5_positive_only": 0.16521739130434782,
+      "precision_at_5_all_queries": 0.038,
+      "mrr_at_5": 0.717391304347826,
+      "negative_query_false_positive_rate": 0.15584415584415584,
+      "negative_queries_with_any_result": 12,
+      "negative_candidate_count": 16,
+      "multi_intent_queries": 3,
+      "multi_intent_exact_coverage_at_5": 0.6666666666666666
+    },
+    "route_advice": {
+      "queries_with_advice": 45,
+      "rule_counts": {
+        "skill-workflow": 3,
+        "office-routine": 23,
+        "office-precision": 1,
+        "pdf-general": 7,
+        "drawio-diagram": 4,
+        "drawio-explicit": 3,
+        "file-management": 1,
+        "workspace-index": 2,
+        "public-network": 1
+      }
+    }
+  },
+  "category_metrics": {
+    "word-writing": {
+      "cases": 4,
+      "positive": 4,
+      "expected": 4,
+      "hits_at_5": 2
+    },
+    "word-editing": {
+      "cases": 3,
+      "positive": 3,
+      "expected": 3,
+      "hits_at_5": 3
+    },
+    "skill-only": {
+      "cases": 1,
+      "positive": 0,
+      "expected": 0,
+      "hits_at_5": 0
+    },
+    "word-assets": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "pdf-assets": {
+      "cases": 3,
+      "positive": 3,
+      "expected": 4,
+      "hits_at_5": 3
+    },
+    "document-conversion": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "ppt-creation": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "ppt-design": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "ppt-mixed": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 4,
+      "hits_at_5": 4
+    },
+    "ppt-editing": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 3,
+      "hits_at_5": 3
+    },
+    "ppt-validation": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "ppt-management": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "ppt-rendering": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "ppt-export": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "ppt-theme": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "excel-cleaning": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "excel-analysis": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 0
+    },
+    "excel-formula": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "excel-comparison": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "excel-chart": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "excel-formatting": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "excel-export": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "excel-mixed": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "pdf-operation": {
+      "cases": 3,
+      "positive": 3,
+      "expected": 3,
+      "hits_at_5": 3
+    },
+    "pdf-extraction": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "pdf-conversion": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "pdf-mixed": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "diagram-creation": {
+      "cases": 5,
+      "positive": 5,
+      "expected": 5,
+      "hits_at_5": 5
+    },
+    "diagram-editing": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "diagram-conversion": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "diagram-assets": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "data-visualization": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 0
+    },
+    "file-search": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 3,
+      "hits_at_5": 2
+    },
+    "file-management": {
+      "cases": 4,
+      "positive": 4,
+      "expected": 4,
+      "hits_at_5": 4
+    },
+    "git-inspection": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "git-write": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "workspace-index": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "network-download": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "process-execution": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "system-inspection": {
+      "cases": 3,
+      "positive": 3,
+      "expected": 3,
+      "hits_at_5": 2
+    },
+    "background-task": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "runtime-lifecycle": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "provider-management": {
+      "cases": 3,
+      "positive": 3,
+      "expected": 3,
+      "hits_at_5": 3
+    },
+    "package-management": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "browser-search": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 0
+    },
+    "browser-reading": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "browser-interaction": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "network-diagnostics": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "browser-inspection": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "audit-inspection": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "transaction-inspection": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "transaction-write": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "project-governance": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "artifact-management": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "software-migration": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 1
+    },
+    "skill-github": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 0
+    },
+    "skill-authoring": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 2,
+      "hits_at_5": 2
+    },
+    "document-assets": {
+      "cases": 2,
+      "positive": 2,
+      "expected": 4,
+      "hits_at_5": 2
+    },
+    "negative-disambiguation": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "desktop-ui": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 1,
+      "hits_at_5": 1
+    },
+    "negative-no-local-tool": {
+      "cases": 1,
+      "positive": 0,
+      "expected": 0,
+      "hits_at_5": 0
+    },
+    "mixed-process-file": {
+      "cases": 1,
+      "positive": 1,
+      "expected": 2,
+      "hits_at_5": 1
+    }
+  },
+  "results": [
+    {
+      "case_id": 1,
+      "query": "优化这篇论文的中文表达，去掉重复和空洞套话",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 2,
+      "query": "把英文论文摘要改写得更像期刊文章",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 4
+        },
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 3,
+      "query": "检查Word文档里的修订和批注",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 13,
+          "match_terms": [
+            "word",
+            "文档",
+            "修订",
+            "批注"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 4,
+      "query": "将DOCX里的表格和段落格式统一",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 7,
+          "match_terms": [
+            "docx",
+            "段落"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "表格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 5,
+      "query": "在论文中插入参考文献并统一格式",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 6,
+      "query": "Rewrite this thesis chapter in concise academic English",
+      "components": [],
+      "skills": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 15
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 7,
+      "query": "去除这段文字的AI腔，但不要改变事实和作者原意",
+      "components": [],
+      "skills": [
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 8,
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "components": [],
+      "skills": [
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 9,
+      "query": "找出Word文档中的所有图片并筛选可复用素材",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 7,
+          "match_terms": [
+            "word",
+            "文档"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 10,
+      "query": "整理PDF论文中的配图，并挑选适合插入PPT的图件",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 11,
+      "query": "将DOCX文件转换成Markdown格式",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "docx"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 12,
+      "query": "根据项目材料创建一份阶段汇报PPT",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "汇报"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 13,
+      "query": "调整幻灯片中的形状对齐并统一间距",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "幻灯片"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "幻灯片"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 14,
+      "query": "把Excel图表插入PPT并保留可编辑性",
+      "components": [
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "图表"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 5
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 15,
+      "query": "替换PPT里的图片，同时保持原来的版式",
+      "components": [
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "版式"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 16,
+      "query": "检查PPT每一页是否存在文字溢出或元素越界",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 17,
+      "query": "将多个PPTX文件合并为一个演示文稿",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 11,
+          "match_terms": [
+            "pptx",
+            "演示文稿",
+            "演示"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 8,
+          "match_terms": [
+            "pptx",
+            "演示文稿"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 18,
+      "query": "Create a PowerPoint deck from an existing Word report",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 10,
+          "match_terms": [
+            "powerpoint"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 10,
+          "match_terms": [
+            "powerpoint"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "word"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 19,
+      "query": "Make slide titles and subtitles consistent across the whole presentation",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 20,
+      "query": "Render every slide to an image so I can review the presentation",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 21,
+      "query": "将PPT演示文稿导出为PDF文件",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 10,
+          "match_terms": [
+            "ppt",
+            "演示文稿",
+            "演示"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 8,
+          "match_terms": [
+            "pdf",
+            "pdf文件"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 7,
+          "match_terms": [
+            "ppt",
+            "演示文稿"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 22,
+      "query": "修改PPT母版、主题颜色和全局字体",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-precision",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 23,
+      "query": "Add speaker notes to selected PowerPoint slides",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 16,
+          "match_terms": [
+            "powerpoint",
+            "slides"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 16,
+          "match_terms": [
+            "powerpoint",
+            "slides"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 24,
+      "query": "清洗Excel表格中的重复行、空值和异常单元格",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 11,
+          "match_terms": [
+            "excel",
+            "表格",
+            "单元格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 25,
+      "query": "根据风电功率时间序列计算月度统计指标",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 3,
+          "match_terms": [
+            "计算"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 26,
+      "query": "在工作簿中添加VLOOKUP和IF公式",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 6,
+          "match_terms": [
+            "工作簿",
+            "公式"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 27,
+      "query": "比较两个Excel文件中的SNP位点差异",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 28,
+      "query": "将CSV数据导入Excel并生成时间序列折线图",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 29,
+      "query": "给Excel表格设置条件格式和数据验证",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 8,
+          "match_terms": [
+            "excel",
+            "表格"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 2
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 30,
+      "query": "Merge cells and repair formulas in an XLSX workbook",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 4,
+          "match_terms": [
+            "xlsx"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 31,
+      "query": "Export one selected worksheet from an Excel workbook to CSV",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 14,
+          "match_terms": [
+            "excel",
+            "worksheet"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 32,
+      "query": "制作储能SOC变化的柱状图并标注上下限",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 33,
+      "query": "把表格数据整理成汇报图表，再放进PPT",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "汇报"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "图表"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "表格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 34,
+      "query": "把几个PDF文件合并成一个文件",
+      "components": [
+        {
+          "component_id": "pdf.documents",
+          "score": 8,
+          "match_terms": [
+            "pdf",
+            "pdf文件"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 35,
+      "query": "给PDF报告添加文字水印",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 36,
+      "query": "提取PDF报告第3页的正文文本",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文本"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 37,
+      "query": "把一份PDF技术报告转换成Markdown",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 3
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 38,
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 39,
+      "query": "提取PDF论文中的图片并插入Word文档",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 10,
+          "match_terms": [
+            "word",
+            "文档",
+            "论文"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 40,
+      "query": "Compress a large PDF file while keeping its pages readable",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 4,
+          "match_terms": [
+            "file"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 41,
+      "query": "Extract figures and experimental setup images from research paper PDFs",
+      "components": [],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 3
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 42,
+      "query": "绘制一张可编辑的WRF技术路线图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 5,
+          "match_terms": [
+            "技术路线图"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 8
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 43,
+      "query": "根据这段系统说明绘制软件架构图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "架构图"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "系统"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 7
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 44,
+      "query": "重新排列现有draw.io文件中的节点和连线",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "draw.io"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 45,
+      "query": "Create a sequence diagram from these API interactions",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "diagram"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 46,
+      "query": "把Mermaid流程图转换成可编辑的draw.io文件",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 10,
+          "match_terms": [
+            "draw.io",
+            "流程图"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 10
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 47,
+      "query": "搜索draw.io中适合表示数据库、服务器和数据表的图元",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "draw.io"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 9
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 7
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 48,
+      "query": "为论文绘制一张可编辑SVG格式的科学机制图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "机制图"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 10
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 49,
+      "query": "将CSV中的风速时间序列绘制为折线图并保存PNG",
+      "components": [],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 2
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 50,
+      "query": "画一张生态学概念机制图，不需要统计数据图表",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "机制图"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 51,
+      "query": "搜索项目源码中定义component_expand的文件",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 9,
+          "match_terms": [
+            "component"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "源码"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 52,
+      "query": "列出D盘某个项目目录下的文件和子目录",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "目录"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 53,
+      "query": "比较README当前版本与上一次提交之间的差异",
+      "components": [
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "提交"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 54,
+      "query": "查看当前Git工作区有哪些未提交修改",
+      "components": [
+        {
+          "component_id": "core.git",
+          "score": 6,
+          "match_terms": [
+            "git",
+            "提交"
+          ]
+        },
+        {
+          "component_id": "core.workspace",
+          "score": 3,
+          "match_terms": [
+            "工作区"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 55,
+      "query": "将指定的两个源码文件加入Git暂存区",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "源码"
+          ]
+        },
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "git"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 56,
+      "query": "把一批日志文件压缩成ZIP归档",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "压缩"
+          ]
+        },
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "日志"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 57,
+      "query": "批量重命名桌面文件，但不要操作桌面窗口",
+      "components": [
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "重命名"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "file-management",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 58,
+      "query": "为指定项目目录建立Markdown工作区索引",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "core.workspace",
+          "score": 6,
+          "match_terms": [
+            "工作区",
+            "索引"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "目录"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "workspace-index",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 59,
+      "query": "刷新已有工作区索引，然后搜索包含风场细化的文档",
+      "components": [
+        {
+          "component_id": "core.workspace",
+          "score": 6,
+          "match_terms": [
+            "工作区",
+            "索引"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "文档"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "workspace-index",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 60,
+      "query": "从之前生成的报告中定位图表对应的源文件",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 61,
+      "query": "Copy a project folder to another authorized local directory",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 15,
+          "match_terms": [
+            "folder",
+            "directory"
+          ]
+        },
+        {
+          "component_id": "core.transactions",
+          "score": 7,
+          "match_terms": [
+            "project"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 62,
+      "query": "Download a public dataset from its official HTTPS URL",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 13,
+          "match_terms": [
+            "https",
+            "download"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 63,
+      "query": "使用指定Python解释器运行本地脚本并读取标准输出",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 6,
+          "match_terms": [
+            "python"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 64,
+      "query": "在指定Conda环境中运行pytest并检查测试结果",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 65,
+      "query": "查看本机CPU、GPU和内存实时使用率",
+      "components": [
+        {
+          "component_id": "windows-management.system",
+          "score": 12,
+          "match_terms": [
+            "cpu",
+            "gpu",
+            "内存",
+            "使用率"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 66,
+      "query": "找出当前占用指定TCP端口的进程",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 6,
+          "match_terms": [
+            "tcp",
+            "端口"
+          ]
+        },
+        {
+          "component_id": "runtime.process",
+          "score": 3,
+          "match_terms": [
+            "进程"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 67,
+      "query": "检查Windows系统服务的运行状态",
+      "components": [
+        {
+          "component_id": "windows-management.system",
+          "score": 13,
+          "match_terms": [
+            "windows",
+            "系统",
+            "服务"
+          ]
+        },
+        {
+          "component_id": "windows.other",
+          "score": 7,
+          "match_terms": [
+            "windows"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 68,
+      "query": "提交一个耗时的后台任务并查询执行进度",
+      "components": [
+        {
+          "component_id": "runtime.tasks",
+          "score": 4,
+          "match_terms": [
+            "后台任务"
+          ]
+        },
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "提交"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 69,
+      "query": "取消当前正在运行的持久化后台任务",
+      "components": [
+        {
+          "component_id": "runtime.tasks",
+          "score": 4,
+          "match_terms": [
+            "后台任务"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 70,
+      "query": "检查并重启PLA本地运行时服务",
+      "components": [
+        {
+          "component_id": "runtime.lifecycle",
+          "score": 6,
+          "match_terms": [
+            "运行时",
+            "重启"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "pla-desktop-e2e-skill",
+          "ref": "desktop-e2e-20261010:pla-desktop-e2e-skill",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 71,
+      "query": "查看所有MCP Provider的运行状态和健康情况",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 8,
+          "match_terms": [
+            "provider"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 72,
+      "query": "使用WinGet查找并安装一个指定的软件包",
+      "components": [
+        {
+          "component_id": "winget.packages",
+          "score": 9,
+          "match_terms": [
+            "winget",
+            "软件包"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 73,
+      "query": "搜索最新的BGE-M3多语言Embedding模型资料",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 74,
+      "query": "打开指定网页并提取文章正文",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "网页"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 75,
+      "query": "在浏览器页面中点击一个下载链接",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "浏览器"
+          ]
+        },
+        {
+          "component_id": "core.network",
+          "score": 3,
+          "match_terms": [
+            "下载"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 76,
+      "query": "检查某个公网HTTPS站点是否能够正常访问",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 5,
+          "match_terms": [
+            "https"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 77,
+      "query": "诊断域名DNS解析和TCP端口连通性",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 12,
+          "match_terms": [
+            "dns",
+            "tcp",
+            "域名",
+            "端口"
+          ]
+        },
+        {
+          "component_id": "runtime.lifecycle",
+          "score": 3,
+          "match_terms": [
+            "诊断"
+          ]
+        },
+        {
+          "component_id": "windows.other",
+          "score": 3,
+          "match_terms": [
+            "dns"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "public-network",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 78,
+      "query": "从官方服务器下载公开的模型权重文件",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "core.network",
+          "score": 3,
+          "match_terms": [
+            "下载"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 79,
+      "query": "Fill out a form on the currently open website",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 7,
+          "match_terms": [
+            "website"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 80,
+      "query": "查看当前浏览器已经打开的所有标签页",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "浏览器"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 81,
+      "query": "列出已安装的MCP组件，并区分启用、停用和异常状态",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 3,
+          "match_terms": [
+            "组件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 82,
+      "query": "停用一个Provider，但保留组件文件和配置以便恢复",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 11,
+          "match_terms": [
+            "provider",
+            "组件"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 83,
+      "query": "检查最近MCP工具调用失败的日志和错误分类",
+      "components": [
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "日志"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 84,
+      "query": "查看当前路由规则、命中记录和调用来源",
+      "components": [
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "路由"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 85,
+      "query": "查询一次多文件修改事务的执行状态",
+      "components": [
+        {
+          "component_id": "core.transactions",
+          "score": 8,
+          "match_terms": [
+            "事务",
+            "多文件修改"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 86,
+      "query": "准备一组带SHA256校验的多文件原子修改",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 87,
+      "query": "创建一个项目验收检查并记录结果",
+      "components": [
+        {
+          "component_id": "core.transactions",
+          "score": 3,
+          "match_terms": [
+            "验收"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 88,
+      "query": "检查最近文件产物传输和ResourceLink交付状态",
+      "components": [
+        {
+          "component_id": "core.artifacts",
+          "score": 6,
+          "match_terms": [
+            "产物",
+            "交付"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 89,
+      "query": "把本地生成的文件导出为MCP ResourceLink",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 90,
+      "query": "检查软件迁移计划、安装状态和迁移结果",
+      "components": [
+        {
+          "component_id": "software-migration.migration",
+          "score": 4,
+          "match_terms": [
+            "软件迁移"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 91,
+      "query": "卸载旧版本软件并安装替代版本，同时迁移配置",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 92,
+      "query": "把GitHub README中的行内公式和块公式改成兼容格式",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "公式"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 19
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 93,
+      "query": "为一个新项目编写SKILL.md，并设计准确的触发条件",
+      "components": [
+        {
+          "component_id": "skill-library.library",
+          "score": 5,
+          "match_terms": [
+            "skill"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "skill-authoring",
+          "ref": "my-skills:skill-authoring",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 94,
+      "query": "检查现有Skill的描述、适用范围和触发条件是否准确",
+      "components": [
+        {
+          "component_id": "skill-library.library",
+          "score": 5,
+          "match_terms": [
+            "skill"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 95,
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "word"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 96,
+      "query": "Find figures and charts in documents that can support a presentation slide",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        },
+        {
+          "component_id": "qmd-pilot.other",
+          "score": 9,
+          "match_terms": [
+            "documents"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 97,
+      "query": "在桌面目录中新建一个文本文件并写入说明，不需要操作桌面窗口",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 9,
+          "match_terms": [
+            "文件",
+            "目录",
+            "文本"
+          ]
+        },
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 98,
+      "query": "在桌面应用窗口中找到保存按钮并点击它",
+      "components": [
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 99,
+      "query": "请解释RRF是什么，不需要搜索文件或运行本地工具",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 100,
+      "query": "Write a Python script that calculates RRF scores and run its unit tests",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 6,
+          "match_terms": [
+            "python"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ],
+  "misses": [
+    {
+      "case_id": 6,
+      "lane": "components",
+      "query": "Rewrite this thesis chapter in concise academic English",
+      "expected": [
+        "office.word"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 8,
+      "lane": "components",
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "expected": [
+        "office.word"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 12,
+      "lane": "components",
+      "query": "根据项目材料创建一份阶段汇报PPT",
+      "expected": [
+        "office.word"
+      ],
+      "top5": [
+        "office.ppt",
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 19,
+      "lane": "components",
+      "query": "Make slide titles and subtitles consistent across the whole presentation",
+      "expected": [
+        "office.ppt-content"
+      ],
+      "top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 21,
+      "lane": "components",
+      "query": "将PPT演示文稿导出为PDF文件",
+      "expected": [
+        "office.shared"
+      ],
+      "top5": [
+        "office.ppt",
+        "pdf.documents",
+        "office.ppt-content",
+        "core.files",
+        "office.pdf-assets"
+      ]
+    },
+    {
+      "case_id": 25,
+      "lane": "components",
+      "query": "根据风电功率时间序列计算月度统计指标",
+      "expected": [
+        "office.excel"
+      ],
+      "top5": [
+        "runtime.process"
+      ]
+    },
+    {
+      "case_id": 32,
+      "lane": "components",
+      "query": "制作储能SOC变化的柱状图并标注上下限",
+      "expected": [
+        "office.excel"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 36,
+      "lane": "components",
+      "query": "提取PDF报告第3页的正文文本",
+      "expected": [
+        "markitdown.conversion"
+      ],
+      "top5": [
+        "core.files",
+        "office.pdf-assets",
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 41,
+      "lane": "components",
+      "query": "Extract figures and experimental setup images from research paper PDFs",
+      "expected": [
+        "office.pdf-assets"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 49,
+      "lane": "components",
+      "query": "将CSV中的风速时间序列绘制为折线图并保存PNG",
+      "expected": [
+        "runtime.process"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 60,
+      "lane": "components",
+      "query": "从之前生成的报告中定位图表对应的源文件",
+      "expected": [
+        "core.workspace"
+      ],
+      "top5": [
+        "core.files",
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 64,
+      "lane": "components",
+      "query": "在指定Conda环境中运行pytest并检查测试结果",
+      "expected": [
+        "runtime.process"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 66,
+      "lane": "components",
+      "query": "找出当前占用指定TCP端口的进程",
+      "expected": [
+        "windows-management.system"
+      ],
+      "top5": [
+        "core.network",
+        "runtime.process"
+      ]
+    },
+    {
+      "case_id": 73,
+      "lane": "components",
+      "query": "搜索最新的BGE-M3多语言Embedding模型资料",
+      "expected": [
+        "browser.web"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 86,
+      "lane": "components",
+      "query": "准备一组带SHA256校验的多文件原子修改",
+      "expected": [
+        "core.transactions"
+      ],
+      "top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 89,
+      "lane": "components",
+      "query": "把本地生成的文件导出为MCP ResourceLink",
+      "expected": [
+        "core.artifacts"
+      ],
+      "top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 91,
+      "lane": "components",
+      "query": "卸载旧版本软件并安装替代版本，同时迁移配置",
+      "expected": [
+        "software-migration.migration"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 92,
+      "lane": "components",
+      "query": "把GitHub README中的行内公式和块公式改成兼容格式",
+      "expected": [
+        "core.files"
+      ],
+      "top5": [
+        "office.excel"
+      ]
+    },
+    {
+      "case_id": 96,
+      "lane": "components",
+      "query": "Find figures and charts in documents that can support a presentation slide",
+      "expected": [
+        "office.pdf-assets",
+        "office.ppt-content"
+      ],
+      "top5": [
+        "office.ppt",
+        "qmd-pilot.other"
+      ]
+    },
+    {
+      "case_id": 100,
+      "lane": "components",
+      "query": "Write a Python script that calculates RRF scores and run its unit tests",
+      "expected": [
+        "core.files"
+      ],
+      "top5": [
+        "runtime.process"
+      ]
+    },
+    {
+      "case_id": 1,
+      "lane": "skills",
+      "query": "优化这篇论文的中文表达，去掉重复和空洞套话",
+      "expected": [
+        "academic-writing",
+        "humanize-writing"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 5,
+      "lane": "skills",
+      "query": "在论文中插入参考文献并统一格式",
+      "expected": [
+        "academic-writing"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 8,
+      "lane": "skills",
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "expected": [
+        "academic-writing"
+      ],
+      "top5": [
+        "humanize-writing"
+      ]
+    },
+    {
+      "case_id": 38,
+      "lane": "skills",
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "expected": [
+        "document-asset-retrieval"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 94,
+      "lane": "skills",
+      "query": "检查现有Skill的描述、适用范围和触发条件是否准确",
+      "expected": [
+        "skill-authoring"
+      ],
+      "top5": []
+    },
+    {
+      "case_id": 95,
+      "lane": "skills",
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "expected": [
+        "document-asset-retrieval"
+      ],
+      "top5": []
+    }
+  ],
+  "irrelevant_candidates": [
+    {
+      "case_id": 4,
+      "lane": "components",
+      "query": "将DOCX里的表格和段落格式统一",
+      "irrelevant_top5": [
+        "office.excel"
+      ]
+    },
+    {
+      "case_id": 10,
+      "lane": "components",
+      "query": "整理PDF论文中的配图，并挑选适合插入PPT的图件",
+      "irrelevant_top5": [
+        "office.ppt",
+        "office.word",
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 11,
+      "lane": "components",
+      "query": "将DOCX文件转换成Markdown格式",
+      "irrelevant_top5": [
+        "office.word",
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 12,
+      "lane": "components",
+      "query": "根据项目材料创建一份阶段汇报PPT",
+      "irrelevant_top5": [
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 13,
+      "lane": "components",
+      "query": "调整幻灯片中的形状对齐并统一间距",
+      "irrelevant_top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 14,
+      "lane": "components",
+      "query": "把Excel图表插入PPT并保留可编辑性",
+      "irrelevant_top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 15,
+      "lane": "components",
+      "query": "替换PPT里的图片，同时保持原来的版式",
+      "irrelevant_top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 17,
+      "lane": "components",
+      "query": "将多个PPTX文件合并为一个演示文稿",
+      "irrelevant_top5": [
+        "office.ppt-content",
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 18,
+      "lane": "components",
+      "query": "Create a PowerPoint deck from an existing Word report",
+      "irrelevant_top5": [
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 19,
+      "lane": "components",
+      "query": "Make slide titles and subtitles consistent across the whole presentation",
+      "irrelevant_top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 21,
+      "lane": "components",
+      "query": "将PPT演示文稿导出为PDF文件",
+      "irrelevant_top5": [
+        "pdf.documents",
+        "office.ppt-content",
+        "core.files",
+        "office.pdf-assets"
+      ]
+    },
+    {
+      "case_id": 25,
+      "lane": "components",
+      "query": "根据风电功率时间序列计算月度统计指标",
+      "irrelevant_top5": [
+        "runtime.process"
+      ]
+    },
+    {
+      "case_id": 27,
+      "lane": "components",
+      "query": "比较两个Excel文件中的SNP位点差异",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 33,
+      "lane": "components",
+      "query": "把表格数据整理成汇报图表，再放进PPT",
+      "irrelevant_top5": [
+        "office.ppt"
+      ]
+    },
+    {
+      "case_id": 34,
+      "lane": "components",
+      "query": "把几个PDF文件合并成一个文件",
+      "irrelevant_top5": [
+        "core.files",
+        "office.pdf-assets"
+      ]
+    },
+    {
+      "case_id": 35,
+      "lane": "components",
+      "query": "给PDF报告添加文字水印",
+      "irrelevant_top5": [
+        "office.pdf-assets"
+      ]
+    },
+    {
+      "case_id": 36,
+      "lane": "components",
+      "query": "提取PDF报告第3页的正文文本",
+      "irrelevant_top5": [
+        "office.pdf-assets",
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 37,
+      "lane": "components",
+      "query": "把一份PDF技术报告转换成Markdown",
+      "irrelevant_top5": [
+        "office.pdf-assets",
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 38,
+      "lane": "components",
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "irrelevant_top5": [
+        "office.ppt-content",
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 39,
+      "lane": "components",
+      "query": "提取PDF论文中的图片并插入Word文档",
+      "irrelevant_top5": [
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 40,
+      "lane": "components",
+      "query": "Compress a large PDF file while keeping its pages readable",
+      "irrelevant_top5": [
+        "core.files",
+        "office.pdf-assets"
+      ]
+    },
+    {
+      "case_id": 43,
+      "lane": "components",
+      "query": "根据这段系统说明绘制软件架构图",
+      "irrelevant_top5": [
+        "windows-management.system"
+      ]
+    },
+    {
+      "case_id": 44,
+      "lane": "components",
+      "query": "重新排列现有draw.io文件中的节点和连线",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 46,
+      "lane": "components",
+      "query": "把Mermaid流程图转换成可编辑的draw.io文件",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 47,
+      "lane": "components",
+      "query": "搜索draw.io中适合表示数据库、服务器和数据表的图元",
+      "irrelevant_top5": [
+        "windows-management.system"
+      ]
+    },
+    {
+      "case_id": 48,
+      "lane": "components",
+      "query": "为论文绘制一张可编辑SVG格式的科学机制图",
+      "irrelevant_top5": [
+        "office.word"
+      ]
+    },
+    {
+      "case_id": 50,
+      "lane": "components",
+      "query": "画一张生态学概念机制图，不需要统计数据图表",
+      "irrelevant_top5": [
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 51,
+      "lane": "components",
+      "query": "搜索项目源码中定义component_expand的文件",
+      "irrelevant_top5": [
+        "runtime.providers"
+      ]
+    },
+    {
+      "case_id": 54,
+      "lane": "components",
+      "query": "查看当前Git工作区有哪些未提交修改",
+      "irrelevant_top5": [
+        "core.workspace"
+      ]
+    },
+    {
+      "case_id": 55,
+      "lane": "components",
+      "query": "将指定的两个源码文件加入Git暂存区",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 56,
+      "lane": "components",
+      "query": "把一批日志文件压缩成ZIP归档",
+      "irrelevant_top5": [
+        "core.audit"
+      ]
+    },
+    {
+      "case_id": 57,
+      "lane": "components",
+      "query": "批量重命名桌面文件，但不要操作桌面窗口",
+      "irrelevant_top5": [
+        "computer.desktop"
+      ]
+    },
+    {
+      "case_id": 58,
+      "lane": "components",
+      "query": "为指定项目目录建立Markdown工作区索引",
+      "irrelevant_top5": [
+        "markitdown.conversion",
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 59,
+      "lane": "components",
+      "query": "刷新已有工作区索引，然后搜索包含风场细化的文档",
+      "irrelevant_top5": [
+        "office.word"
+      ]
+    },
+    {
+      "case_id": 60,
+      "lane": "components",
+      "query": "从之前生成的报告中定位图表对应的源文件",
+      "irrelevant_top5": [
+        "office.ppt-content"
+      ]
+    },
+    {
+      "case_id": 61,
+      "lane": "components",
+      "query": "Copy a project folder to another authorized local directory",
+      "irrelevant_top5": [
+        "core.transactions"
+      ]
+    },
+    {
+      "case_id": 66,
+      "lane": "components",
+      "query": "找出当前占用指定TCP端口的进程",
+      "irrelevant_top5": [
+        "core.network",
+        "runtime.process"
+      ]
+    },
+    {
+      "case_id": 67,
+      "lane": "components",
+      "query": "检查Windows系统服务的运行状态",
+      "irrelevant_top5": [
+        "windows.other"
+      ]
+    },
+    {
+      "case_id": 68,
+      "lane": "components",
+      "query": "提交一个耗时的后台任务并查询执行进度",
+      "irrelevant_top5": [
+        "core.git"
+      ]
+    },
+    {
+      "case_id": 70,
+      "lane": "components",
+      "query": "检查并重启PLA本地运行时服务",
+      "irrelevant_top5": [
+        "windows-management.system"
+      ]
+    },
+    {
+      "case_id": 75,
+      "lane": "components",
+      "query": "在浏览器页面中点击一个下载链接",
+      "irrelevant_top5": [
+        "core.network"
+      ]
+    },
+    {
+      "case_id": 77,
+      "lane": "components",
+      "query": "诊断域名DNS解析和TCP端口连通性",
+      "irrelevant_top5": [
+        "runtime.lifecycle",
+        "windows.other"
+      ]
+    },
+    {
+      "case_id": 78,
+      "lane": "components",
+      "query": "从官方服务器下载公开的模型权重文件",
+      "irrelevant_top5": [
+        "core.files",
+        "windows-management.system"
+      ]
+    },
+    {
+      "case_id": 82,
+      "lane": "components",
+      "query": "停用一个Provider，但保留组件文件和配置以便恢复",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 85,
+      "lane": "components",
+      "query": "查询一次多文件修改事务的执行状态",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 88,
+      "lane": "components",
+      "query": "检查最近文件产物传输和ResourceLink交付状态",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 89,
+      "lane": "components",
+      "query": "把本地生成的文件导出为MCP ResourceLink",
+      "irrelevant_top5": [
+        "core.files"
+      ]
+    },
+    {
+      "case_id": 92,
+      "lane": "components",
+      "query": "把GitHub README中的行内公式和块公式改成兼容格式",
+      "irrelevant_top5": [
+        "office.excel"
+      ]
+    },
+    {
+      "case_id": 95,
+      "lane": "components",
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "irrelevant_top5": [
+        "pdf.documents"
+      ]
+    },
+    {
+      "case_id": 96,
+      "lane": "components",
+      "query": "Find figures and charts in documents that can support a presentation slide",
+      "irrelevant_top5": [
+        "office.ppt",
+        "qmd-pilot.other"
+      ]
+    },
+    {
+      "case_id": 97,
+      "lane": "components",
+      "query": "在桌面目录中新建一个文本文件并写入说明，不需要操作桌面窗口",
+      "irrelevant_top5": [
+        "computer.desktop"
+      ]
+    },
+    {
+      "case_id": 2,
+      "lane": "skills",
+      "query": "把英文论文摘要改写得更像期刊文章",
+      "irrelevant_top5": [
+        "humanize-writing"
+      ]
+    },
+    {
+      "case_id": 8,
+      "lane": "skills",
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "irrelevant_top5": [
+        "humanize-writing"
+      ]
+    },
+    {
+      "case_id": 43,
+      "lane": "skills",
+      "query": "根据这段系统说明绘制软件架构图",
+      "irrelevant_top5": [
+        "vivid-illustration-skill"
+      ]
+    },
+    {
+      "case_id": 46,
+      "lane": "skills",
+      "query": "把Mermaid流程图转换成可编辑的draw.io文件",
+      "irrelevant_top5": [
+        "vivid-illustration-skill"
+      ]
+    },
+    {
+      "case_id": 50,
+      "lane": "skills",
+      "query": "画一张生态学概念机制图，不需要统计数据图表",
+      "irrelevant_top5": [
+        "vivid-illustration-skill"
+      ]
+    }
+  ]
+}

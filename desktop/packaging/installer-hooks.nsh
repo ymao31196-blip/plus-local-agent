@@ -1,4 +1,7 @@
 !macro NSIS_HOOK_POSTINSTALL
+  ; The Mode Engine's browser extension is installed and updated independently
+  ; by Chrome. Remove only the obsolete copy embedded by older Desktop builds.
+  RMDir /r "$INSTDIR\resources\mode-engine\extension"
   ; In-place upgrades can retain resource files that no longer ship in the
   ; new installer. They are legacy standalone Provider entrypoints, NOT the
   ; WPS/Enhancement backends used by the consolidated Office provider.

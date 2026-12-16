@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "browser",
+  "components": [
+    {
+      "id": "web",
+      "title": "Browser automation",
+      "description": "Interact with web pages and browser sessions.",
+      "aliases": [
+        "browser",
+        "web",
+        "website",
+        "playwright",
+        "浏览器",
+        "网页",
+        "网站"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "搜索和打开网页",
+        "读取网页正文与链接",
+        "操作浏览器标签页和页面控件"
+      ],
+      "examples": [
+        "搜索最新模型资料并打开官方页面",
+        "查看当前浏览器标签页"
+      ],
+      "tags": [
+        "browser",
+        "web",
+        "website",
+        "automation"
+      ],
+      "default": true
+    }
+  ]
+}

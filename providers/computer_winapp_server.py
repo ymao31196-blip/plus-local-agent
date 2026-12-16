@@ -204,23 +204,55 @@ def _run_ui(
             shell=False,
             check=False,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("winapp UI operation timed out") from exc
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "indeterminate", "timeout": True, "returncode": None,
+            "backend": "microsoft-winapp-cli", "backend_version": version,
+            "retry_safe": False, "execution_complete": None,
+            "error": "winapp timed out; inspect target state before retrying",
+        }
 
     data: Any = None
+    parse_error = None
     if completed.stdout.strip():
-        data = _filter_internal_ui(_parse_json_output(completed.stdout))
-    if completed.returncode != 0 and data is None:
-        detail = completed.stderr.strip()[:4000] or "winapp UI operation failed"
-        raise RuntimeError(detail)
-
-    return {
-        "status": "completed" if completed.returncode == 0 else "not_matched",
+        try:
+            data = _filter_internal_ui(_parse_json_output(completed.stdout))
+        except RuntimeError:
+            parse_error = "winapp CLI returned non-JSON output"
+    # Only a reviewed semantic search no-match response is a normal
+    # observation. A failed action is not a successful empty result.
+    clean_no_match = (
+        args[0] == "search" and completed.returncode == 1
+        and isinstance(data, dict) and type(data.get("matchCount")) is int
+        and data["matchCount"] == 0 and not completed.stderr.strip()
+        and data.get("success") is not False and data.get("ok") is not False
+        and not data.get("error")
+    )
+    explicit_failure = isinstance(data, dict) and (
+        data.get("success") is False or data.get("ok") is False
+        or bool(data.get("error"))
+    )
+    if clean_no_match:
+        status = "not_matched"
+    elif completed.returncode != 0 or explicit_failure:
+        status = "failed"
+    elif parse_error or not completed.stdout.strip() or data is None:
+        status = "indeterminate"
+    else:
+        status = "completed"
+    output = {
+        "status": status,
         "returncode": completed.returncode,
         "backend": "microsoft-winapp-cli",
         "backend_version": version,
         "result": data if data is not None else {},
     }
+    if status in {"failed", "indeterminate"}:
+        output["error"] = (parse_error or completed.stderr.strip()[:1000]
+                           or "winapp did not confirm the requested operation")
+        output["retry_safe"] = False
+        output["execution_complete"] = None
+    return output
 
 
 def _window_records(result: Any) -> list[dict[str, Any]]:
@@ -247,6 +279,8 @@ def _resolve_activation_hwnd(
 
     clean_app = _bounded_text(app, "app", max_length=512)
     listed = _run_ui(["list-windows", "-a", clean_app])
+    if listed.get("status") != "completed":
+        raise RuntimeError("Window enumeration was not verified; no activation attempted")
     candidates = [
         item
         for item in _window_records(listed.get("result"))
@@ -383,6 +417,8 @@ def _taskbar_buttons() -> list[dict[str, Any]]:
         "8",
         "--interactive",
     ])
+    if inspected.get("status") != "completed":
+        raise RuntimeError("Taskbar inspection was not verified; no fallback click attempted")
     buttons: list[dict[str, Any]] = []
     for item in _walk_ui_records(inspected.get("result")):
         if item.get("className") != "Taskbar.TaskListButtonAutomationPeer":
@@ -405,6 +441,8 @@ def _taskbar_buttons() -> list[dict[str, Any]]:
 
 def _window_record_by_hwnd(hwnd: int) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     listed = _run_ui(["list-windows"])
+    if listed.get("status") != "completed":
+        raise RuntimeError("Window inspection was not verified")
     windows = _window_records(listed.get("result"))
     for item in windows:
         if item.get("hwnd") == hwnd:
@@ -573,6 +611,8 @@ def _activate_via_taskbar(
 def _observe_window(hwnd: int) -> dict[str, Any] | None:
     for _ in range(5):
         listed = _run_ui(["list-windows"])
+        if listed.get("status") != "completed":
+            return None
         for item in _window_records(listed.get("result")):
             if item.get("hwnd") == hwnd:
                 if item.get("isForeground") is True:
@@ -896,8 +936,22 @@ def screenshot(
     args.extend(["--output", str(path)])
     if capture_screen:
         args.append("--capture-screen")
+    if path.exists():
+        raise ValueError("Managed screenshot output already exists")
     result = _run_ui(args, timeout_seconds=45)
+    if result.get("status") != "completed":
+        return result
+    try:
+        with path.open("rb") as handle:
+            valid = handle.read(8) == b"\x89PNG\r\n\x1a\n"
+        valid = valid and path.stat().st_size > 8
+    except OSError:
+        valid = False
+    if not valid:
+        return {**result, "status": "failed", "retry_safe": False,
+                "error": "Screenshot did not produce a PNG with a verified header"}
     result["managed_output"] = str(path)
+    result["header_verified"] = True
     return result
 
 
@@ -937,12 +991,17 @@ def type_text(
         raise ValueError("text exceeds 4096 characters")
 
     target = _bounded_text(selector, "selector")
-    target_args = _target_args(app, hwnd)
+    _target_args(app, hwnd)
+    # Resolve an app to one actual top-level window before chunked input.
+    # The same HWND is used for every chunk; do not drift across windows.
+    bound_hwnd = _resolve_activation_hwnd(app, hwnd)
+    target_args = _target_args(None, bound_hwnd)
     chunks = [
         text[index:index + _TYPE_CHUNK_CHARS]
         for index in range(0, len(text), _TYPE_CHUNK_CHARS)
     ]
     last: dict[str, Any] | None = None
+    acknowledged_chars = 0
     for index, chunk in enumerate(chunks, start=1):
         args = [
             "send-keys",
@@ -954,10 +1013,23 @@ def type_text(
             "send-input",
         ]
         args.extend(target_args)
-        last = _run_ui(args)
-        if last.get("returncode") != 0:
-            last["chunk_index"] = index
-            return last
+        try:
+            last = _run_ui(args)
+        except Exception as exc:
+            last = {"status": "indeterminate", "returncode": None,
+                    "error": f"{type(exc).__name__}: input outcome not verified",
+                    "backend": "microsoft-winapp-cli",
+                    "backend_version": EXPECTED_WINAPP_VERSION}
+        if last.get("status") != "completed" or last.get("returncode") != 0:
+            return {**last,
+                    "status": "partial" if acknowledged_chars else
+                              ("indeterminate" if last.get("status") == "indeterminate" else "failed"),
+                    "chunk_index": index, "chunk_count": len(chunks),
+                    "acknowledged_characters": acknowledged_chars,
+                    "acknowledged_chunks": index - 1, "retry_safe": False,
+                    "execution_complete": None, "readback_verified": False,
+                    "recovery_note": "A failed chunk may have partially typed; inspect before retrying."}
+        acknowledged_chars += len(chunk)
         if index != len(chunks):
             time.sleep(0.075)
 
@@ -971,6 +1043,9 @@ def type_text(
             "via": "send-input",
             "characters": len(text),
             "chunk_count": len(chunks),
+            "acknowledged_characters": acknowledged_chars,
+            "hwnd": bound_hwnd,
+            "readback_verified": False,
         },
     }
 

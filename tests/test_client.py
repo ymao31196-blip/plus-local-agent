@@ -39,16 +39,20 @@ async def main() -> None:
             for tool_name in tool_names:
                 print(f"- {tool_name}")
 
-            for required_tool in ("write_text", "read_text"):
+            for required_tool in ("capability_search", "component_expand", "capability_describe", "capability_invoke"):
                 if required_tool not in tool_names:
                     raise AssertionError(f"Missing required tool: {required_tool}")
+            found = await session.call_tool("capability_search", {"query": "local files"})
+            assert not found.is_error
+            assert any(x["component_id"] == "core.files" for x in found.structured_content["components"])
+            expanded = await session.call_tool("component_expand", {"component_id": "core.files"})
+            assert not expanded.is_error
+            assert {"core.write_text", "core.read_text"} <= {x["id"] for x in expanded.structured_content["capabilities"]}
 
             write_result = await session.call_tool(
-                "write_text",
-                {
-                    "path": "hello.py",
-                    "content": EXPECTED_CONTENT,
-                },
+                "capability_invoke",
+                {"capability_id": "core.write_text",
+                 "arguments": {"path": "hello.py", "content": EXPECTED_CONTENT}},
             )
             if write_result.is_error:
                 raise AssertionError(
@@ -57,8 +61,8 @@ async def main() -> None:
             print(f"write_text succeeded: {text_from_result(write_result)}")
 
             read_result = await session.call_tool(
-                "read_text",
-                {"path": "hello.py"},
+                "capability_invoke",
+                {"capability_id": "core.read_text", "arguments": {"path": "hello.py"}},
             )
             if read_result.is_error:
                 raise AssertionError(

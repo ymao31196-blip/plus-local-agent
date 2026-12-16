@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "skill-library",
+  "components": [
+    {
+      "id": "library",
+      "title": "Agent Skills",
+      "description": "Discover and read reusable task-specific guidance; manage skill sources.",
+      "aliases": [
+        "skill",
+        "skills",
+        "skill library",
+        "技能",
+        "技能库"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "搜索与读取可复用Agent Skills",
+        "管理Skill来源和启用状态",
+        "按需加载任务相关指导"
+      ],
+      "examples": [
+        "搜索论文润色Skill",
+        "读取指定Skill的完整说明"
+      ],
+      "tags": [
+        "skill",
+        "agent-skills",
+        "guidance",
+        "技能"
+      ],
+      "default": true
+    }
+  ]
+}

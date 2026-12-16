@@ -2,6 +2,9 @@ import ctypes
 from ctypes import wintypes
 import re
 import time
+from threading import Event, Thread
+
+import pytest
 
 from tooling import local_tools
 from runtime.session_runtime import InteractiveSessionStore
@@ -108,6 +111,25 @@ def test_close_all_terminates_running_sessions(tmp_path, monkeypatch):
     assert store.read(second["session_id"])["status"] == "closed"
 
 
+def test_session_owner_cannot_be_crossed_and_shutdown_still_works(tmp_path, monkeypatch):
+    from runtime.conversation_activity import CURRENT_CONVERSATION_NUMBER
+    monkeypatch.setattr(local_tools, "WORKSPACE", tmp_path.resolve())
+    store = InteractiveSessionStore(max_sessions=1)
+    token = CURRENT_CONVERSATION_NUMBER.set(42)
+    try:
+        opened = store.open("python", ["-u", "-c", "import time; print('owned', flush=True); time.sleep(30)"])
+        assert _wait_for_text(store, opened["session_id"], "owned")
+    finally:
+        CURRENT_CONVERSATION_NUMBER.reset(token)
+    try:
+        with pytest.raises(PermissionError):
+            store.read(opened["session_id"])
+        with pytest.raises(PermissionError):
+            store.terminate(opened["session_id"])
+    finally:
+        assert store.close_all()["sessions_closed"] == 1
+
+
 def test_conpty_session_open_write_resize_close(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -164,3 +186,63 @@ def test_conpty_session_open_write_resize_close(tmp_path, monkeypatch):
 
     closed = store.close(session_id)
     assert closed["status"] == "closed"
+
+
+def test_prompt_without_newline_is_available_before_stdin(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_tools, "WORKSPACE", tmp_path.resolve())
+    store = InteractiveSessionStore(max_sessions=1)
+    opened = store.open("python", ["-u", "-c", "import sys; print('PROMPT:', end='', flush=True); print(sys.stdin.readline().strip(), flush=True)"])
+    session_id = opened["session_id"]
+    try:
+        assert "PROMPT:" in _wait_for_text(store, session_id, "PROMPT:")
+        store.write(session_id, "reply\n")
+        assert "reply" in _wait_for_text(store, session_id, "reply")
+    finally:
+        store.close(session_id)
+
+
+def test_complete_events_pages_retained_output_without_byte_loss(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_tools, "WORKSPACE", tmp_path.resolve())
+    store = InteractiveSessionStore(max_sessions=1)
+    opened = store.open("python", ["-u", "-c", "import time; time.sleep(30)"])
+    session_id = opened["session_id"]
+    try:
+        session = store._get(session_id)
+        for index in range(10):
+            store._append_output(session, "stdout", str(index) * 4096)
+        with pytest.raises(ValueError, match="16384"):
+            store.read(session_id, max_output_bytes=100, complete_events=True)
+        cursor = 0
+        observed = ""
+        for _ in range(10):
+            page = store.read(session_id, cursor=cursor, max_output_bytes=16384, complete_events=True)
+            assert not page["output_truncated"]
+            assert not page["events_truncated"]
+            assert page["next_cursor"] > cursor
+            observed += _output_text(page)
+            cursor = page["next_cursor"]
+            if not page["has_more"]:
+                break
+        assert observed == "".join(str(i) * 4096 for i in range(10))
+    finally:
+        store.close(session_id)
+
+
+def test_concurrent_open_reserves_capacity_before_spawn(monkeypatch):
+    store = InteractiveSessionStore(max_sessions=1)
+    entered, finish = Event(), Event()
+    def pretend_spawn(**kwargs):
+        entered.set()
+        assert finish.wait(5)
+        return {"status": "test"}
+    monkeypatch.setattr(store, "_open_reserved", pretend_spawn)
+    worker = Thread(target=store._open_resolved)
+    worker.start()
+    try:
+        assert entered.wait(5)
+        with pytest.raises(RuntimeError, match="At most 1"):
+            store._open_resolved()
+    finally:
+        finish.set()
+        worker.join(timeout=5)
+    assert store._pending_opens == 0

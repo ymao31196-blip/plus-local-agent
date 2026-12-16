@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "runtime",
+  "components": [
+    {
+      "id": "process",
+      "title": "Processes and execution sessions",
+      "description": "Run governed programs, processes and interactive sessions.",
+      "aliases": [
+        "python",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "git bash",
+        "git-bash",
+        "wsl",
+        "shell",
+        "terminal",
+        "process",
+        "program",
+        "command",
+        "execution",
+        "runner",
+        "计算",
+        "运行脚本",
+        "运行程序",
+        "进程",
+        "命令",
+        "终端"
+      ],
+      "capability_prefixes": [
+        "process_",
+        "run_",
+        "external_process",
+        "environment_process",
+        "local_mutation_process",
+        "confirmed_session_",
+        "host_shell_session_",
+        "execution_runner_",
+        "toolchain_",
+        "shell_catalog",
+        "sandbox_"
+      ],
+      "use_cases": [
+        "运行Python、PowerShell、CMD、Git Bash、WSL和其他受控程序",
+        "在指定工作目录和环境中执行测试",
+        "发现本机Node/npm、Java、Go等开发工具及已有执行授权",
+        "读取进程输出",
+        "通过统一Shell执行层提交一次性脚本；支持PowerShell 5.1/7、CMD、Git Bash及已注册WSL发行版，按Desktop本地Reviewed逐次审核、Trusted限时初始工作目录范围或Unrestricted持续信任策略执行并读取退出状态",
+        "发现本机Shell解释器及WSL发行版，读取未安装、未配置或启动失败的准确诊断",
+        "Read persistent terminal output with complete event pagination",
+        "申请Host Shell交互会话，支持PowerShell、CMD、Git Bash和已配置WSL；由PLA Desktop本地Reviewed逐次审核、Trusted限时初始工作目录范围或Unrestricted持续信任策略决定是否自动启动；通过process_session持续读写、分页读取输出、调整终端和关闭进程树；使用当前Windows账户权限，不是沙箱",
+        "在 Windows AppContainer 沙箱中自主运行完整 PowerShell 或内置 Python 脚本，显式输入文件副本与文本输出，默认无网络",
+        "Run Python scripts for data analysis, plotting and file generation"
+      ],
+      "examples": [
+        "在指定Conda环境运行pytest",
+        "运行本地Python脚本并读取stdout",
+        "Read a CSV time series with Python, plot wind speed and save a PNG",
+        "用Python读取CSV并绘制风速时间序列图，保存为PNG",
+        "先检查本机Shell，再按当前Desktop授权模式执行CMD并读取退出码",
+        "申请Git Bash交互会话，按Reviewed审批或本地Trusted/Unrestricted策略启动后连续输入命令并分页读取输出"
+      ],
+      "tags": [
+        "process",
+        "python",
+        "powershell",
+        "cmd",
+        "git-bash",
+        "wsl",
+        "execution"
+      ],
+      "default": false
+    },
+    {
+      "id": "tasks",
+      "title": "Background tasks",
+      "description": "Submit, read and cancel durable background tasks.",
+      "aliases": [
+        "task",
+        "tasks",
+        "background",
+        "任务状态",
+        "后台任务",
+        "取消任务",
+        "批量执行"
+      ],
+      "capability_prefixes": [
+        "task_",
+        "submit_task",
+        "cancel_task",
+        "execute_actions"
+      ],
+      "use_cases": [
+        "提交持久化后台任务",
+        "查询任务进度和执行结果",
+        "取消允许取消的任务"
+      ],
+      "examples": [
+        "提交耗时后台任务并查询进度",
+        "取消正在运行的后台任务"
+      ],
+      "tags": [
+        "tasks",
+        "background",
+        "task-management"
+      ],
+      "default": false
+    },
+    {
+      "id": "lifecycle",
+      "title": "Runtime and browser lifecycle",
+      "description": "Inspect and manage local runtime lifecycle.",
+      "aliases": [
+        "runtime",
+        "lifecycle",
+        "诊断",
+        "运行时",
+        "重启",
+        "启动状态"
+      ],
+      "capability_prefixes": [
+        "browser_",
+        "lifecycle_",
+        "restart_"
+      ],
+      "use_cases": [
+        "检查PLA运行时和浏览器服务",
+        "管理运行时启动、停止和重启"
+      ],
+      "examples": [
+        "检查PLA本地服务健康状态",
+        "重启本地运行时服务"
+      ],
+      "tags": [
+        "runtime",
+        "lifecycle",
+        "health"
+      ],
+      "default": false
+    },
+    {
+      "id": "providers",
+      "title": "Provider management",
+      "description": "Discover and manage installed providers and observers.",
+      "aliases": [
+        "provider",
+        "component",
+        "plugin",
+        "组件",
+        "插件",
+        "安装组件",
+        "启用组件",
+        "停用组件"
+      ],
+      "capability_prefixes": [
+        "provider_",
+        "desktop_",
+        "observer_",
+        "capability_catalog"
+      ],
+      "use_cases": [
+        "查看MCP Provider安装和连接状态",
+        "启用、停用或重载Provider",
+        "检查组件可用性"
+      ],
+      "examples": [
+        "列出已安装Provider及启用状态",
+        "停用Provider但保留配置"
+      ],
+      "tags": [
+        "provider",
+        "components",
+        "plugins",
+        "lifecycle"
+      ],
+      "default": false
+    }
+  ]
+}

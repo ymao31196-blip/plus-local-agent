@@ -24,8 +24,8 @@ def reviewed_fixture(tmp_path, monkeypatch):
     directory.mkdir()
     wheel = directory / mod.SKILL_LIBRARY_WHEEL_NAME
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr("chatgpt_skill_library-0.5.0.dist-info/METADATA",
-                         "Metadata-Version: 2.1\nName: chatgpt-skill-library\nVersion: 0.5.0\n\n")
+        archive.writestr("chatgpt_skill_library-0.5.1.dist-info/METADATA",
+                         "Metadata-Version: 2.1\nName: chatgpt-skill-library\nVersion: 0.5.1\n\n")
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
     monkeypatch.setattr(mod, "SKILL_LIBRARY_WHEEL_SHA256", digest)
     return tmp_path / "data", resources, wheel
@@ -107,7 +107,7 @@ def test_skill_upgrade_final_smoke_failure_restores_previous_environment(tmp_pat
             raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(installer, "run", fake_run)
     with pytest.raises(subprocess.CalledProcessError):
-        installer._install_skill_library(plan, resources / "provider-assets/provider_specs/skill-library.txt")
+        installer.install("skill-library", expected_plan=plan)
     assert (target / "previous.txt").read_text(encoding="utf-8") == "keep original environment"
     assert not any(target.parent.glob(".skill-library-stage-*"))
     assert not any(target.parent.glob(".skill-library-previous-*"))
@@ -124,11 +124,12 @@ def test_skill_upgrade_dependency_failure_never_moves_previous_environment(tmp_p
     def fake_run(cmd):
         if cmd[1] == "venv":
             (Path(cmd[-1]) / "Scripts").mkdir(parents=True)
+            (Path(cmd[-1]) / "Scripts/python.exe").write_bytes(b"mock")
         if cmd[1] == "pip":
             raise subprocess.CalledProcessError(1, cmd)
     monkeypatch.setattr(installer, "run", fake_run)
     with pytest.raises(subprocess.CalledProcessError):
-        installer._install_skill_library(plan, resources / "provider-assets/provider_specs/skill-library.txt")
+        installer.install("skill-library", expected_plan=plan)
     assert (target / "previous.txt").read_text() == "still installed"
 
 
@@ -143,7 +144,53 @@ def test_source_registry_is_outside_replaceable_python_environment(tmp_path, mon
     def fake_run(cmd):
         if cmd[1] == "venv":
             (Path(cmd[-1]) / "Scripts").mkdir(parents=True)
+            (Path(cmd[-1]) / "Scripts/python.exe").write_bytes(b"mock")
     monkeypatch.setattr(installer, "run", fake_run)
-    installer._install_skill_library(plan, resources / "provider-assets/provider_specs/skill-library.txt")
+    installer.install("skill-library", expected_plan=plan)
     assert source_registry.read_text(encoding="utf-8") == '{"sources": []}'
     assert Path(plan["environment"]).is_dir()
+
+
+@pytest.mark.parametrize("after_publication", [False, True])
+def test_skill_receipt_failure_restores_environment_and_preserves_registry(tmp_path, monkeypatch, after_publication):
+    data, resources, _ = reviewed_fixture(tmp_path, monkeypatch)
+    installer = ComponentInstaller(data, resources)
+    plan = installer.plan("skill-library")
+    target = Path(plan["environment"])
+    target.mkdir(parents=True)
+    (target / "old").write_bytes(b"previous")
+    receipt = installer.project.root / "receipts/skill-library.json"
+    old_receipt = b'{"status":"installed","version":"prior"}'
+    mod.atomic_write(receipt, old_receipt)
+    registry = data / "state/skill-library/sources.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_bytes(b'{"sources":[]}')
+    monkeypatch.setattr(installer, "ensure_uv", lambda: None)
+    def fake_run(cmd):
+        if cmd[1] == "venv":
+            env = Path(cmd[-1])
+            assert env == target and not env.exists()
+            (env / "Scripts").mkdir(parents=True)
+            (env / "Scripts/python.exe").write_bytes(b"new")
+        if cmd[1] == "-I":
+            assert Path(cmd[0]) == target / "Scripts/python.exe"
+    monkeypatch.setattr(installer, "run", fake_run)
+    real = mod.atomic_write
+    def fail(path, content):
+        if path == receipt:
+            if after_publication:
+                real(path, content)
+            raise OSError("fixture receipt error")
+        return real(path, content)
+    monkeypatch.setattr(mod, "atomic_write", fail)
+    with pytest.raises(OSError, match="fixture receipt error"):
+        installer.install("skill-library", expected_plan=plan)
+    assert (target / "old").read_bytes() == b"previous"
+    assert receipt.read_bytes() == old_receipt
+    assert registry.read_bytes() == b'{"sources":[]}'
+    assert not installer.pending_environment_recovery("skill-library")
+    monkeypatch.setattr(mod, "atomic_write", real)
+    installer.install("skill-library", expected_plan=plan)
+    assert (target / "Scripts/python.exe").read_bytes() == b"new"
+    assert not (target / "old").exists()
+    assert installer.receipt_status("skill-library")["state"] == "current"

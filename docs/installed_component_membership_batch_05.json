@@ -1,0 +1,424 @@
+{
+  "captured_date": "2026-11-26",
+  "registry_revision": 16,
+  "batch": 5,
+  "groups": [
+    {
+      "component_id": "qmd.search",
+      "provider_id": "qmd",
+      "capabilities": [
+        {
+          "id": "qmd.status",
+          "title": "QMD Engine Status",
+          "description": "Optional native QMD status for the component's own default index; use PLA core.workspace_index_* for authorized project indexes.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "runtime.lifecycle",
+      "provider_id": "runtime",
+      "capabilities": [
+        {
+          "id": "runtime.browser_diagnostics",
+          "title": "Browser Runtime Diagnostics",
+          "description": "Read a bounded redacted tail of the fixed Playwright MCP runtime log together with current Browser Runtime status.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.browser_start",
+          "title": "Start Browser Runtime",
+          "description": "Start the fixed reviewed Playwright MCP browser service on 127.0.0.1:8931. No arbitrary command, port or package is accepted.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.browser_status",
+          "title": "Browser Runtime Status",
+          "description": "Read the independent Playwright MCP browser runtime status, loopback endpoint, owned PID and managed profile identity.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.browser_stop",
+          "title": "Stop Browser Runtime",
+          "description": "Stop only the browser runtime process whose PID and creation marker match PLA durable state.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.lifecycle_status",
+          "title": "Runtime Lifecycle Status",
+          "description": "Read PLA HTTP, tunnel health, and independent Lifecycle Broker readiness.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.restart_http",
+          "title": "Restart PLA HTTP",
+          "description": "Queue one exact restart of the current PLA HTTP process through the independent Lifecycle Broker. The tunnel is not restarted.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.restart_status",
+          "title": "Runtime Restart Status",
+          "description": "Read the durable status of one previously accepted HTTP restart request.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "runtime.process",
+      "provider_id": "runtime",
+      "capabilities": [
+        {
+          "id": "runtime.confirmed_session_write",
+          "title": "Confirmed Session Input",
+          "description": "Write stdin only to a persistent session whose inherited input policy requires approval, such as an interactive Python interpreter. The session policy is re-evaluated after explicit INVOKE confirmation.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.environment_process",
+          "title": "Confirmed Environment Mutation",
+          "description": "Run one allow-listed command only when deterministic semantics classify it as a local environment change such as Python pip, ensurepip, or venv. Invocation requires explicit INVOKE confirmation and preserves the normal PLA root, timeout, environment, and execution-observation policy.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execution_runner_probe",
+          "title": "Probe Execution Runner",
+          "description": "Run one fixed harmless child-process probe through the production out-of-process Execution Runner. No command, cwd, env, or stdin is accepted.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execution_runner_result",
+          "title": "Execution Runner Result",
+          "description": "Read one retained Runner execution result by its exact execution_request_id without re-executing the command.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execution_runner_start",
+          "title": "Start Execution Runner",
+          "description": "Start the authenticated named-pipe production Execution Runner as an independent local process. Normal PLA startup ensures this lifecycle automatically.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execution_runner_status",
+          "title": "Execution Runner Status",
+          "description": "Read status and verified health of the production out-of-process Execution Runner used by default generic one-shot execution.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execution_runner_stop",
+          "title": "Stop Execution Runner",
+          "description": "Stop the authenticated production Execution Runner through its fixed named-pipe lifecycle protocol.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.external_process",
+          "title": "Confirmed External Process",
+          "description": "Run one allow-listed local command only when deterministic command semantics classify it as an external write. Invocation requires explicit INVOKE confirmation and preserves the normal PLA root, workspace, timeout, environment, and execution-observation policy.",
+          "available": true,
+          "risk_level": "write_external",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.local_mutation_process",
+          "title": "Confirmed High-Risk Local Mutation",
+          "description": "Run one allow-listed command only when deterministic semantics classify it as an explicitly governed high-risk local Git mutation. Invocation requires explicit INVOKE confirmation and preserves existing PLA execution boundaries.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.process_session",
+          "title": "Persistent Process Session",
+          "description": "Open, write, close stdin, read, resize, terminate, or close one bounded persistent allow-listed local process session. The stable default backend is pipe; native Windows ConPTY can be requested explicitly.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.run_powershell",
+          "title": "Run Powershell",
+          "description": "Run one allowlisted PowerShell cmdlet with structured parameters; no script text.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.run_process",
+          "title": "Run Process",
+          "description": "Run an allow-listed process inside an allowed root.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "runtime.providers",
+      "provider_id": "runtime",
+      "capabilities": [
+        {
+          "id": "runtime.capability_catalog",
+          "title": "Complete Capability Catalog",
+          "description": "Read the complete live registry with full tool schemas, policy and availability, including disabled tools. No search limit. Available through the stable capability_invoke surface even when a client has not discovered the standalone catalog wrapper.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.desktop_install_preview",
+          "title": "Review Desktop Component Install",
+          "description": "Review exact dependency hashes for one bundled or user-defined Desktop Provider, or the reviewed starter-pack. Does not install or activate anything.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.desktop_install_status",
+          "title": "Inspect Desktop Component Installer",
+          "description": "Read the current ChatGPT-initiated private installer job, receipts and bounded logs. Does not imply the provider is MCP-connected.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.desktop_package_commit",
+          "title": "Save Reviewed User MCP Dependencies",
+          "description": "Save the previously previewed exact custom package versions and manifest-bound SHA-256. Never executes the packages.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.desktop_package_preview",
+          "title": "Review User MCP Dependencies",
+          "description": "Preview exact pinned PyPI/npm packages for a previously reviewed custom Desktop Provider. No installation, execution or activation.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.observer_disable",
+          "title": "Disable External Observer",
+          "description": "Temporarily disable one active external Observer without changing its manifest.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.observer_enable",
+          "title": "Enable External Observer",
+          "description": "Temporarily enable one manifest-backed external Observer for this PLA process.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.observer_reload",
+          "title": "Reload External Observer",
+          "description": "Reload one active external Observer from its current manifest.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.observer_rescan",
+          "title": "Rescan Observer Manifests",
+          "description": "Hot-apply validated external Observer manifest additions, removals, and changes.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.observer_status",
+          "title": "External Observer Status",
+          "description": "Read manifest-backed external Observer runtime state.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_catalog",
+          "title": "Provider Manifest Catalog",
+          "description": "Read all validated installed provider manifests, including disabled or unconfigured entries, with separate actual lifecycle evidence. Does not install or launch a provider.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_configure",
+          "title": "Review Desktop Provider Configuration",
+          "description": "Read or preview an existing managed manifest. Saving requires confirm=true, exact expected_sha256 of the original file and expected_content_sha256 of the reviewed proposal. Does not reload or activate the provider.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_disable",
+          "title": "Disable Provider",
+          "description": "Temporarily disable one active provider for the current PLA process without modifying its manifest.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_enable",
+          "title": "Enable Provider",
+          "description": "Temporarily enable one manifest-backed provider for the current PLA process and rediscover its allowlisted tools.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_import",
+          "title": "Review and Register Desktop MCP Plugin",
+          "description": "Validate a new unique allowlisted MCP manifest in the managed Desktop component directory. Preview returns SHA-256; saving requires confirm=true and exact expected_sha256. Never installs dependencies or activates tools.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_reload",
+          "title": "Reload Provider",
+          "description": "Reload one selected/configured provider from its current manifest and rediscover its allowlisted tools.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_rescan",
+          "title": "Rescan Provider Manifests",
+          "description": "Re-read validated provider manifests and hot-apply selected provider additions, removals, and changes without restarting PLA HTTP.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_setup",
+          "title": "Install Reviewed Provider Dependencies",
+          "description": "In Desktop, install one reviewed component into private data only after an exact SHA-256 plan review; skill-library additionally requires a locally reviewed v0.5.0 source/wheel path. Installation never enables the Provider. Source-mode PLA retains its legacy setup mechanism.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.provider_status",
+          "title": "Provider Runtime Status",
+          "description": "Read active manifest-backed providers, temporary enable/disable overrides, and current lifecycle state.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "runtime.tasks",
+      "provider_id": "runtime",
+      "capabilities": [
+        {
+          "id": "runtime.cancel_task",
+          "title": "Cancel Task",
+          "description": "Request cancellation by persistent task ID; no process ID is accepted.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.execute_actions",
+          "title": "Execute Actions",
+          "description": "Execute a sequential allowlisted batch of local actions; stops on error by default. Action tool values are native local action names, not capability IDs.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.submit_task",
+          "title": "Submit Task",
+          "description": "Submit one local action or a batch to the persistent local TaskStore. Use task_result to poll and cancel_task to cancel. No arbitrary capability IDs.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "runtime.task_result",
+          "title": "Task Result",
+          "description": "Read persistent task state and incremental observations by task ID and cursor. A failed task is still a valid state read.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    }
+  ]
+}

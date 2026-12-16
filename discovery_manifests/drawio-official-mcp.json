@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "drawio-official-mcp",
+  "components": [
+    {
+      "id": "diagrams",
+      "title": "draw.io diagrams",
+      "description": "Create and edit diagrams and technical flowcharts.",
+      "aliases": [
+        "draw.io",
+        "drawio",
+        "diagram",
+        "flowchart",
+        "流程图",
+        "架构图",
+        "机制图",
+        "技术路线图",
+        "绘图",
+        "可编辑图"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "创建和编辑可编辑技术流程图",
+        "绘制系统架构图和科研机制图",
+        "调整图形节点与连接关系"
+      ],
+      "examples": [
+        "绘制WRF技术路线图",
+        "根据API交互生成时序图"
+      ],
+      "tags": [
+        "drawio",
+        "diagram",
+        "flowchart",
+        "architecture"
+      ],
+      "default": true
+    }
+  ]
+}

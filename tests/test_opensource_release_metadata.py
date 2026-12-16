@@ -13,7 +13,7 @@ from desktop_runtime.installer import SKILL_LIBRARY_WHEEL_SHA256
 from desktop.packaging.prepare_skill_library import SKILL_LIBRARY_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
-WHEEL = ROOT / "desktop/packaging/reviewed/chatgpt_skill_library-0.5.0-py3-none-any.whl"
+WHEEL = ROOT / "desktop/packaging/reviewed/chatgpt_skill_library-0.5.1-py3-none-any.whl"
 
 
 def test_first_party_apache_license_is_canonical():
@@ -39,7 +39,7 @@ def test_skill_library_wheel_license_and_runtime_pin():
         metadata = Parser().parsestr(archive.read(meta_path).decode("utf-8"))
         license_text = archive.read(license_path).decode("utf-8")
         assert metadata["Name"] == "chatgpt-skill-library"
-        assert metadata["Version"] == "0.5.0"
+        assert metadata["Version"] == "0.5.1"
         assert metadata["License-Expression"] == "Apache-2.0"
         assert "LICENSE" in metadata.get_all("License-File", [])
         assert license_text == (ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -59,6 +59,15 @@ def test_wps_patch_keeps_pinned_upstream_mit_license():
     assert specification["patches"] == [
         "provider_patches/wps-office/windows-com-compat.patch",
         "provider_patches/wps-office/windows-ppt-actions.patch",
+        "provider_patches/wps-office/windows-excel-readback.patch",
+        "provider_patches/wps-office/windows-excel-writeback.patch",
+        "provider_patches/wps-office/windows-bridge-contract.patch",
+        "provider_patches/wps-office/windows-excel-target-contract.patch",
+        "provider_patches/wps-office/windows-document-target-contract.patch",
+        "provider_patches/wps-office/windows-write-integrity-contract.patch",
+        "provider_patches/wps-office/windows-batch-operation-contract.patch",
+        "provider_patches/wps-office/windows-legacy-tool-contract.patch",
+        "provider_patches/wps-office/windows-pivot-creation-contract.patch",
     ]
     patch_root = ROOT / "provider_patches/wps-office"
     assert (patch_root / "windows-com-compat.patch").is_file()
@@ -84,4 +93,4 @@ def test_desktop_stable_candidate_version_fields_are_consistent():
     assert len(own_cargo) == 1
     assert {VERSION, package["version"], lock["version"],
             lock["packages"][""]["version"], tauri["version"],
-            cargo["package"]["version"], own_cargo[0]["version"]} == {"1.3.0"}
+            cargo["package"]["version"], own_cargo[0]["version"]} == {"1.4.0"}

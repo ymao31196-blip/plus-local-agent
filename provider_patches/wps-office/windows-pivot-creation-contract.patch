@@ -1,0 +1,368 @@
+diff --git a/wps-office-mcp/scripts/wps-com.ps1 b/wps-office-mcp/scripts/wps-com.ps1
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -118,7 +118,7 @@
+ function Resolve-OfficeTarget($collection, $selector, [string]$kind) {
+     if ($null -eq $collection -or [int]$collection.Count -eq 0) { throw "No open $kind document" }
+     if ($null -eq $selector) {
+-        if ($collection.Count -ne 1) { throw "Ambiguous $kind target: multiple documents are open. Specify targetDocument using exact name or full path." }
++        if ($collection.Count -ne 1) { throw "Office input [document_ambiguous]: Ambiguous $kind target: multiple documents are open. Specify targetDocument using exact name or full path." }
+         return ,$collection.Item(1)
+     }
+     if ($selector -isnot [string] -or [string]::IsNullOrWhiteSpace($selector)) { throw "targetDocument must be a non-empty exact name or full path" }
+@@ -127,7 +127,7 @@
+         $item = $collection.Item($i)
+         if (Test-OfficeSelector $item $selector) { $matches += ,$item }
+     }
+-    if ($matches.Count -ne 1) { throw "Office target missing or ambiguous: $selector. Use the open-document list and an exact full path." }
++    if ($matches.Count -ne 1) { throw "Office input [document_missing_or_ambiguous]: Office target missing or ambiguous. Use the open-document list and an exact full path." }
+     return ,$matches[0]
+ }
+ 
+@@ -136,7 +136,7 @@
+     if ($null -ne $legacy) {
+         if ($legacy -isnot [string] -or [string]::IsNullOrWhiteSpace($legacy)) { throw "Invalid legacy document name" }
+         if ($null -ne $selector -and -not [string]::Equals(([string]$selector).Replace('/', '\'), $legacy.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase)) {
+-            throw "Conflicting document selectors: targetDocument and legacy name"
++            throw "Office input [selector_conflict]: Conflicting document selectors: targetDocument and legacy name"
+         }
+         $selector = $legacy
+     }
+@@ -184,9 +184,16 @@
+         $sheet = $wb.ActiveSheet
+     } else {
+         if ($selector -isnot [string] -or [string]::IsNullOrWhiteSpace($selector)) { throw "Worksheet name must be non-empty" }
+-        $sheet = $wb.Sheets.Item($selector)
+-    }
+-    if ($null -eq $sheet) { throw "Worksheet not found or no active worksheet in target workbook" }
++        $sheet = $null
++        for ($i=1; $i -le $wb.Sheets.Count; $i++) {
++            $candidate = $wb.Sheets.Item($i)
++            if ([string]::Equals([string]$candidate.Name, $selector, [StringComparison]::OrdinalIgnoreCase)) {
++                if ($null -ne $sheet) { throw "Office input [worksheet_not_found]: Worksheet selection is ambiguous" }
++                $sheet = $candidate
++            }
++        }
++    }
++    if ($null -eq $sheet) { throw "Office input [worksheet_not_found]: Worksheet not found or no active worksheet in target workbook" }
+     return ,$sheet
+ }
+ 
+@@ -574,9 +581,17 @@
+ function Get-RangeFromAddress($workbook, [string]$address) {
+     if ($address -match "^(?<sheet>[^!]+)!(?<range>.+)$") {
+         $sheetName = $matches.sheet.Trim("'")
+-        return $workbook.Sheets.Item($sheetName).Range($matches.range)
+-    }
+-    return $workbook.ActiveSheet.Range($address)
++        $rangeAddress = $matches.range
++        if ($sheetName -match '[\[\]]') { throw "External workbook source ranges are not supported" }
++        $sourceSheet = $workbook.Sheets.Item($sheetName)
++    } else {
++        $sourceSheet = $workbook.ActiveSheet
++        $rangeAddress = $address
++    }
++    $range = Get-LocalRectangularRange $sourceSheet $rangeAddress
++    # COM Range is enumerable. Returning it through the PowerShell pipeline without
++    # the unary comma sends individual cells to PivotCaches.Create instead.
++    return ,$range
+ }
+ 
+ function Get-AppTypeByExtension([string]$filePath) {
+@@ -1018,42 +1033,76 @@
+ 
+     "createPivotTable" {
+         $excel = Get-WpsExcel -ExistingOnly
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $wb = Get-TargetWorkbook $excel
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $sourceRange = Get-RangeFromAddress $wb $p.sourceRange
+         $destSheet = Get-TargetExcelSheet $excel @{ sheet = $p.destinationSheet }
+-        $destCell = $destSheet.Range($p.destinationCell)
++        if ($p.destinationCell -isnot [string] -or $p.destinationCell -notmatch '^\$?[A-Za-z]{1,3}\$?[1-9][0-9]*$') { throw "Expected one local pivot destination cell" }
++        $destCell = Get-LocalRectangularRange $destSheet $p.destinationCell
++        if ($sourceRange.Rows.Count -lt 2) { throw "Pivot source must contain headers and at least one data row" }
++        $headers = @()
++        for ($i=1; $i -le $sourceRange.Columns.Count; $i++) {
++            $header = $sourceRange.Cells.Item(1,$i).Value2
++            if ($header -isnot [string] -or [string]::IsNullOrWhiteSpace($header) -or $header -in $headers) { throw "Pivot source requires non-empty unique text headers" }
++            $headers += $header
++        }
++        if ($p.rowFields -isnot [array] -or $p.rowFields.Count -eq 0 -or $p.valueFields -isnot [array] -or $p.valueFields.Count -eq 0) { throw "Pivot requires rowFields and valueFields" }
++        if (Test-OfficeIdentity $sourceRange.Parent $destSheet) {
++            if ($destCell.Row -ge $sourceRange.Row -and $destCell.Row -lt ($sourceRange.Row+$sourceRange.Rows.Count) -and $destCell.Column -ge $sourceRange.Column -and $destCell.Column -lt ($sourceRange.Column+$sourceRange.Columns.Count)) { throw "Pivot destination overlaps source data" }
++        }
++        if ($null -ne $destCell.Value2 -and [string]$destCell.Value2 -ne "") { throw "Pivot destination cell is occupied" }
+         $pivotName = if ($p.tableName) { $p.tableName } else { "PivotTable" + [Guid]::NewGuid().ToString("N").Substring(0, 6) }
++        $orientationPlan=@(); $usedFields=@()
++        $orientations=[ordered]@{rowFields=1;columnFields=2;filterFields=3}
++        foreach ($op in $orientations.Keys) {
++            if ($null -eq $p.$op) { continue }
++            if ($p.$op -isnot [array]) { throw "$op must be an array" }
++            $position=0
++            foreach ($name in $p.$op) {
++                if ($name -isnot [string] -or $name -notin $headers -or $name -in $usedFields) { throw "Unknown or conflicting pivot field in $op" }
++                $usedFields+=$name
++                $position++
++                $orientationPlan+=@{name=$name;orientation=$orientations[$op];position=$position}
++            }
++        }
++        $valuePlan=@(); $captions=@()
++        $funcMap=@{SUM=-4157;COUNT=-4112;AVERAGE=-4106;MAX=-4136;MIN=-4139}
++        foreach ($vf in $p.valueFields) {
++            if ($vf.field -isnot [string] -or $vf.field -notin $headers -or $vf.aggregation -isnot [string] -or -not $funcMap.ContainsKey($vf.aggregation)) { throw "Unknown pivot value field or invalid aggregation" }
++            $caption="$($vf.aggregation.ToUpperInvariant()) of $($vf.field)"
++            if ($caption -in $captions -or $caption -in $headers) { throw "Conflicting pivot value field caption: $caption" }
++            $captions+=$caption
++            $valuePlan+=@{name=$vf.field;caption=$caption;func=$funcMap[$vf.aggregation]}
++        }
++        Start-OfficeBatch $Action
++        Start-OfficeStep "create cache"
+         $cache = $wb.PivotCaches().Create(1, $sourceRange)
++        if ($null -eq $cache) { throw "Pivot cache creation returned no object" }
++        Complete-OfficeStep
++        Start-OfficeStep "create table"
+         $table = $cache.CreatePivotTable($destCell, $pivotName)
+-        foreach ($fieldName in $p.rowFields) {
+-            $field = $table.PivotFields($fieldName)
+-            $field.Orientation = 1
+-            $field.Position = 1
+-        }
+-        if ($p.columnFields) {
+-            foreach ($fieldName in $p.columnFields) {
+-                $field = $table.PivotFields($fieldName)
+-                $field.Orientation = 2
+-                $field.Position = 1
+-            }
+-        }
+-        if ($p.filterFields) {
+-            foreach ($fieldName in $p.filterFields) {
+-                $field = $table.PivotFields($fieldName)
+-                $field.Orientation = 3
+-                $field.Position = 1
+-            }
+-        }
+-        foreach ($vf in $p.valueFields) {
+-            $field = $table.PivotFields($vf.field)
+-            $funcMap = @{ SUM = -4157; COUNT = -4112; AVERAGE = -4106; MAX = -4136; MIN = -4139 }
+-            $func = $funcMap[$vf.aggregation]
+-            if ($null -eq $func) { $func = -4157 }
+-            $table.AddDataField($field, $vf.field, $func) | Out-Null
+-        }
+-        Output-Json @{ success = $true; data = @{ pivotTableName = $pivotName; location = $destCell.Address(); rowCount = $table.RowRange.Rows.Count; columnCount = $table.TableRange1.Columns.Count } }
++        if ($null -eq $table -or $table.Name -ine $pivotName) { throw "Pivot table identity readback mismatch" }
++        Complete-OfficeStep
++        foreach ($item in $orientationPlan) {
++            Start-OfficeStep "orient / $($item.name)"
++            $field=$table.PivotFields($item.name)
++            $field.Orientation=$item.orientation
++            $field.Position=$item.position
++            if ($field.Orientation -ne $item.orientation -or $field.Position -ne $item.position) { throw "Pivot orientation/position readback mismatch" }
++            Complete-OfficeStep
++        }
++        foreach ($item in $valuePlan) {
++            Start-OfficeStep "value / $($item.caption)"
++            $field=$table.PivotFields($item.name)
++            [void]$table.AddDataField($field,$item.caption,$item.func)
++            $observed=Find-PivotDataField $table $item.caption $false
++            if ($null -eq $observed -or $observed.Function -ne $item.func -or $observed.SourceName -ine $item.name) { throw "Pivot value field readback mismatch" }
++            Complete-OfficeStep
++        }
++        Start-OfficeStep "verify table range"
++        $tableRange=$table.TableRange1
++        if ($null -eq $tableRange -or -not (Test-OfficeIdentity $tableRange.Parent $destSheet) -or $tableRange.Rows.Count -lt 1 -or $tableRange.Columns.Count -lt 1) { throw "Pivot table range readback mismatch" }
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{pivotTableName=$table.Name;location=$tableRange.Address();rowCount=$tableRange.Rows.Count;columnCount=$tableRange.Columns.Count;readbackVerified=$true}}
+     }
+ 
+     "updatePivotTable" {
+@@ -2292,41 +2341,42 @@
+     }
+ 
+     "freezePanes" {
+-        try {
+-            $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel -ExistingOnly
+-            if ($null -eq $excel) { throw "WPS Excel not running" }
+-            $sheet = Get-TargetExcelSheet $excel $p
+-            $window = Get-TargetExcelWindow $excel $sheet
+-            if ($null -eq $window) { throw "No active Excel window" }
+-            $freeze = if ($null -ne $p.freeze) { [bool]$p.freeze } else { $true }
+-            if ($freeze) {
+-                if ($p.cell) {
+-                    $cell = $sheet.Range($p.cell)
+-                    if ($cell.Count -ne 1) { throw "Freeze anchor must be one cell" }
+-                    $row = [int]$cell.Row; $column = [int]$cell.Column
+-                } elseif ($null -ne $p.row -or $null -ne $p.column) {
+-                    $row = if ($null -ne $p.row) { Get-PositiveInt $p.row "Row" } else { 1 }
+-                    $column = if ($null -ne $p.column) { Get-PositiveInt $p.column "Column" } else { 1 }
+-                } else {
+-                    $cell = Get-TargetExcelSelection $excel $sheet
+-                    if ($cell.Count -ne 1) { throw "Freeze requires an explicit cell or one selected cell" }
+-                    $row = [int]$cell.Row; $column = [int]$cell.Column
+-                }
+-                if ($row -gt $sheet.Rows.Count -or $column -gt $sheet.Columns.Count) { throw "Freeze anchor lies outside worksheet" }
+-                if (-not (Test-OfficeIdentity $window.ActiveSheet $sheet)) { throw "Target worksheet changed before freeze" }
+-                $window.FreezePanes = $false
+-                $window.SplitRow = $row - 1
+-                $window.SplitColumn = $column - 1
+-                $window.FreezePanes = $true
++        $excel=Get-WpsExcel -ExistingOnly
++        $sheet=Get-TargetExcelSheet $excel $p
++        $window=Get-TargetExcelWindow $excel $sheet
++        if ($null -ne $p.freeze -and $p.freeze -isnot [bool]) { throw "Freeze must be boolean" }
++        $freeze=if ($null -ne $p.freeze) {$p.freeze}else{$true}
++        if ($freeze) {
++            if ($p.cell) {
++                if ($p.cell -notmatch '^\$?[A-Za-z]{1,3}\$?[1-9][0-9]*$') {throw "Freeze anchor must be one local cell"}
++                $cell=Get-LocalRectangularRange $sheet $p.cell
++                $row=[int]$cell.Row; $column=[int]$cell.Column
++            } elseif ($null -ne $p.row -or $null -ne $p.column) {
++                $row=if ($null -ne $p.row) {Get-ExactPositiveIndex $p.row $sheet.Rows.Count "Row"}else{1}
++                $column=if ($null -ne $p.column) {Get-ExactPositiveIndex $p.column $sheet.Columns.Count "Column"}else{1}
+             } else {
+-                $window.FreezePanes = $false
+-            }
+-            if ([bool]$window.FreezePanes -ne $freeze) { throw "FreezePanes state did not match request" }
+-            Output-Json @{ success = $true; data = @{ frozen = [bool]$window.FreezePanes } }
+-        } catch {
+-            Output-Json @{ success = $false; error = $_.Exception.Message }
+-        }
++                $cell=Get-TargetExcelSelection $excel $sheet
++                if ($cell.Count -ne 1) {throw "Freeze requires an explicit cell or one selected cell"}
++                $row=[int]$cell.Row; $column=[int]$cell.Column
++            }
++            if ($row -gt $sheet.Rows.Count -or $column -gt $sheet.Columns.Count) {throw "Freeze anchor lies outside worksheet"}
++            if ($row -eq 1 -and $column -eq 1) {throw "Freeze anchor A1 freezes no rows or columns; use freeze=false to unfreeze"}
++        }
++        if (-not (Test-OfficeIdentity $window.ActiveSheet $sheet)) {throw "Target worksheet changed before freeze"}
++        Start-OfficeBatch $Action
++        Start-OfficeStep "set freeze state"
++        $window.FreezePanes=$false
++        if ($freeze) {
++            $window.SplitRow=$row-1
++            $window.SplitColumn=$column-1
++            $window.FreezePanes=$true
++        }
++        if ([bool]$window.FreezePanes -ne $freeze) {throw "FreezePanes state did not match request"}
++        $actualRows=if ($freeze) {[int]$window.SplitRow}else{0}
++        $actualColumns=if ($freeze) {[int]$window.SplitColumn}else{0}
++        if ($freeze -and ($actualRows -ne ($row-1) -or $actualColumns -ne ($column-1))) {throw "Freeze split readback mismatch"}
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{frozen=[bool]$window.FreezePanes;frozenRows=$actualRows;frozenColumns=$actualColumns}}
+     }
+ 
+     "unfreezePanes" {
+@@ -3469,7 +3519,7 @@
+         foreach ($prop in @("title","content")) {
+             if ($null -ne $p.$prop -and $p.$prop -isnot [string]) {throw "$prop must be text"}
+         }
+-        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Blank layout cannot receive title/content placeholders"}
++        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Office input [invalid_layout]: Blank layout cannot receive title/content placeholders"}
+         if ($layoutKey -in @("two_column","comparison") -and $p.content) {throw "Ambiguous content placeholder; add slide then select the intended shape"}
+         $before=$pres.Slides.Count
+         $position=if ($null -ne $p.position) {Get-ExactPositiveIndex $p.position ($before+1) "slide position"}else{$before+1}
+@@ -3508,7 +3558,7 @@
+         foreach ($prop in @("title","content")) {
+             if ($null -ne $p.$prop -and $p.$prop -isnot [string]) {throw "$prop must be text"}
+         }
+-        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Blank layout cannot receive title/content placeholders"}
++        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Office input [invalid_layout]: Blank layout cannot receive title/content placeholders"}
+         if ($layoutKey -in @("two_column","comparison") -and $p.content) {throw "Ambiguous content placeholder; add slide then select the intended shape"}
+         $before=$pres.Slides.Count
+         $position=if ($null -ne $p.position) {Get-ExactPositiveIndex $p.position ($before+1) "slide position"}else{$before+1}
+diff --git a/wps-office-mcp/src/tools/excel/pivot.ts b/wps-office-mcp/src/tools/excel/pivot.ts
+--- a/wps-office-mcp/src/tools/excel/pivot.ts
++++ b/wps-office-mcp/src/tools/excel/pivot.ts
+@@ -79,7 +79,8 @@
+ 注意事项：
+ - sourceRange必须包含表头行
+ - rowFields、columnFields、valueFields中的field必须是表头中的列名
+-- 透视表会从destinationCell开始向右下方扩展`,
++- 透视表会从destinationCell开始扩展；预留足够空白区域
++- Windows：创建成功后读回透视表数据区实际范围（不含筛选区）和字段配置；新值字段为 AGGREGATION of FIELD。写入后失败可能已部分修改，不要直接重试。`,
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+     type: 'object',
+@@ -247,8 +248,8 @@
+             text: `透视表创建成功！
+ 
+ 透视表名称: ${result.pivotTableName}
+-放置位置: ${result.location}
+-数据维度: ${result.rowCount}行 x ${result.columnCount}列
++实际数据区范围（不含筛选区）: ${result.location}
++表格维度（含标题和合计）: ${result.rowCount}行 x ${result.columnCount}列
+ 
+ 配置信息:
+ - 数据源: ${config.sourceRange}
+diff --git a/wps-office-mcp/src/tools/excel/sheet.ts b/wps-office-mcp/src/tools/excel/sheet.ts
+--- a/wps-office-mcp/src/tools/excel/sheet.ts
++++ b/wps-office-mcp/src/tools/excel/sheet.ts
+@@ -780,18 +780,18 @@
+  */
+ export const freezePanesDefinition: ToolDefinition = {
+   name: 'wps_excel_freeze_panes',
+-  description: '冻结/取消冻结窗格。可指定冻结的行和列位置。',
++  description: '冻结/取消冻结窗格。row/column为从1开始的锚点，冻结其上方行及左侧列；例如row=2,column=2冻结首行首列。',
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+     type: 'object',
+     properties: {
+       row: {
+         type: 'number',
+-        description: '冻结到第几行（从1开始），不填则不冻结行',
++        description: '首个未冻结行的1基锚点；2冻结首行；1不冻结行',
+       },
+       column: {
+         type: 'number',
+-        description: '冻结到第几列（从1开始），不填则不冻结列',
++        description: '首个未冻结列的1基锚点；2冻结首列；1不冻结列',
+       },
+       freeze: {
+         type: 'boolean',
+@@ -813,6 +813,8 @@
+   try {
+     const response = await wpsClient.executeMethod<{
+       frozen: boolean;
++      frozenRows?: number;
++      frozenColumns?: number;
+     }>(
+       'freezePanes',
+       { row, column, freeze },
+@@ -829,13 +831,17 @@
+     }
+ 
+     const action = freeze ? '冻结' : '取消冻结';
+-    return {
+-      id: uuidv4(),
+-      success: true,
+-      content: [
+-        {
+-          type: 'text',
+-          text: `窗格${action}成功！${row ? `\n冻结行: ${row}` : ''}${column ? `\n冻结列: ${column}` : ''}`,
++    const actual = response.data;
++    const counts = actual && typeof actual.frozenRows === 'number' && typeof actual.frozenColumns === 'number'
++      ? `\n实际冻结行数: ${actual.frozenRows}\n实际冻结列数: ${actual.frozenColumns}`
++      : '';
++    return {
++      id: uuidv4(),
++      success: true,
++      content: [
++        {
++          type: 'text',
++          text: `窗格${action}成功！${counts}`,
+         },
+       ],
+     };
+diff --git a/wps-office-mcp/src/tools/excel/workbook.ts b/wps-office-mcp/src/tools/excel/workbook.ts
+--- a/wps-office-mcp/src/tools/excel/workbook.ts
++++ b/wps-office-mcp/src/tools/excel/workbook.ts
+@@ -109,7 +109,7 @@
+     properties: {
+       name: {
+         type: 'string',
+-        description: '工作簿名称',
++        description: '精确工作簿名称或完整路径。Windows优先完整路径；通常仅填name，若同时填targetDocument，两者必须为相同选择器（忽略大小写及斜杠方向）',
+       },
+     },
+     required: ['name'],

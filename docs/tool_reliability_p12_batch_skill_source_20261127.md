@@ -1,0 +1,34 @@
+# P12 - Office batch publication and Skill mutation/cache consistency
+Date: 2026-11-27. Source-only on D:/AI_Tools/plus-local-agent and the independent private Skill Library source checkout under workspace/skill-library. No full build, install, restart, real business document, real source sync, or real repository commit/push was performed. Tests use synthetic fixtures and temporary local Git remotes only.
+
+## Office
+- artifact_build_overlay stages the PPTX and requested PNG on their destination volumes; missing/invalid second output or helper failure leaves neither final output. Lightweight package/signature/terminal-marker checks before publication. Existing output names are rejected; choose new paths. Raw helper stdout omitted because it contains temporary paths. Published return paths refer only to final destinations.
+- pdf_extract_images stages all eligible images, validates page selections and extracted extensions, closes the PDF before publication. Boundaries: 1000 selected pages, 10000 scanned image references, 128 outputs, 64 MiB per output, 256 MiB total. Empty selection returns zero. Existing names never overwritten; unrelated outputs preserved. Non-PNG image bytes are checked for nonempty payload, not full decoder validation. Node may generate oversized temporary outputs before validation; not an OS-level producer quota.
+- _OfficeOutputBatch publishes each validated file using same-volume exclusive hard link. A competing creator is never overwritten. Mid-batch failure rolls back only paths still linked to this invocation's stage and matching recorded SHA-256. Changed/replaced/undeletable output is reported by unreverted_paths; status indeterminate, retry_safe=false. Explicit cleanup warning if stage removal fails. This is rollback-based batch publication, not crash-durable ACID or simultaneous multi-path visibility. Filesystem must support hard links; unsupported filesystem fails closed. No automatic replay.
+- Tool descriptions updated and fixed bounded failure detail office_batch_publication added.
+
+## Independent Skill Library checkout
+- lifecycle apply/restore: before filesystem mutation, atomically mask old and new affected cached entries. Verify local tree hash and old-path absence after move; rename updates SKILL.md in UTF-8 bytes with exact expected inventory. Recover only after owned successful move and unchanged old tree; failures before any move restore prior state where verifiable. Post-change errors distinguish local_applied true/false/unknown, index_synced, failed_phase, retry_safe=false, recovery steps. Mask persists if refresh/readback or final state update fails; no automatic disk operation replay.
+- publication apply: independently verified source inventory, staged byte copy, destination absence, pre-mask affected names, local destination readback including binary assets, then verified cache sync. Failed index sync is partial with copied files intact. User performs source_sync and re-enables only expected cached SHA; existing destination never overwritten. Source unchanged.
+- post_change.py verifies current cache catalog and content hash; reports partial/indeterminate instead of generic success. skill_states exposes cached SHA; skill_toggle optional expected_sha256 validates cached content before changing state. Manual recovery uses sync, status inspection, and hash-guarded toggle; old absent-name mask can remain on partial delete/rename, needs review if the same name is recreated. Not a durable automatic pending-mutation journal. Cross-process concurrency and abrupt process loss are residual risks.
+- authoring apply verifies SHA after local write; reports readback uncertainty and staging cleanup warning. Successful draft apply still intentionally leaves source sync as separate user-reviewed operation (index_synced=false, sync_required=true) preserving authoring workflow.
+- manager.source_sync aggregates per-source errors (partial/failed) and avoids masking primary errors with failed cached-version lookup; diagnostics skill_mutation_incomplete / skill_index_sync.
+- Windows cache directory publication: bounded 5 attempts for WinError 5/32/33 only if new destination remains absent and stage directory identity is unchanged. Backoff 50/100/200/400 ms. Does not retry ambiguous move/foreign target. This addresses observed intermittent permission failure in legacy/managed snapshot publication. No retry of actual business mutations, no claim of general Windows error elimination.
+
+## Validation
+Final isolated XML under .test-venv/_p12_batch_skill_20261127:
+- office_final.xml: 185 passed, 0 skipped/failed.
+- main_catalog.xml: 42 passed, 0 skipped/failed.
+- s3.xml (all Skill Library tests): 96 passed, 2 skipped, 0 failed.
+- 10 repeated cases between Office/catalog reports excluded. Distinct: 313 passed, 2 skipped; 21 test modules; 36 new P12 cases. Skips: authoring symlink target and local symlink source (host lacks symlink privileges).
+- Intermediate Skill baseline 55 passed, 2 skipped; two full-suite attempts each exposed a different transient WinError/initial snapshot failure (one WinError 5 directly confirmed). Bounded new-snapshot retry added; final full suite passed. Not counted twice.
+- AST: 14 Python files; JSON: 2 manifests. Targeted git diff --check zero both repositories. New files syntax-checked. No real PowerPoint/PDF/Node engine execution; fault injection only.
+
+## Packaging gate - important
+The separate Skill Library repository is intentionally dirty, including new files post_change.py and snapshot_publish.py, and P12 tests. Desktop packaging/prepare_skill_library.py requires clean reviewed commit and exact pinned Wheel SHA-256 (or matching prebuilt Wheel). Existing pin remains unchanged. A normal local build from this modified checkout will reject it until an authorized Skill Library release/commit and reproducible verified Wheel digest update are performed. Do not bypass the integrity gate or use the old Wheel and claim P12 Skill changes are installed. Keep both independent source repositories in the review/release plan.
+
+## P13 remaining
+1. Crash-durable ownership journal for ArtifactInvocation and Office batch output, with intentional recovery/inspection, no deletion based only on age or a shared directory. Abrupt process loss still can leave partial files.
+2. Skill pending recovery persistence/automatic safe reconciliation including old-name masks; sync/readback handling for resources and actual cross-process concurrency. No automatic retry of disk mutation.
+3. Reconcile package provenance and release pin through reviewed separate Skill Library release before single consolidated build; user authorization required. Actual Office/Windows hardware environment smoke with synthetic files only.
+4. Continue full-catalog residual source audit; previous 476 capability inventory not equivalent to every tool individually exercised.

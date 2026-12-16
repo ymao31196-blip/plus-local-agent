@@ -1,0 +1,212 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 8,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 71,
+      "query": "查看所有MCP Provider的运行状态和健康情况",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 8,
+          "match_terms": [
+            "provider"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 72,
+      "query": "使用WinGet查找并安装一个指定的软件包",
+      "components": [
+        {
+          "component_id": "winget.packages",
+          "score": 9,
+          "match_terms": [
+            "winget",
+            "软件包"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 73,
+      "query": "搜索最新的BGE-M3多语言Embedding模型资料",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 74,
+      "query": "打开指定网页并提取文章正文",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "网页"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 75,
+      "query": "在浏览器页面中点击一个下载链接",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "浏览器"
+          ]
+        },
+        {
+          "component_id": "core.network",
+          "score": 3,
+          "match_terms": [
+            "下载"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 76,
+      "query": "检查某个公网HTTPS站点是否能够正常访问",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 5,
+          "match_terms": [
+            "https"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 77,
+      "query": "诊断域名DNS解析和TCP端口连通性",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 12,
+          "match_terms": [
+            "dns",
+            "tcp",
+            "域名",
+            "端口"
+          ]
+        },
+        {
+          "component_id": "runtime.lifecycle",
+          "score": 3,
+          "match_terms": [
+            "诊断"
+          ]
+        },
+        {
+          "component_id": "windows.other",
+          "score": 3,
+          "match_terms": [
+            "dns"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "public-network",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 78,
+      "query": "从官方服务器下载公开的模型权重文件",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "core.network",
+          "score": 3,
+          "match_terms": [
+            "下载"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 79,
+      "query": "Fill out a form on the currently open website",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 7,
+          "match_terms": [
+            "website"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 80,
+      "query": "查看当前浏览器已经打开的所有标签页",
+      "components": [
+        {
+          "component_id": "browser.web",
+          "score": 3,
+          "match_terms": [
+            "浏览器"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

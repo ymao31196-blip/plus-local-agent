@@ -1,0 +1,202 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 9,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 81,
+      "query": "列出已安装的MCP组件，并区分启用、停用和异常状态",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 3,
+          "match_terms": [
+            "组件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 82,
+      "query": "停用一个Provider，但保留组件文件和配置以便恢复",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 11,
+          "match_terms": [
+            "provider",
+            "组件"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 83,
+      "query": "检查最近MCP工具调用失败的日志和错误分类",
+      "components": [
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "日志"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 84,
+      "query": "查看当前路由规则、命中记录和调用来源",
+      "components": [
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "路由"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 85,
+      "query": "查询一次多文件修改事务的执行状态",
+      "components": [
+        {
+          "component_id": "core.transactions",
+          "score": 8,
+          "match_terms": [
+            "事务",
+            "多文件修改"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 86,
+      "query": "准备一组带SHA256校验的多文件原子修改",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 87,
+      "query": "创建一个项目验收检查并记录结果",
+      "components": [
+        {
+          "component_id": "core.transactions",
+          "score": 3,
+          "match_terms": [
+            "验收"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 88,
+      "query": "检查最近文件产物传输和ResourceLink交付状态",
+      "components": [
+        {
+          "component_id": "core.artifacts",
+          "score": 6,
+          "match_terms": [
+            "产物",
+            "交付"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 89,
+      "query": "把本地生成的文件导出为MCP ResourceLink",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 90,
+      "query": "检查软件迁移计划、安装状态和迁移结果",
+      "components": [
+        {
+          "component_id": "software-migration.migration",
+          "score": 4,
+          "match_terms": [
+            "软件迁移"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

@@ -56,6 +56,7 @@ from tooling.local_tools import (
     write_text as internal_write_text,
 )
 from runtime.task_store import TASK_STORE
+from capabilities.native_capabilities import submit_task_request
 from runtime.session_runtime import SESSION_STORE
 from transactions.transaction_runtime import TRANSACTION_STORE
 from transactions.transaction_action_envelope import invoke_capability_in_transaction
@@ -76,6 +77,8 @@ from runtime.event_runtime import EVENT_STORE
 from runtime.activity_runtime import record_native_activity
 from runtime.conversation_activity import session_diagnostic
 from runtime.conversation_middleware import AutoConversationMiddleware
+from runtime.browser_pairing import TOOL_META, WIDGET_HTML, WIDGET_URI, widget_enabled
+from runtime.browser_modes import READY_EVENT as BROWSER_MODE_READY, SOURCE as BROWSER_MODE_SOURCE
 from hooks.observer_hook_runtime import OBSERVER_HOOK_RUNTIME
 from host.computer_use_indicator import computer_use_indicator_observer
 from hooks.gate_hook_runtime import GATE_HOOK_RUNTIME
@@ -107,6 +110,7 @@ register_core_transaction_capabilities(
     EVENT_STORE,
     OBSERVER_HOOK_RUNTIME,
     GATE_HOOK_RUNTIME,
+    task_store_getter=lambda: TASK_STORE,
 )
 EXTERNAL_PROVIDER_RUNTIME = ExternalProviderRuntime(
     MCP_CLIENT_MANAGER,
@@ -124,6 +128,7 @@ register_provider_runtime_capabilities(
     CAPABILITY_BROKER,
     EXTERNAL_PROVIDER_RUNTIME,
     EXTERNAL_OBSERVER_RUNTIME,
+    task_store_getter=lambda: TASK_STORE,
 )
 register_windows_action_capabilities(
     CAPABILITY_REGISTRY,
@@ -133,82 +138,183 @@ register_windows_action_capabilities(
 
 @asynccontextmanager
 async def _runtime_lifespan(_server):
-    desktop_owned_runner = os.environ.get("PLA_DESKTOP_RUNTIME") == "1"
-    if desktop_owned_runner:
-        from execution.execution_runner_runtime import start_execution_runner
-        start_execution_runner()
-    await MCP_CLIENT_MANAGER.discover_all()
+    # Desktop Manager owns the Runner independently of this HTTP lifespan.
+    host_shell_supervisor = None
     try:
+        if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
+            from execution.host_shell_session import HostShellSessionSupervisor
+            host_shell_supervisor = HostShellSessionSupervisor(
+                Path(os.environ["PLA_DATA_ROOT"]),
+                Path(os.environ["AGENT_PLA_ROOT"]),
+                Path(os.environ["AGENT_WORKSPACES_CONFIG"]),
+            )
+            host_shell_supervisor.start()
+        try:
+            await MCP_CLIENT_MANAGER.discover_all()
+            EVENT_STORE.emit(BROWSER_MODE_READY, source=BROWSER_MODE_SOURCE, subject="protocol_v1")
+        except Exception:
+            # Optional provider discovery must not prevent core Runtime startup.
+            pass
         yield
     finally:
+        if host_shell_supervisor is not None:
+            host_shell_supervisor.stop()
         SESSION_STORE.close_all()
         await MCP_CLIENT_MANAGER.close_all_persistent_sessions()
-        if desktop_owned_runner:
-            from execution.execution_runner_runtime import stop_execution_runner
-            stop_execution_runner()
 
 
 mcp = FastMCP(
     "Local Agent Tools",
     version="2.0.1",
     instructions=(
-        "PLA uses dynamic capability routing. For new tasks, prefer capability_search "
-        "with the user task description before generic Python/process execution unless "
-        "the user chose a tool. Results include live CHAGENT.md routing_advice and "
-        "component availability. Use capability_describe and capability_invoke as "
-        "needed; honor permissions and confirmations. Routing rules hot-update. "
-        "PLA attributes calls with hashed openai/session metadata when available; "
-        "no check-in is needed; missing IDs stay unknown."
+        "For known basic tools use basic_tool_schemas then capability_invoke. Otherwise use capability_search with the task description. "
+        "Select related components and Skills from summaries; component_expand lists tools. "
+        "Use capability_describe for exact schemas, capability_invoke to execute. "
+        "routing_advice is optional guidance, not authorization. "
+        "Generic file, Git and process tools are component capabilities. "
+        "Skills are advisory; load relevant exact refs only. "
+        "Honor user tool choice and permissions. No session check-in needed."
     ),
     lifespan=_runtime_lifespan,
 )
-mcp.add_middleware(AutoConversationMiddleware())
+BROWSER_PAIRING_ENABLED = widget_enabled()
+BROWSER_PAIRING_TOOL_META = TOOL_META if BROWSER_PAIRING_ENABLED else None
+mcp.add_middleware(AutoConversationMiddleware(browser_receipts=BROWSER_PAIRING_ENABLED))
 
 
 @mcp.tool
-def capability_search(
+async def capability_search(
     query: str,
-    provider_id: str | None = None,
+    limit: Annotated[int, Field(ge=1, le=100)] = 5,
+    offset: Annotated[int, Field(ge=0)] = 0,
     include_unavailable: bool = False,
-    limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    expected_revision: int | None = None,
+    expected_skill_revision: str | None = None,
+    include_skills: bool = True,
 ) -> dict:
-    """Find live components by task or capability. Returns hot-reloaded CHAGENT.md routing advice when a task matches; prefer this before generic execution. No capability is invoked."""
-    result = CAPABILITY_REGISTRY.search(
-        query,
-        provider_id=provider_id,
-        include_unavailable=include_unavailable,
-        limit=limit,
-    )
-    guidance = live_route_advice(query, CAPABILITY_REGISTRY)
+    """For tasks beyond known basic tools: search logical components and independent skill_discovery.skills. Expand only needed business components, describe exact capabilities, then invoke. For a relevant Skill, directly describe skill_discovery.load_capability and invoke its exact ref; no Skill Library expansion or second search needed. Empty query browses; use next_offset and revisions for continuation."""
+    args = {"query": query, "limit": limit, "offset": offset,
+            "include_unavailable": include_unavailable,
+            "expected_revision": expected_revision,
+            "expected_skill_revision": expected_skill_revision, "include_skills": include_skills}
+    envelope = await CAPABILITY_BROKER.invoke("core.component_search", args)
+    if envelope.get("is_error"):
+        raise RuntimeError("Component discovery failed")
+    result = envelope["data"]
+    guidance = live_route_advice(query, CAPABILITY_REGISTRY, component_only=True)
     if guidance is not None:
+        if guidance.get("preferred_provider") == "skill-library" and result.get("skill_discovery", {}).get("skills"):
+            guidance["guidance"] = ("Use relevant skill_discovery.skills directly: describe the load capability "
+                                    "and invoke the selected exact ref. Expand only necessary business components; "
+                                    "no Skill Library expansion or repeat search is needed.")
         result["routing_advice"] = guidance
     return result
 
 
 @mcp.tool
+async def component_expand(
+    component_id: str,
+    query: str = "",
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=100)] = 100,
+    include_unavailable: bool = False,
+    expected_revision: int | None = None,
+    include_schemas: bool = False,
+) -> dict:
+    """List summaries in one logical component; optionally filter and rank its tools by task query. Empty query preserves browse and pagination order. For continuation use next_offset and the returned registry_revision as expected_revision. Initial expansion (offset=0) may refresh an older revision for an exact available component, marked revision_rebased; stale continuations must restart at offset=0. Skill metadata remains an independent result lane. Set include_schemas=true and limit<=8 to obtain bounded exact contracts without separate describe calls."""
+    envelope = await CAPABILITY_BROKER.invoke("core.component_expand", {
+        "component_id": component_id, "query": query, "offset": offset, "limit": limit,
+        "include_unavailable": include_unavailable, "expected_revision": expected_revision,
+        "include_schemas": include_schemas,
+    })
+    if envelope.get("is_error"):
+        raise RuntimeError("Component expansion failed")
+    return envelope["data"]
+
+
+_BASIC_TOOLS = {
+    name: f"core.{name}" for name in (
+        "list_directory", "search_text", "read_text", "write_text", "replace_text",
+        "apply_patch", "apply_changeset", "git_status", "git_diff", "extract_document_text",
+    )
+}
+_BASIC_TOOLS.update({name: f"runtime.{name}" for name in (
+    "run_process", "run_powershell", "shell_catalog", "process_shell_request", "process_shell_status",
+)})
+
+
+@mcp.tool(annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
+@record_native_activity
+def basic_tool_schemas(
+    names: Annotated[list[str], Field(min_length=1, max_length=8)] | None = None,
+) -> dict:
+    """Read live input schemas without execution. Default: list_directory, search_text, read_text.
+    Also accepts write_text, replace_text, apply_patch, apply_changeset, git_status, git_diff,
+    extract_document_text, run_process, run_powershell, shell_catalog, process_shell_request,
+    process_shell_status. Use short names or exact IDs. Invoke available IDs via capability_invoke.
+    """
+    requested = names if names is not None else ["list_directory", "search_text", "read_text"]
+    revision = CAPABILITY_REGISTRY.revision
+    rows, unavailable, unsupported = [], [], []
+    seen = set()
+    for name in dict.fromkeys(requested):
+        cid = _BASIC_TOOLS.get(name, name)
+        if cid not in _BASIC_TOOLS.values():
+            unsupported.append(name)
+            continue
+        if cid in seen:
+            continue
+        seen.add(cid)
+        try:
+            detail = CAPABILITY_REGISTRY.describe(cid)
+        except ValueError:
+            unavailable.append(cid)
+            continue
+        if not detail["available"]:
+            unavailable.append(cid)
+            continue
+        rows.append({k: detail[k] for k in (
+            "id", "description", "input_schema", "risk_level", "requires_confirmation", "available"
+        ) if k in detail})
+    if revision != CAPABILITY_REGISTRY.revision:
+        raise RuntimeError("Registry changed during schema lookup. Retry the request.")
+    return {"registry_revision": revision, "capabilities": rows, "unavailable": unavailable,
+            "unsupported": unsupported, "supported_names": list(_BASIC_TOOLS)}
+
+
+@mcp.tool
+@record_native_activity
 def capability_describe(capability_id: str) -> dict:
     """Return the full descriptor and schemas for one registered capability."""
     return CAPABILITY_REGISTRY.describe(capability_id)
 
 
-@mcp.tool
 def capability_catalog(provider_id: str | None = None) -> dict:
     """Read the complete registry with schemas, policy and real availability."""
     return CAPABILITY_REGISTRY.catalog(provider_id)
 
 
-@mcp.tool
+@mcp.tool(meta=BROWSER_PAIRING_TOOL_META)
 async def capability_invoke(
     capability_id: str,
     arguments: dict,
     confirmation: Literal["INVOKE"] | None = None,
 ) -> dict:
     """Invoke one registered capability after availability, policy, and schema checks."""
-    return await CAPABILITY_BROKER.invoke(
+    result = await CAPABILITY_BROKER.invoke(
         capability_id,
         arguments,
         confirmation=confirmation,
     )
+    if capability_id == "core.read_paths" and arguments.get("media_mode") in ("content", "artifact") and result.get("status") == "completed":
+        from fastmcp.tools.base import ToolResult
+        from tooling.media_read import media_blocks
+        import json
+        blocks = media_blocks(result)
+        if blocks:
+            return ToolResult(content=[mcp_types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False)), *blocks],
+                              structured_content=result)
+    return result
 
 
 @mcp.tool
@@ -348,13 +454,14 @@ def artifact_verify(
 def artifact_gc(
     dry_run: bool = True,
     confirmation: Literal["GC"] | None = None,
+    recover_interrupted: bool = False,
 ) -> dict:
     """Inspect expired artifact GC candidates; deletion requires dry_run=false and exact GC confirmation."""
     if not dry_run and confirmation != "GC":
         raise PermissionError(
             "artifact_gc deletion requires confirmation='GC'"
         )
-    return internal_artifact_gc(dry_run=dry_run)
+    return internal_artifact_gc(dry_run=dry_run, recover_interrupted=recover_interrupted)
 
 
 def revoke_artifact(artifact_id: str) -> dict:
@@ -362,14 +469,12 @@ def revoke_artifact(artifact_id: str) -> dict:
     return internal_revoke_artifact(artifact_id)
 
 
-@mcp.tool
 @record_native_activity
 def list_directory(path: str = ".", root: str = "workspace") -> list[str]:
     """列出指定受控 root 内的文件和子目录。"""
     return internal_list_directory(path, root)
 
 
-@mcp.tool
 @record_native_activity
 def file_operation(
     operation: Literal["mkdir", "copy", "move", "rename", "archive_create", "archive_extract"],
@@ -383,17 +488,15 @@ def file_operation(
     )
 
 
-@mcp.tool
 @record_native_activity
 def read_text(
     path: str, start_line: int = 1, end_line: int = 400,
-    root: str = "workspace",
+    root: str = "workspace", line_numbers: bool = True,
 ) -> dict:
-    """读取指定受控 root 内 UTF-8 文本文件的指定行。"""
-    return internal_read_text(path, start_line, end_line, root)
+    """读取受控 root 内 UTF-8 文本文件的指定行；line_numbers=false 返回精确原文。"""
+    return internal_read_text(path, start_line, end_line, root, line_numbers)
 
 
-@mcp.tool
 @record_native_activity
 def extract_document_text(
     path: str,
@@ -406,7 +509,6 @@ def extract_document_text(
     return internal_extract_document_text(path, start, end, max_chars, root)
 
 
-@mcp.tool
 @record_native_activity
 def write_text(
     path: str, content: str, expected_sha256: str | None = None,
@@ -416,7 +518,6 @@ def write_text(
     return internal_write_text(path, content, expected_sha256, root)
 
 
-@mcp.tool
 @record_native_activity
 def replace_text(
     path: str,
@@ -430,7 +531,6 @@ def replace_text(
     return internal_replace_text(path, old, new, count, expected_sha256, root)
 
 
-@mcp.tool
 @record_native_activity
 def search_text(
     query: str,
@@ -439,19 +539,18 @@ def search_text(
     case_sensitive: bool = False,
     max_results: int = 100,
     root: str = "workspace",
+    include_generated: bool = False,
 ) -> dict:
-    """在指定受控 root 内搜索有限数量的文本匹配。"""
-    return internal_search_text(query, path, glob, case_sensitive, max_results, root)
+    """在指定受控 root 内搜索有限数量的文本匹配；部分结果显式标注。"""
+    return internal_search_text(query, path, glob, case_sensitive, max_results, root, include_generated)
 
 
-@mcp.tool
 @record_native_activity
 def git_status(cwd: str = ".", root: str = "workspace") -> dict:
     """返回受控 root 内 Git 仓库的结构化只读状态。"""
     return internal_git_status(cwd, root)
 
 
-@mcp.tool
 @record_native_activity
 def git_diff(
     cwd: str = ".", staged: bool = False, path: str | None = None,
@@ -685,7 +784,6 @@ def project_verifications_get(
     return internal_project_verifications_get(project_path, limit, root)
 
 
-@mcp.tool
 @record_native_activity
 def run_process(
     program: str,
@@ -704,7 +802,6 @@ def run_process(
     )
 
 
-@mcp.tool
 @record_native_activity
 def run_powershell(
     command: str,
@@ -717,17 +814,15 @@ def run_powershell(
     return internal_run_powershell(command, parameters, workdir, timeout, root)
 
 
-@mcp.tool
 @record_native_activity
 def apply_patch(
-    path: str, patch: str, expected_sha256: str | None = None,
-    root: str = "workspace",
+    path: str, patch: str | None = None, expected_sha256: str | None = None,
+    root: str = "workspace", edits: list[dict] | None = None,
 ) -> dict:
-    """原子应用单文件 unified text diff；多已有文件的同一逻辑修改优先使用 apply_changeset。"""
-    return internal_apply_patch(path, patch, expected_sha256, root)
+    """原子应用单文件精确替换或 unified text diff；多文件使用 apply_changeset。"""
+    return internal_apply_patch(path, patch, expected_sha256, root, edits)
 
 
-@mcp.tool
 @record_native_activity
 def apply_changeset(
     changes: list[ChangeRequest], root: str = "workspace",
@@ -813,7 +908,6 @@ async def transaction_invoke_capability(
     )
 
 
-@mcp.tool
 def execute_actions(
     actions: list[ActionRequest], stop_on_error: bool = True,
 ) -> dict:
@@ -821,53 +915,43 @@ def execute_actions(
     return execute_actions_request(actions, stop_on_error)
 
 
-@mcp.tool
 def submit_task(
     actions: list[ActionRequest] | None = None,
     tool: str | None = None,
     arguments: dict | None = None,
     stop_on_error: bool = True,
+    request_id: str | None = None,
 ) -> dict:
     """提交结构化任务到持久化 Task Store，由本地后台 worker 执行。"""
-    has_actions = actions is not None
-    has_tool = tool is not None
-    if has_actions == has_tool:
-        raise ValueError("Provide exactly one of actions or tool")
-    if not isinstance(stop_on_error, bool):
-        raise TypeError("stop_on_error must be a boolean")
-    if has_actions:
-        # Validate the complete batch before accepting background work. This
-        # deliberately performs no local action.
-        if not isinstance(actions, list):
-            raise TypeError("actions must be a list")
-        if not actions:
-            raise ValueError("actions cannot be empty")
-        for index, action in enumerate(actions):
-            if not isinstance(action, dict):
-                raise TypeError(f"actions[{index}] must be an object")
-            if not isinstance(action.get("tool"), str) or not action["tool"]:
-                raise ValueError(f"actions[{index}].tool must be a non-empty string")
-            if not isinstance(action.get("arguments"), dict):
-                raise TypeError(f"actions[{index}].arguments must be an object")
-        request = {"actions": actions, "stop_on_error": stop_on_error}
-    else:
-        if not isinstance(tool, str) or not tool:
-            raise ValueError("tool must be a non-empty string")
-        if not isinstance(arguments, dict):
-            raise TypeError("arguments must be an object")
-        request = {"tool": tool, "arguments": arguments}
-    return TASK_STORE.submit(request)
+    return submit_task_request(TASK_STORE, actions, tool, arguments, stop_on_error, request_id)
 
 
 @mcp.tool
 def task_result(
     task_id: str, cursor: int | None = None, wait_seconds: float = 0.0,
+    result_offset: int | None = None, result_limit: int = 10,
+    result_item: int | None = None, result_chunk_offset: int = 0,
 ) -> dict:
-    """读取任务状态；可在服务端等待新事件、终态或超时。"""
-    return TASK_STORE.get(task_id, cursor, wait_seconds)
+    """Read task or synchronous receipt state by task_id, and durable batch_checkpoint returned/uncertain/not-started indices. Use cursor for events, result_offset for pages, result_item/result_chunk_offset for chunks. Follow next_offset or original recovery query; never replay uncertain actions or omitted results."""
+    return TASK_STORE.get(task_id, cursor, wait_seconds, result_offset=result_offset,
+                          result_limit=result_limit, result_item=result_item,
+                          result_chunk_offset=result_chunk_offset)
 
 
-@mcp.tool
+def browser_pairing_widget() -> str:
+    """Render the optional local-only Browser Companion identity receipt."""
+    return WIDGET_HTML
+
+
+if BROWSER_PAIRING_ENABLED:
+    mcp.resource(
+        WIDGET_URI, name="PLA Browser Companion pairing",
+        mime_type="text/html;profile=mcp-app",
+        meta={"ui": {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}},
+    )(browser_pairing_widget)
+
+
+@mcp.tool(meta=BROWSER_PAIRING_TOOL_META)
 async def diagnose_client(ctx: Context) -> dict:
     """Return read-only MCP protocol and local runtime diagnostics."""
     trace = E2EDebugTrace.start(ctx, "diagnose_client")
@@ -932,6 +1016,12 @@ def main() -> None:
             ),
         )
     WORKSPACE.mkdir(parents=True, exist_ok=True)
+    # Recovery workers start during TaskStore initialization. The Desktop-owned
+    # sibling Runner must already be reachable before they look up old requests.
+    if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
+        from execution.execution_runner_runtime import execution_runner_status
+        if not execution_runner_status().get("production_ready"):
+            raise RuntimeError("Desktop-owned Execution Runner is not ready; start Runtime from Desktop Manager")
     # Storage failure remains available as structured task-tool errors; other
     # local capabilities can still start. Recovery never replays old requests.
     TASK_STORE.initialize()

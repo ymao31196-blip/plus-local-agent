@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from functools import wraps
+import json
 import re
+from threading import RLock
 from typing import Iterable
 
 from capabilities.capability_models import CapabilityDescriptor
@@ -23,12 +26,44 @@ def _cjk_query_terms(query: str) -> set[str]:
     } | {chunk for chunk in chunks if len(chunk) == 1}
 
 
+def _same_descriptor(left: CapabilityDescriptor, right: CapabilityDescriptor) -> bool:
+    # Python dict equality conflates True and 1 in JSON Schema values.
+    # Compare the full JSON contract, including schemas and default materialization.
+    try:
+        return json.dumps(left.detail(), sort_keys=True, allow_nan=False) == json.dumps(
+            right.detail(), sort_keys=True, allow_nan=False
+        )
+    except (TypeError, ValueError):
+        # An unusual non-JSON descriptor is never assumed unchanged.
+        return False
+
+
+def _synchronized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class CapabilityRegistry:
     def __init__(self) -> None:
+        self._lock = RLock()
+        self._revision = 0
         self._capabilities: dict[str, CapabilityDescriptor] = {}
         self._provider_members: dict[str, set[str]] = defaultdict(set)
         self._provider_enabled: dict[str, bool] = {}
 
+    @property
+    @_synchronized
+    def revision(self) -> int:
+        return self._revision
+
+    @_synchronized
+    def snapshot_with_revision(self) -> tuple[int, dict]:
+        return self._revision, self.snapshot(include_unavailable=True)
+
+    @_synchronized
     def register_provider(
         self,
         provider_id: str,
@@ -57,6 +92,15 @@ class CapabilityRegistry:
             )
 
         previous = self._provider_members.get(provider_id, set())
+        # A successful rediscovery of the identical catalog is a health update,
+        # not a discovery generation change. Preserve pagination tokens.
+        if (
+            provider_id in self._provider_members
+            and previous == set(ids)
+            and self._provider_enabled[provider_id] == bool(enabled)
+            and all(_same_descriptor(self._capabilities[item.id], item) for item in incoming)
+        ):
+            return
         for capability_id in previous:
             self._capabilities.pop(capability_id, None)
 
@@ -64,19 +108,26 @@ class CapabilityRegistry:
         self._provider_enabled[provider_id] = bool(enabled)
         for descriptor in incoming:
             self._capabilities[descriptor.id] = descriptor
+        self._revision += 1
 
+    @_synchronized
     def set_provider_enabled(self, provider_id: str, enabled: bool) -> None:
         if provider_id not in self._provider_members:
             raise ValueError(f"Unknown provider: {provider_id}")
-        self._provider_enabled[provider_id] = bool(enabled)
+        if self._provider_enabled[provider_id] != bool(enabled):
+            self._provider_enabled[provider_id] = bool(enabled)
+            self._revision += 1
 
+    @_synchronized
     def remove_provider(self, provider_id: str) -> None:
         if provider_id not in self._provider_members:
             raise ValueError(f"Unknown provider: {provider_id}")
         for capability_id in self._provider_members.pop(provider_id):
             self._capabilities.pop(capability_id, None)
         self._provider_enabled.pop(provider_id, None)
+        self._revision += 1
 
+    @_synchronized
     def describe(self, capability_id: str) -> dict:
         descriptor = self._capabilities.get(capability_id)
         if descriptor is None:
@@ -87,6 +138,7 @@ class CapabilityRegistry:
         )
         return value
 
+    @_synchronized
     def search(
         self,
         query: str,
@@ -154,6 +206,7 @@ class CapabilityRegistry:
             "truncated": len(ranked) > limit,
         }
 
+    @_synchronized
     def catalog(self, provider_id: str | None = None) -> dict:
         """Complete schemas without search truncation; no invocation or discovery."""
         if provider_id is not None and provider_id not in self._provider_members:
@@ -162,6 +215,7 @@ class CapabilityRegistry:
         return {"provider_id": provider_id, "capabilities": [self.describe(item) for item in ids],
                 "returned_count": len(ids), "truncated": False}
 
+    @_synchronized
     def snapshot(
         self,
         *,
@@ -195,5 +249,13 @@ class CapabilityRegistry:
             "capabilities": capabilities,
         }
 
+    @_synchronized
+    def has_available_provider(self, provider_id: str) -> bool:
+        return bool(self._provider_enabled.get(provider_id, False) and any(
+            self._capabilities[capability_id].enabled
+            for capability_id in self._provider_members.get(provider_id, ())
+        ))
+
+    @_synchronized
     def provider_status(self) -> dict[str, bool]:
         return dict(sorted(self._provider_enabled.items()))

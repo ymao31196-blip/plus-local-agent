@@ -21,6 +21,7 @@ from tooling.internal_tool_executor import (
     INTERNAL_TOOL_SCHEMAS,
 )
 from tooling.local_tools import safe_path
+from runtime.ownership import CURRENT_EXECUTION_OWNER, web_execution_owner
 
 _IMAGE_TYPES = {
     ".png": "image/png",
@@ -201,7 +202,11 @@ def register_web_api(
             return response(request, {"error": "InvalidTask", "message": str(exc)}, 400)
         # Add a provenance label without changing existing task execution semantics.
         task["web_origin"] = request.headers.get("origin", "local-client")
-        result = task_store.submit(task)
+        owner_token = CURRENT_EXECUTION_OWNER.set(web_execution_owner(token, task["web_origin"]))
+        try:
+            result = task_store.submit(task)
+        finally:
+            CURRENT_EXECUTION_OWNER.reset(owner_token)
         return response(request, result, 202 if "task_id" in result else 503)
 
     @mcp.custom_route("/web/v1/tasks/{task_id}", methods=["GET", "OPTIONS"], include_in_schema=False)
@@ -215,7 +220,11 @@ def register_web_api(
         raw = request.query_params.get("cursor")
         if raw is not None and (not raw.isdecimal() or len(raw) > 18):
             return response(request, {"error": "InvalidCursor"}, 400)
-        result = task_store.get(task_id, int(raw) if raw is not None else None)
+        owner_token = CURRENT_EXECUTION_OWNER.set(web_execution_owner(token, request.headers.get("origin", "local-client")))
+        try:
+            result = task_store.get(task_id, int(raw) if raw is not None else None)
+        finally:
+            CURRENT_EXECUTION_OWNER.reset(owner_token)
         error = result.get("error")
         missing = isinstance(error, dict) and error.get("type") == "TaskNotFound"
         return response(request, result, 404 if missing else 200)
@@ -228,7 +237,11 @@ def register_web_api(
         task_id = request.path_params["task_id"]
         if not _TASK_ID.fullmatch(task_id):
             return response(request, {"error": "InvalidTaskID"}, 400)
-        result = task_store.cancel(task_id)
+        owner_token = CURRENT_EXECUTION_OWNER.set(web_execution_owner(token, request.headers.get("origin", "local-client")))
+        try:
+            result = task_store.cancel(task_id)
+        finally:
+            CURRENT_EXECUTION_OWNER.reset(owner_token)
         error = result.get("error")
         missing = isinstance(error, dict) and error.get("type") == "TaskNotFound"
         return response(request, result, 404 if missing else 200)

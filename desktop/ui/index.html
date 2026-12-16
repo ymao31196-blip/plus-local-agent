@@ -387,7 +387,7 @@
                         <details class="tech-details mt-md" id="skill-package-options">
                             <summary>高级：使用本地 Skill Library 源码或 Wheel（可选）</summary>
                             <div class="form-group">
-                                <label class="form-label">本地 v0.5.0 源码目录或 Wheel 完整路径</label>
+                                <label class="form-label">本地 v0.5.1 源码目录或 Wheel 完整路径</label>
                                 <input id="skill-package" placeholder="留空使用随 Desktop 提供的已审查安装包" class="form-input">
                                 <span class="form-hint">普通安装无需填写；本地包仍需版本和SHA-256校验。</span>
                             </div>
@@ -703,6 +703,55 @@
                     <button id="program-permissions-refresh" class="secondary">刷新授权</button>
                     <button id="program-permissions-add" class="primary">添加授权</button>
                 </div>
+            </div>
+            <div class="card mb-lg" id="reviewed-shell-panel">
+                <div class="card-header"><h2 class="card-title">一次性 Shell 命令审核</h2></div>
+                <div class="card-body">
+                    <p class="mb-md">支持Windows PowerShell 5.1、PowerShell 7、CMD、Git Bash及已注册的WSL发行版。默认逐条审核；可在核对完整命令、Shell、目录及超时后，授权未来完全相同的命令自动执行。批准的命令使用当前非提权Windows账户的实际权限，不是沙箱，可能访问工作区以外的文件和网络。WSL还可访问所选Linux发行版及其挂载资源。管理员权限不会被静默请求。</p>
+                    <div id="reviewed-shell-list">打开本页后读取待审核命令。</div>
+                    <h3>已授权的精确命令</h3>
+                    <div id="reviewed-shell-rules">打开本页后读取授权规则。</div>
+                </div>
+                <div class="card-actions"><button id="reviewed-shell-refresh" class="secondary">刷新待审核命令</button></div>
+            </div>
+            <div class="card mb-lg" id="host-shell-session-panel">
+                <div class="card-header"><h2 class="card-title">Host Shell 交互会话</h2></div>
+                <div class="card-body">
+                    <h3>Shell授权模式</h3>
+                    <p class="text-small">Reviewed：每次命令或会话均需本地审核，已单独授予的精确命令规则除外。Trusted：在选定期限内自动授权，并将初始工作目录限制在授予时已配置的工作区。Unrestricted：持续自动授权，不再逐次审核，直到在此处切回其他模式。三种模式均使用当前非提权Windows账户，不是沙箱，不会静默提权；Unrestricted可执行该账户有权执行的任意Shell命令。</p>
+                    <p id="host-shell-authorization-status" class="mb-md">正在读取本机Shell授权策略。</p>
+                    <div class="form-row mb-md">
+                        <label for="host-shell-trusted-duration">Trusted有效期</label>
+                        <select id="host-shell-trusted-duration">
+                            <option value="900">15分钟</option>
+                            <option value="3600" selected>1小时</option>
+                            <option value="28800">8小时</option>
+                        </select>
+                    </div>
+                    <div class="card-actions mb-md">
+                        <button id="host-shell-mode-reviewed" class="secondary">切换到Reviewed</button>
+                        <button id="host-shell-mode-trusted" class="primary">启用Trusted</button>
+                        <button id="host-shell-mode-unrestricted" class="danger">启用Unrestricted</button>
+                    </div>
+                    <p class="mb-md">支持Windows PowerShell 5.1、PowerShell 7、CMD、Git Bash，以及已注册的WSL发行版。ChatGPT可申请启动持续交互式Shell；会话最多运行15分钟，同一时间只允许一个会话；ChatGPT可持续输入命令、读取输出、调整终端大小并获取退出状态。</p>
+                    <p class="text-small">这是当前非提权Windows账户下的真实Host执行，不是AppContainer沙箱。初始工作目录不构成文件系统边界；命令可能访问该账户有权访问的其他文件、凭据和网络资源，也可能读取或修改PLA用户配置（包括本地Shell授权策略文件）并创建计划任务等持久化行为。切换模式会请求终止旧策略启动的活动Shell，但无法撤销已经产生的外部副作用。WSL还可访问所选Linux发行版及其挂载资源。不会静默请求管理员权限。Windows子进程由Job Object管理，WSL通过独立Linux进程组清理；脱离进程组的守护进程可能需要单独检查。可以随时在下方强制终止。</p>
+                    <h3>待批准的会话请求</h3>
+                    <div id="host-shell-session-pending">打开本页后读取待批准请求。</div>
+                    <h3 class="mt-md">活动会话</h3>
+                    <div id="host-shell-session-active">打开本页后读取会话状态。</div>
+                    <h3 class="mt-md">最近会话与审计</h3>
+                    <div id="host-shell-session-recent">打开本页后读取历史记录。</div>
+                </div>
+                <div class="card-actions"><button id="host-shell-session-refresh" class="secondary">刷新会话状态</button></div>
+            </div>
+            <div class="card mb-lg" id="sandbox-execution-panel">
+                <div class="card-header"><h2 class="card-title">隔离脚本执行（实验候选）</h2></div>
+                <div class="card-body">
+                    <p>Windows AppContainer：启用后，PowerShell和随PLA安装的Python脚本可在临时文件副本中自主执行。默认不授予网络能力，不发布文件到宿主目录，不回退宿主执行。现有工作区的读和执行权限仍然生效。</p>
+                    <p class="text-small">不限制所有磁盘占用；尚不支持完整项目环境、交互终端及二进制产物发布。关闭只阻止新任务或尚未开始的任务，已启动任务须单独取消。</p>
+                    <p id="sandbox-policy-status">打开本页后读取状态。</p>
+                </div>
+                <div class="card-actions"><button id="sandbox-policy-toggle" class="secondary" disabled>读取权限中</button></div>
             </div>
             <div class="card">
                 <div class="card-actions">

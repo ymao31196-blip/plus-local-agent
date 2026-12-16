@@ -7,8 +7,7 @@
     "kind": "isolated_python_stdio",
     "python": ".provider_envs/windows-management/Scripts/python.exe",
     "args": [
-      "-m",
-      "windows_mcp_server.server"
+      "providers/windows_management_provider.py"
     ],
     "cwd": "."
   },

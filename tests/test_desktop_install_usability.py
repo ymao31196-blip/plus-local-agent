@@ -191,13 +191,32 @@ def test_desktop_build_uses_native_exit_codes_instead_of_powershell_51_stderr():
     assert '. $Command' in script  # Native process must share the function scope for LASTEXITCODE.
     assert '$exitCode = $LASTEXITCODE' in script
     assert 'if ($null -eq $exitCode -or $exitCode -ne 0)' in script
-    # Includes the mandatory UI smoke preflight before the expensive build.
-    assert script.count('Invoke-LoggedNative "') == 11
-    assert script.count('2>&1 |') == 12
-    assert script.count('-Encoding utf8 -ErrorAction Stop') == 12
+    # Includes mandatory UI smoke and the existing mode-engine acceptance gates.
+    assert script.count('Invoke-LoggedNative "') >= 15
+    assert script.count('2>&1 |') >= 16
+    assert script.count('-Encoding utf8 -ErrorAction Stop') == script.count('2>&1 |')
     assert 'Invoke-LoggedNative "Skill quick source UI smoke"' in script
     assert 'Invoke-LoggedNative "Reviewed Skill Library Wheel"' in script
+    assert 'Invoke-LoggedNative "Verified PLA mode engine candidate resource"' in script
+    assert 'Invoke-LoggedNative "Packaged mode UI native bridge acceptance"' in script
+    assert 'Invoke-LoggedNative "Packaged dual-source tool activity acceptance"' in script
+    assert 'Invoke-LoggedNative "Packaged automatic per-page tool status acceptance"' in script
     assert '*>' not in script, "Old PowerShell native-output redirections must not reappear"
+
+
+def test_local_mode_candidate_requires_acceptance_and_isolated_output():
+    script = (Path(__file__).resolve().parents[1] / "desktop/packaging/build.ps1").read_text(encoding="utf-8")
+    assert '[switch]$LocalModeCandidate' in script
+    assert '[switch]$LocalTestOnly' in script
+    assert '$LocalModeCandidate -and (-not $ModeEngineResource -or $LocalSignedTest -or $useSignedUpdater -or $SkipAcceptance)' in script
+    assert 'dist\\desktop-local-mode-candidate' in script
+    assert 'dist\\desktop-local-' in script and '$LocalCandidateLabel' in script
+    assert 'if (Test-Path -LiteralPath $labelledReleaseRoot)' in script
+    assert 'refusing to overwrite' in script
+    assert 'publishable = (-not $LocalTestOnly -and -not $LocalModeCandidate' in script
+    assert 'release_channel = "local-test-only"' in script
+    assert 'live_chatgpt_page_acceptance = "pending"' in script
+    assert script.index('Invoke-LoggedNative "Packaged mode UI native bridge acceptance"') < script.index('Invoke-LoggedNative "Tauri NSIS installer"')
 
 
 def test_desktop_build_prepares_locked_playwright_before_real_browser_ui_smoke():

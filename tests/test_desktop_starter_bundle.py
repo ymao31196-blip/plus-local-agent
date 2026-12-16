@@ -15,7 +15,12 @@ def _resources(tmp_path):
     for name in CORE_BUNDLE_IDS:
         (specs / (name + ".txt")).write_text("fastmcp==4.0.3\n", encoding="utf-8")
     (specs / "office-enhancement.txt").write_text("fastmcp==4.0.3\n", encoding="utf-8")
-    (specs / "wps-office.source.json").write_text("{}", encoding="utf-8")
+    (specs / "wps-office.source.json").write_text(json.dumps({
+        "schema_version": 1, "kind": "git_npm",
+        "repository_url": "https://github.com/lc2panda/wps-skills.git",
+        "revision": "a" * 40, "entrypoint": "dist/index.js",
+        "package_subdir": "wps-office-mcp", "patches": [],
+    }), encoding="utf-8")
     return root
 
 

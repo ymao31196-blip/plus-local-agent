@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path, PurePath
 import re
@@ -12,6 +13,7 @@ import tempfile
 from typing import Literal
 
 import yaml
+from runtime.runtime_context import CURRENT, checkpoint, observe
 
 
 Access = Literal["read", "write", "execute"]
@@ -199,13 +201,17 @@ def _render_validated_workspace_config(
     payload: dict,
     config_path: Path,
     pla_root: Path,
-) -> str:
+) -> tuple[str, str]:
     rendered = yaml.safe_dump(
         payload,
         allow_unicode=True,
         sort_keys=False,
         default_flow_style=False,
     )
+    return rendered, _validate_rendered_config(rendered, config_path, pla_root)
+
+
+def _validate_rendered_config(rendered: str, config_path: Path, pla_root: Path) -> str:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
@@ -220,11 +226,11 @@ def _render_validated_workspace_config(
         ) as temporary:
             temporary.write(rendered)
             temporary_path = Path(temporary.name)
-        load_workspace_roots(temporary_path, pla_root)
+        effective = _policy_digest(load_workspace_roots(temporary_path, pla_root))
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
-    return rendered
+    return effective
 
 
 def _atomic_write_workspace_config(config_path: Path, content: str) -> None:
@@ -248,6 +254,83 @@ def _atomic_write_workspace_config(config_path: Path, content: str) -> None:
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def _policy_digest(definitions: dict[str, RootDefinition]) -> str:
+    # Hash effective resolved paths/permissions as well as exact config bytes.
+    # A changed environment variable or junction can alter effective policy
+    # even when the YAML itself has not changed.
+    payload = {name: [os.path.normcase(str(root.path)), root.read, root.write, root.execute]
+               for name, root in definitions.items()}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def _registry_identity(config_path: Path, pla_root: Path) -> str:
+    if config_path.is_symlink():
+        raise ValueError("Receipt-backed workspace config cannot be a symbolic link")
+    identity = [os.path.normcase(str(config_path.resolve())), os.path.normcase(str(pla_root.resolve()))]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def _registry_phase(phase, **data):
+    checkpoint()
+    observe("workspace_registry_checkpoint", phase=phase, **data)
+
+
+def _commit_registry(config_path, pla_root, rendered, policy_sha, original_sha, operation):
+    # Preserve the original direct Desktop/embedded caller contract.
+    if CURRENT.get() is None:
+        _atomic_write_workspace_config(config_path, rendered)
+        return workspace_registry_status(config_path, pla_root)
+    identity = _registry_identity(config_path, pla_root)
+    target_sha = hashlib.sha256(rendered.encode("utf8")).hexdigest()
+    _registry_phase("preflight", operation=operation, registry_identity=identity,
+                    original_sha256=original_sha, target_sha256=target_sha,
+                    target_policy_sha256=policy_sha)
+    if _validate_rendered_config(rendered, config_path, pla_root) != policy_sha:
+        raise RuntimeError("Workspace effective permission target changed before dispatch")
+    _assert_workspace_config_sha256(config_path, original_sha)
+    if _registry_identity(config_path, pla_root) != identity:
+        raise RuntimeError("Workspace registry identity changed")
+    _registry_phase("dispatch")
+    _atomic_write_workspace_config(config_path, rendered)
+    _registry_phase("replaced")
+    if _registry_identity(config_path, pla_root) != identity:
+        raise RuntimeError("Workspace registry identity changed after replacement")
+    before = _config_sha256(config_path)
+    result = workspace_registry_status(config_path, pla_root)
+    effective = _policy_digest({name: RootDefinition(name, Path(spec["path"]), spec["read"],
+                                                    spec["write"], spec["execute"])
+                                for name, spec in result["roots"].items()})
+    if (before != target_sha or result["config_sha256"] != target_sha
+            or effective != policy_sha
+            or _config_sha256(config_path) != target_sha):
+        raise RuntimeError("Workspace registry postcondition not confirmed; do not replay")
+    _registry_phase("verified", config_sha256=target_sha, policy_sha256=effective)
+    return result
+
+
+def inspect_registry_receipt(config_path: Path, pla_root: Path, preflight: dict) -> dict:
+    """Read current exact config and effective policy, not mutation attribution."""
+    with _WORKSPACE_CONFIG_LOCK:
+        try:
+            if _registry_identity(config_path, pla_root) != preflight["registry_identity"]:
+                raise ValueError("Registry identity changed")
+            observed = _config_sha256(config_path)
+            policy = _policy_digest(load_workspace_roots(config_path, pla_root))
+            if (_config_sha256(config_path) != observed
+                    or _registry_identity(config_path, pla_root) != preflight["registry_identity"]):
+                raise ValueError("Registry changed during observation")
+            return {"status": "completed", "observed_sha256": observed,
+                    "matches_original": observed == preflight["original_sha256"],
+                    "matches_target_bytes": observed == preflight["target_sha256"],
+                    "matches_target_policy": policy == preflight["target_policy_sha256"],
+                    "matches_target": observed == preflight["target_sha256"] and policy == preflight["target_policy_sha256"],
+                    "retry_safe": False,
+                    "message": "Current observation only; matching state does not establish who changed it."}
+        except Exception:
+            return {"status": "blocked", "reason": "registry_unavailable_or_changed",
+                    "retry_safe": False, "message": "Could not safely observe the original registry; no replay."}
 
 
 def workspace_registry_upsert(
@@ -282,11 +365,10 @@ def workspace_registry_upsert(
             "write": write,
             "execute": execute,
         }
-        rendered = _render_validated_workspace_config(
+        rendered, policy_sha = _render_validated_workspace_config(
             payload, config_path, pla_root
         )
-        _atomic_write_workspace_config(config_path, rendered)
-        result = workspace_registry_status(config_path, pla_root)
+        result = _commit_registry(config_path, pla_root, rendered, policy_sha, expected_sha256, "workspace_root_upsert")
         result["updated_root"] = canonical_name
         return result
 
@@ -315,11 +397,10 @@ def workspace_registry_remove(
             raise ValueError(f"Workspace root is not configured: {name}")
         del roots[canonical_name]
         payload["version"] = WORKSPACE_CONFIG_VERSION
-        rendered = _render_validated_workspace_config(
+        rendered, policy_sha = _render_validated_workspace_config(
             payload, config_path, pla_root
         )
-        _atomic_write_workspace_config(config_path, rendered)
-        result = workspace_registry_status(config_path, pla_root)
+        result = _commit_registry(config_path, pla_root, rendered, policy_sha, expected_sha256, "workspace_root_remove")
         result["removed_root"] = canonical_name
         return result
 

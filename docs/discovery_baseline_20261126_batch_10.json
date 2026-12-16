@@ -1,0 +1,229 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 10,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 91,
+      "query": "卸载旧版本软件并安装替代版本，同时迁移配置",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 92,
+      "query": "把GitHub README中的行内公式和块公式改成兼容格式",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "公式"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 19
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 93,
+      "query": "为一个新项目编写SKILL.md，并设计准确的触发条件",
+      "components": [
+        {
+          "component_id": "skill-library.library",
+          "score": 5,
+          "match_terms": [
+            "skill"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "skill-authoring",
+          "ref": "my-skills:skill-authoring",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 94,
+      "query": "检查现有Skill的描述、适用范围和触发条件是否准确",
+      "components": [
+        {
+          "component_id": "skill-library.library",
+          "score": 5,
+          "match_terms": [
+            "skill"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 95,
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 4,
+          "match_terms": [
+            "word"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 96,
+      "query": "Find figures and charts in documents that can support a presentation slide",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 12,
+          "match_terms": [
+            "presentation"
+          ]
+        },
+        {
+          "component_id": "qmd-pilot.other",
+          "score": 9,
+          "match_terms": [
+            "documents"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 97,
+      "query": "在桌面目录中新建一个文本文件并写入说明，不需要操作桌面窗口",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 9,
+          "match_terms": [
+            "文件",
+            "目录",
+            "文本"
+          ]
+        },
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 98,
+      "query": "在桌面应用窗口中找到保存按钮并点击它",
+      "components": [
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 99,
+      "query": "请解释RRF是什么，不需要搜索文件或运行本地工具",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 100,
+      "query": "Write a Python script that calculates RRF scores and run its unit tests",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 6,
+          "match_terms": [
+            "python"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

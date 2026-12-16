@@ -67,7 +67,7 @@ def test_restart_recovers_pending_without_replay(tmp_path, status):
     store.get("init")
     store.close()
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO tasks(task_id,status,created_at,request) VALUES ('old', ?, 'then', ?)",
+        db.execute("INSERT INTO tasks(task_id,status,created_at,request,conversation_number) VALUES ('old', ?, 'then', ?, -1)",
                    (status, json.dumps({"tool": "write_text", "arguments": {"path": "must-not-exist", "content": "bad"}})))
     reopened = TaskStore(db_path=path)
     try:
@@ -214,11 +214,16 @@ def test_cursor_output_stderr_truncation_and_no_repeat(store):
     assert len(result["stdout"]) == 20000
     assert result["stdout_truncated"] and result["stderr_truncated"]
     page = store.get(task_id, 0)
+    events = list(page["events"])
+    while page["has_more"]:
+        page = store.get(task_id, page["next_cursor"])
+        events.extend(page["events"])
+    assert len({e["cursor"] for e in events}) == len(events)
     for kind, length in [("stdout", 25001), ("stderr", 23002)]:
-        event = next(e for e in page["events"] if e["type"] == kind)
+        event = next(e for e in events if e["type"] == kind)
         assert event["data"]["original_length"] == length
         assert event["data"]["truncated"]
-    assert page["events"][-1]["type"] == "task_completed"
+    assert events[-1]["type"] == "task_completed"
     assert store.get(task_id, page["next_cursor"])["events"] == []
 
 
@@ -333,8 +338,19 @@ def test_mcp_schemas_and_cancel_does_not_accept_pid():
             task_result_properties = tools["task_result"].input_schema["properties"]
             assert "cursor" in task_result_properties
             assert "wait_seconds" in task_result_properties
-            changes = tools["apply_changeset"].input_schema["properties"]["changes"]["items"]
-            assert set(changes["required"]) == {"path", "patch", "expected_sha256"}
+            assert "apply_changeset" not in tools
+            descriptor = (await client.call_tool_mcp("capability_describe", {"capability_id": "core.apply_changeset"})).structured_content
+            changes = descriptor["input_schema"]["properties"]["changes"]["items"]
+            assert set(changes["required"]) == {"path", "expected_sha256"}
+            assert [branch["required"] for branch in changes["oneOf"]] == [
+                ["patch"], ["edits"], ["operation", "content"], ["operation"]]
+            from jsonschema import Draft202012Validator
+            validator = Draft202012Validator(changes)
+            assert validator.is_valid({"path": "existing.txt", "expected_sha256": "a" * 64, "patch": "patch"})
+            assert validator.is_valid({"path": "new.txt", "expected_sha256": None, "operation": "create", "content": "new"})
+            assert validator.is_valid({"path": "old.txt", "expected_sha256": "b" * 64, "operation": "delete"})
+            assert not validator.is_valid({"path": "old.txt", "expected_sha256": None, "operation": "delete"})
+            assert not validator.is_valid({"path": "new.txt", "expected_sha256": None, "operation": "create", "content": "new", "patch": "patch"})
             record = (await client.call_tool_mcp("cancel_task", {"task_id": "missing"})).structured_content
             assert record["error"]["type"] == "TaskNotFound"
     asyncio.run(check())
@@ -432,6 +448,8 @@ def test_task_powershell_uses_controlled_capture(store, tmp_path):
     assert record["status"] == "completed", record
     assert record["result"]["result"]["stdout_truncated"]
     assert len(record["result"]["result"]["stdout"]) == 20000
+    assert record["result"]["result"]["data_truncated"] is True
+    assert record["result"]["result"]["data"] is None
 
 
 def test_task_text_capture_counts_normalized_unicode(store):

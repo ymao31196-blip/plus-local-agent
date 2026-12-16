@@ -100,7 +100,7 @@ def test_bundle_is_one_click_digest_bound_and_skill_package_is_optional():
     assert 'id="skill-package"' in HTML
     has_js("const skill_package = $('skill-package').value.trim() || null")
     has_js("skill_package: plan.skill_package_origin === 'bundled' ? null : plan.skill_package || null")
-    assert "请先填写 Skill Library v0.5.0 源码目录" not in JS
+    assert "请先填写 Skill Library v0.5.1 源码目录" not in JS
     assert "请先预览常用组件安装计划" not in JS
     assert "点击「安装 / 修复」" in JS
 

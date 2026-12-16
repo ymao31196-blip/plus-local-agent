@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from runtime.runtime_context import checkpoint
+from runtime.file_publication_checkpoints import FilePublicationReceipt
 from tooling.file_operations import _resolve, _is_link
 from tooling.proxy_dns_transport import (
     LoopbackProxy, PinnedProxyHTTPSConnection,
@@ -287,7 +288,7 @@ def http_download(url: str, destination: str, root: str = "workspace",
                   overwrite: bool = False, timeout: int = 20,
                   max_bytes: int = MAX_DOWNLOAD_BYTES,
                   max_redirects: int = MAX_REDIRECTS,
-                  transport: str = "direct") -> dict:
+                  transport: str = "direct", *, _receipt: bool = False) -> dict:
     """Download a verified public HTTPS response to an authorized local file."""
     if type(overwrite) is not bool:
         raise TypeError("overwrite must be a boolean")
@@ -303,6 +304,9 @@ def http_download(url: str, destination: str, root: str = "workspace",
     if target.exists():
         if not target.is_file() or _is_link(target) or not overwrite:
             raise FileExistsError("Destination already exists")
+    receipt = FilePublicationReceipt("http_download", root, destination, target) if _receipt else None
+    if receipt is not None and receipt.original is not None and not overwrite:
+        raise FileExistsError("Destination already exists")
     connection, response, host, hops, deadline, timings = _send(
         url, "GET", timeout, max_redirects=max_redirects, transport=transport,
     )
@@ -338,6 +342,8 @@ def http_download(url: str, destination: str, root: str = "workspace",
                     raise ValueError("Download exceeded size limit")
                 handle.write(piece)
                 digest.update(piece)
+            handle.flush()
+            os.fsync(handle.fileno())
         if meta["content_length"] is not None and total != meta["content_length"]:
             raise ValueError("HTTP body length does not match Content-Length")
         # Re-check the root/target immediately before publishing the file.
@@ -347,11 +353,16 @@ def http_download(url: str, destination: str, root: str = "workspace",
             raise PermissionError("Destination parent changed")
         if target.exists() and (not overwrite or not target.is_file() or _is_link(target)):
             raise FileExistsError("Destination already exists")
-        if overwrite:
+        if receipt is not None:
+            receipt.staged(temporary, digest.hexdigest(), total)
+            receipt.dispatch()
+        if (receipt.original is not None if receipt is not None else overwrite):
             os.replace(temporary, target)
         else:
             # An atomic fail-if-exists publication without a race-prone exists-check.
             os.link(temporary, target)
+        if receipt is not None:
+            receipt.published()
         temporary.unlink(missing_ok=True)
         temporary = None
         timings["body"] = round((time.monotonic() - body_started) * 1000)

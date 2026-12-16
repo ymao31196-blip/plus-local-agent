@@ -4,11 +4,13 @@
 
 PLA（plus-local-agent）让ChatGPT通过受控工具操作你自己的Windows电脑，包括本地文件、程序、浏览器、桌面软件和按需安装的MCP组件。ChatGPT负责理解任务和决定工具调用，PLA负责在授权范围内执行。只要目标电脑运行PLA和Secure MCP Tunnel，你也能在手机等其他设备上使用ChatGPT操控它。
 
-**当前公开版本：PLA Desktop v1.3.0（Windows 10/11 x64）。** 新增持久化ChatGPT对话编号、桌面端与桌宠工具调用归因，以及默认关闭的本地网页调用接口。安装包具有Tauri更新签名，但未获得Windows Authenticode发布者签名；PLA不提供操作系统级沙箱。
+**PLA Desktop v1.4.0（Windows x64）** 新增常用工具参数批量查询和分级 Shell 授权。安装包提供 Tauri 更新签名，未使用 Windows Authenticode 签名。PLA 不提供操作系统级隔离。
 
 **开源许可证：** PLA自有源码采用[Apache-2.0](LICENSE)。第三方组件及其依赖保留各自的许可证，详见[第三方许可说明](docs/desktop-v1-third-party-notices.md)。
 
-[**下载PLA Desktop v1.3.0**](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.3.0) · [全部Releases](https://github.com/ymao31196-blip/plus-local-agent/releases) · [English](README.md) · [源码安装（进阶）](#源码安装进阶)
+[**下载PLA Desktop v1.4.0**](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0) · [全部Releases](https://github.com/ymao31196-blip/plus-local-agent/releases) · [English](README.md) · [源码安装（进阶）](#源码安装进阶)
+
+[PLA Browser Companion 2.1.56 Beta 1](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/extension-v2.1.56-beta.1) · 浏览器扩展独立下载，含 Native Host，支持 Chrome/Edge 125 及以上版本。Goal 连续运行仍在测试。[安装说明](browser_extension/R5-SETUP.md)
 
 **v1.3.0更新：** 从宿主提供的`openai/session`元数据识别对话，为每个对话分配持久化本地编号，并在桌面活动列表和桌宠中标注每次可归因的工具调用。最近60秒有调用的对话标为活跃，随后保留60秒的“刚刚停止”状态；编号不依赖小时重置，也没有固定最大位数。新增Web Invocation API，允许明确授权的本地网页调用指定PLA工具，并通过现有TaskStore和权限策略执行。接口默认关闭，不增加MCP工具。验收范围及限制见[v1.3.0发布说明](docs/desktop-v1.3.0-release-notes.md)。
 
@@ -18,16 +20,16 @@ PLA（plus-local-agent）让ChatGPT通过受控工具操作你自己的Windows�
 
 ### 第一步：正确下载安装包
 
-1. 打开[PLA Desktop v1.3.0发布页面](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.3.0)，历史版本可从[全部Releases](https://github.com/ymao31196-blip/plus-local-agent/releases)查找。
-2. 展开**Assets（资源）**，下载Windows x64安装文件[`PLA.Desktop_1.3.0_x64-setup.exe`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.3.0/PLA.Desktop_1.3.0_x64-setup.exe)，以及对应的[`SHA256SUMS.txt`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.3.0/SHA256SUMS.txt)。**不要把“Source code (zip/tar.gz)”当作安装包。**
+1. 打开[PLA Desktop v1.4.0发布页面](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0)，历史版本可从[全部Releases](https://github.com/ymao31196-blip/plus-local-agent/releases)查找。
+2. 展开**Assets（资源）**，下载Windows x64安装文件[`PLA.Desktop_1.4.0_x64-setup.exe`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/PLA.Desktop_1.4.0_x64-setup.exe)，以及对应的[`SHA256SUMS.txt`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/SHA256SUMS.txt)。**不要把“Source code (zip/tar.gz)”当作安装包。**
 
 3. 在PowerShell中运行以下命令（下载路径不同请自行调整），将输出的SHA-256与`SHA256SUMS.txt`中安装包对应的值核对。
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath "$env:USERPROFILE\Downloads\PLA.Desktop_1.3.0_x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$env:USERPROFILE\Downloads\PLA.Desktop_1.4.0_x64-setup.exe"
 ~~~
 
-请将命令输出与v1.3.0 Release附件`SHA256SUMS.txt`中对应的安装包哈希核对。不要把本地签名测试包的SHA-256当成正式发布哈希。
+请将命令输出与v1.4.0 Release附件`SHA256SUMS.txt`中对应的安装包哈希核对。不要把本地签名测试包的SHA-256当成正式发布哈希。
 
 ### 第二步：安装并启动软件
 
@@ -138,7 +140,7 @@ Set-Location $PlaRoot
 .\install.ps1
 ~~~
 
-安装器会创建本地Python环境、安装经过审查的Provider依赖、检查运行条件并执行验证。Skill Library服务端为独立可选包；如需启用其17项工具，可阅读[Skill Library安装与管理](docs/skill_library_provider.md)，或者将独立Skill Library v0.5.0源码/Wheel路径传给`install.ps1 -SkillLibraryPackage`。如果此时尚未配置这台电脑自己的Secure MCP Tunnel，安装结果可能显示为**PARTIAL**。这通常表示本地PLA已经安装完成，只差Tunnel等外部连接条件，并不等于安装失败。
+安装器会创建本地Python环境、安装经过审查的Provider依赖、检查运行条件并执行验证。Skill Library服务端为独立可选包；如需启用其18项工具，可阅读[Skill Library安装与管理](docs/skill_library_provider.md)，或者将独立Skill Library v0.5.1源码/Wheel路径传给`install.ps1 -SkillLibraryPackage`。如果此时尚未配置这台电脑自己的Secure MCP Tunnel，安装结果可能显示为**PARTIAL**。这通常表示本地PLA已经安装完成，只差Tunnel等外部连接条件，并不等于安装失败。
 
 从OpenAI官方的[Tunnels管理页面](https://platform.openai.com/settings/organization/tunnels)（推荐）或[官方tunnel-client releases](https://github.com/openai/tunnel-client/releases)下载Windows x64 Tunnel client。选择`windows-amd64` ZIP，并解压到PLA目录旁边的独立目录中。程序文件名是`tunnel-client.exe`（中间是连字符`-`）。
 
@@ -234,7 +236,7 @@ ChatGPT Agent Brain
         | MCP through Secure MCP Tunnel
         v
 Stable Capability Surface
-capability_search / capability_describe / capability_invoke
+capability_search / component_expand / capability_describe / capability_invoke
         |
         v
 PLA on the target Windows PC
@@ -255,19 +257,16 @@ PLA内部没有第二套自主规划器，也不再把MCP Sampling作为主线�
 
 ## 稳定Capability入口
 
-外部Provider的大量工具不会全部直接塞进ChatGPT的MCP schema。PLA只保留少量高频hot-path顶层工具；专业能力和低频操作通过Capability Registry按需发现。
-
-v2.0.0 runtime保留**23个顶层MCP工具**。这些工具覆盖Capability Router，以及高频文件、进程、Artifact导出、Task、Git status/diff和恢复/诊断路径。
-
-更大的运行时Capability面通过以下入口按需发现：
+当前开发源码采用组件优先发现，仅暴露**10个顶层MCP工具**：4个能力发现与调用入口，以及6个诊断、文件交付、任务查询与取消入口。常用文件、Git、Python、PowerShell和批处理也进入按需发现体系。
 
 ~~~text
-capability_search
-capability_describe
-capability_invoke
+capability_search    → 逻辑组件与相关启用Skill摘要
+component_expand     → 展开选定组件的工具摘要
+capability_describe  → 获取指定能力的完整Schema
+capability_invoke    → 受控执行
 ~~~
 
-v2.0.0发布点的live registry包含**412个动态Capability**。ChatGPT会先搜索Registry，再查看选中Capability的完整描述，最后只加载当前任务真正需要的能力，而不是一开始就接收所有Provider schema。
+逻辑组件可按功能拆分大型Provider，无需增加实际运行进程或改变安装方式。新增和启用的Skill可通过自身描述参与组件发现，正文按需加载。完整目录仍可通过runtime.capability_catalog用于管理，而非日常任务路由。实际能力数量随已安装Provider及其状态变化。此次公开接口变更需要重新构建Runtime并刷新ChatGPT端MCP连接。
 
 Provider manifest定义工具allowlist、risk level、confirmation要求、transaction要求、Artifact策略、runtime约束和dependency setup。
 
@@ -426,7 +425,7 @@ OOXML merge只复制overlay元素实际引用的relationship，保留目标PPTX�
 
 在**PLA Desktop → 组件管理 → 路由规则 · CHAGENT.md**展开面板，可直接查看当前规则、编辑保存或填入默认内容。保存会先校验规则格式并检查文件是否被其他程序修改；结果写入用户本地配置目录。长工具名在桌宠中可悬停查看完整名称，桌宠默认展示最近4条调用。
 
-`capability_search`支持自然语言任务描述，并在匹配时附加`routing_advice`，结合最新的`CHAGENT.md`规则和实时Provider状态推荐组件。接口参数不变，建议先查询专用能力，再决定是否使用通用Python/进程工具。
+`capability_search`返回逻辑组件摘要和相关启用Skill元数据，在匹配时附加`routing_advice`，结合最新的`CHAGENT.md`规则和实时Provider状态推荐组件。必要时按推荐Provider ID搜索，再展开适合的组件；专用能力不适用时才使用通用Python/进程能力。
 
 仓库根目录`CHAGENT.md`为默认规则；桌面安装版用户可在`%LOCALAPPDATA%\io.pla.desktop\config\CHAGENT.md`放置自己的覆盖文件。更改其中的`pla-routing`代码块后，**下次调用`capability_search`立即生效**，无需重启PLA、重新安装或在ChatGPT端刷新MCP连接。规则匹配按数组顺序，配置错误会返回`config_error`而不会悄悄复用旧值。路由信息仅为建议，不能改变授权和安全策略；ChatGPT是否主动查询以及是否每段对话首次调用自动读取，不能由PLA服务端保证。
 

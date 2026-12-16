@@ -137,8 +137,9 @@ class ExecutionRequest:
     permissions: ExecutionPermissionEnvelope | None = None
 
     def __post_init__(self) -> None:
-        if not self.command or any(not isinstance(item, str) or not item for item in self.command):
-            raise ValueError("command must contain non-empty string arguments")
+        if (not self.command or not self.command[0]
+                or any(not isinstance(item, str) or "\x00" in item for item in self.command)):
+            raise ValueError("command must contain a non-empty executable and string arguments without NUL")
         if not isinstance(self.cwd, Path) or not self.cwd.is_absolute():
             raise ValueError("cwd must be an absolute Path")
         if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or self.timeout < 1:

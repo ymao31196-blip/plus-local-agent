@@ -4,11 +4,13 @@
 
 PLA (plus-local-agent) lets ChatGPT work with files, programs, browsers, desktop applications and optional MCP providers on your own Windows PC, within explicitly configured permissions. ChatGPT handles reasoning and tool selection; PLA runs the local tools. The ChatGPT app can be on another device, including your phone, while the Windows PC runs PLA through Secure MCP Tunnel.
 
-**Latest published release: PLA Desktop v1.3.0 (Windows 10/11 x64).** Persistent conversation attribution and an opt-in loopback Web Invocation API. The installer has a Tauri updater signature but is not Windows Authenticode signed. PLA is not an operating-system sandbox.
+**PLA Desktop v1.4.0 for Windows x64** adds batch schema lookup and shell authorization modes. Tauri updater signed, no Windows Authenticode signature. PLA is not an OS sandbox.
 
 **License:** PLA-owned source uses [Apache-2.0](LICENSE); bundled and optional third-party dependencies retain their own licenses. See [third-party notices](docs/desktop-v1-third-party-notices.md).
 
-[**Download PLA Desktop v1.3.0 (Windows x64)**](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.3.0) · [All releases](https://github.com/ymao31196-blip/plus-local-agent/releases) · [简体中文](README.zh-CN.md) · [Advanced source installation](#source-installation-advanced)
+[**Download PLA Desktop v1.4.0 (Windows x64)**](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0) · [All releases](https://github.com/ymao31196-blip/plus-local-agent/releases) · [简体中文](README.zh-CN.md) · [Advanced source installation](#source-installation-advanced)
+
+[PLA Browser Companion 2.1.56 Beta 1](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/extension-v2.1.56-beta.1) · Optional separate download for Chrome/Edge 125+. Includes Native Host. Goal automation is experimental. [Setup](browser_extension/R5-SETUP.md)
 
 **v1.3.0 release:** Each recognized ChatGPT conversation receives a persistent local number; verified tool calls show that number in the activity list and Agent Pet. Active conversations remain visible for 60 seconds, then appear as recently stopped for another 60 seconds. The new Web Invocation API lets explicitly trusted localhost pages call selected PLA tools through a short-lived bearer token and existing workspace/program policies. It is disabled by default and adds no MCP tools. See [v1.3.0 release notes](docs/desktop-v1.3.0-release-notes.md) for validation and limitations.
 
@@ -18,16 +20,16 @@ PLA (plus-local-agent) lets ChatGPT work with files, programs, browsers, desktop
 
 ### 1. Download the correct file
 
-1. Go to the [PLA Desktop v1.3.0 release](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.3.0) or browse [all releases](https://github.com/ymao31196-blip/plus-local-agent/releases) for older builds.
-2. Expand **Assets** and download the **Windows x64 setup EXE** ([`PLA.Desktop_1.3.0_x64-setup.exe`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.3.0/PLA.Desktop_1.3.0_x64-setup.exe)) together with [`SHA256SUMS.txt`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.3.0/SHA256SUMS.txt). **Do not download “Source code (zip/tar.gz)” as the installer.**
+1. Go to the [PLA Desktop v1.4.0 release](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0) or browse [all releases](https://github.com/ymao31196-blip/plus-local-agent/releases) for older builds.
+2. Expand **Assets** and download the **Windows x64 setup EXE** ([`PLA.Desktop_1.4.0_x64-setup.exe`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/PLA.Desktop_1.4.0_x64-setup.exe)) together with [`SHA256SUMS.txt`](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/SHA256SUMS.txt). **Do not download “Source code (zip/tar.gz)” as the installer.**
 
 3. Open PowerShell and run the command below. Compare its hash with the matching installer entry in `SHA256SUMS.txt` (change the path if your download directory differs).
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath "$env:USERPROFILE\Downloads\PLA.Desktop_1.3.0_x64-setup.exe"
+Get-FileHash -Algorithm SHA256 -LiteralPath "$env:USERPROFILE\Downloads\PLA.Desktop_1.4.0_x64-setup.exe"
 ~~~
 
-Compare the output with the exact v1.3.0 installer entry in the release's `SHA256SUMS.txt`. The hash is specific to the official release artifact; do not substitute the hash of a local signed test build.
+Compare the output with the exact v1.4.0 installer entry in the release's `SHA256SUMS.txt`. The hash is specific to the official release artifact; do not substitute the hash of a local signed test build.
 
 ### 2. Install and open PLA
 
@@ -69,7 +71,7 @@ With PLA and Tunnel running, ask ChatGPT to **list the files in your authorized 
 
 If Runtime is not ready, check **日志诊断 (Logs/Diagnostics)** and local port conflicts. If the Tunnel does not connect, check the saved ID/key, organization permissions, network/proxy and then restart the connection. If ChatGPT cannot discover the tools, check its MCP authorization and run the test from a new conversation. For a clean exit, use the PLA system-tray **退出 (Exit)** action; closing the main window may leave the app running in the tray.
 
-For browser, Office, Skill Library or other MCP components, open **组件管理 → 本机组件**, review installation plans and then enable/verify each component separately. New Desktop builds include a reviewed, SHA-256-checked Skill Library v0.5.0 Wheel; ordinary users need no server source checkout. Personal Skill Sources are never imported or authorized automatically. The **Skill Library** page supports browsing, enabling/disabling, synchronizing and managing Sources; create/edit/publish Skills through ChatGPT using the existing governed MCP capabilities. The [detailed desktop handbook](docs/desktop-v1-acceptance.md) and [security boundaries](docs/desktop-v1-architecture.md) cover additional cases.
+For browser, Office, Skill Library or other MCP components, open **组件管理 → 本机组件**, review installation plans and then enable/verify each component separately. New Desktop builds include a reviewed, SHA-256-checked Skill Library v0.5.1 Wheel; ordinary users need no server source checkout. Personal Skill Sources are never imported or authorized automatically. The **Skill Library** page supports browsing, enabling/disabling, synchronizing and managing Sources; create/edit/publish Skills through ChatGPT using the existing governed MCP capabilities. The [detailed desktop handbook](docs/desktop-v1-acceptance.md) and [security boundaries](docs/desktop-v1-architecture.md) cover additional cases.
 
 <details>
 <summary>See component and Skill Library screenshots</summary>
@@ -131,7 +133,7 @@ Run the repository installer:
 
 The installer creates the local Python environment, installs reviewed Provider dependencies,
 checks prerequisites, and runs validation. The optional Skill Library server is a separate
-v0.5.0 package: follow [Skill Library setup](docs/skill_library_provider.md) or supply its
+v0.5.1 package: follow [Skill Library setup](docs/skill_library_provider.md) or supply its
 reviewed local source/Wheel with `install.ps1 -SkillLibraryPackage <path>`. Read and write
 access to Skill directories remain disabled until explicitly configured. If customer-specific Tunnel credentials are not yet
 configured, a safe local installation may finish as **PARTIAL**.
@@ -378,7 +380,7 @@ ChatGPT Agent Brain
         | MCP through Secure MCP Tunnel
         v
 Stable Capability Surface
-capability_search / capability_describe / capability_invoke
+capability_search / component_expand / capability_describe / capability_invoke
         |
         v
 PLA on the target Windows PC
@@ -401,23 +403,22 @@ combine them into multi-step work.
 
 ## Stable capability surface
 
-External Provider tool catalogs are not copied wholesale into ChatGPT's MCP schema. PLA keeps a
-small hot-path surface for common local work and routes specialized or low-frequency operations
-through the Capability Registry.
-
-The v2.0.0 runtime exposes **23 top-level MCP tools**. These cover the capability router itself plus
-high-frequency file, process, artifact-export, task, Git status/diff, and recovery/diagnostic paths.
-The broader runtime is discovered on demand through:
+The component-first runtime exposes **10 top-level MCP tools** in the current development source.
+Four are discovery and invocation entrypoints; six cover diagnosis, artifact export, task polling
+and cancellation. Common file, Git, process and batch actions are also discovered as capabilities.
 
 ~~~text
-capability_search
-capability_describe
-capability_invoke
+capability_search    -> logical components and enabled Skill summaries
+component_expand     -> tool summaries for selected component
+capability_describe  -> exact capability schema
+capability_invoke    -> governed execution
 ~~~
 
-At the v2.0.0 release point, the live registry contains **412 dynamic capabilities**. ChatGPT searches
-that registry, inspects the selected capability, and invokes only what is needed for the current
-step instead of receiving every Provider tool schema up front.
+Logical components can partition a large physical Provider without splitting its installation or
+runtime. Newly enabled Skills can participate via metadata; the selected Skill body is loaded only
+on demand. Full catalogs remain available via runtime.capability_catalog for management rather than
+ordinary task routing. Actual registry size depends on the installed Providers and their state.
+This development change requires a rebuilt Runtime and a refreshed client MCP connection.
 
 Provider manifests define tool allowlists, risk levels, confirmation requirements, transaction
 requirements, artifact policy, runtime constraints, and dependency setup.
@@ -617,7 +618,7 @@ format-preserving merge work, real PowerPoint QA, and PDF figure extraction.
 
 In **PLA Desktop → Components → Routing rules · CHAGENT.md**, expand the editor to view, edit, restore the default content or save personal rules. Saves validate the routing format and use a SHA-256 revision check to avoid silently overwriting external edits. The compact Agent Pet shows four recent calls; hover over truncated tool labels to see their full names.
 
-`capability_search` accepts task descriptions and adds `routing_advice` based on the current `CHAGENT.md` routing rules and live capability registry. Its arguments remain unchanged. Prefer discovering specialist capabilities before falling back to a generic Python/process route.
+`capability_search` returns component summaries and relevant enabled Skill metadata, with optional `routing_advice` based on the current `CHAGENT.md` rules. Search a recommended Provider ID if needed, then expand the selected component. Prefer specialist capabilities before falling back to generic Python/process capabilities.
 
 The repository-root `CHAGENT.md` supplies defaults. Desktop users can create an override at `%LOCALAPPDATA%\io.pla.desktop\config\CHAGENT.md`. Edit the `pla-routing` block: the next `capability_search` uses the new rules without rebuilding, restarting PLA, or refreshing the ChatGPT MCP connection. Bad overrides return `config_error`, never stale rules. Guidance is advisory only: it neither grants permissions nor guarantees automatic loading on a conversation's first call.
 

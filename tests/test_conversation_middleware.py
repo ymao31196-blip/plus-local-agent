@@ -42,6 +42,11 @@ def _server():
     def whoami() -> str:
         return attributed_number()
 
+    @mcp.tool
+    @activity.record_native_activity
+    def capability_describe(capability_id: str) -> dict:
+        return {"available": True}
+
     return mcp
 
 
@@ -181,6 +186,51 @@ def test_desktop_management_polling_is_not_unknown_chat_activity(tmp_path, monke
         events = store.query(event_types=["conversation.tool_started"])["events"]
         assert len(events) == 2
         assert all("request_origin" not in str(event) for event in events)
+    finally:
+        store.close()
+
+
+def test_desktop_browser_health_describe_is_hidden_from_both_activity_views(tmp_path, monkeypatch):
+    from desktop_runtime import pet_viewer
+
+    db = tmp_path / "events.sqlite3"
+    store = EventStore(db)
+    monkeypatch.setattr(conv, "EVENT_STORE", store)
+    monkeypatch.setattr(activity, "EVENT_STORE", store)
+
+    async def scenario():
+        async with Client(_server()) as client:
+            async def describe(capability_id, meta=None):
+                kwargs = {"meta": meta} if meta is not None else {}
+                result = await client.call_tool(
+                    "capability_describe", {"capability_id": capability_id}, **kwargs
+                )
+                assert result.data["available"] is True
+
+            await describe("browser.inspect")
+            await describe("browser.inspect", {
+                **conv.DESKTOP_MANAGEMENT_META, "openai/session": "real-chatgpt"
+            })
+            await describe("core.read_text", conv.DESKTOP_MANAGEMENT_META)
+            for _ in range(10):
+                await describe("browser.inspect", conv.DESKTOP_MANAGEMENT_META)
+
+    try:
+        asyncio.run(scenario())
+        diagnostic = store.query(event_types=[
+            "desktop_health.started", "desktop_health.succeeded"
+        ])["events"]
+        assert len(diagnostic) == 20
+        assert all(e["source"] == "desktop_health" for e in diagnostic)
+        rows = activity.recent_activity(db)["activities"]
+        assert len(rows) == 3
+        assert all(row["tool"] == "capability_describe" for row in rows)
+        assert sum(row["conversation_number"] is not None for row in rows) == 1
+        snapshot = pet_viewer.build_snapshot(
+            pet_viewer.fetch_rows(db), datetime.now(timezone.utc).timestamp()
+        )
+        assert len(snapshot.calls) == 3
+        assert all(call.name == "capability_describe" for call in snapshot.calls)
     finally:
         store.close()
 

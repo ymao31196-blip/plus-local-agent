@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import urlsplit
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 WEB_API_TOOL_CHOICES = frozenset({"list_directory", "read_text", "search_text", "run_process"})
 _WEB_API_ROOT_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
@@ -40,7 +41,17 @@ def atomic_write(path: Path, content: bytes):
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        # Windows may temporarily deny replacement while another process has
+        # a short-lived read handle open. Retry sharing-related PermissionError
+        # without weakening the atomic-write contract or hiding permanent errors.
+        for attempt in range(7):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 6:
+                    raise
+                time.sleep(min(0.01 * (2 ** attempt), 0.2))
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -90,7 +101,7 @@ class DesktopConfig:
         self.value = {"schema_version": 1, "runtime_port": 18766, "health_port": 18082, "browser_port": 18931, "browser_enabled": False,
                       "web_api_enabled": False, "web_api_allowed_origins": [],
                       "web_api_allowed_tools": ["list_directory", "read_text", "search_text"],
-                      "web_api_allowed_roots": ["workspace"],
+                      "web_api_allowed_roots": ["workspace"], "sandbox_sdk_homes": {},
                       "tunnel_id": "", "onboarding_complete": False, "autostart": False}
         if self.path.exists():
             payload = json.loads(self.path.read_text(encoding="utf-8"))
@@ -131,12 +142,19 @@ class DesktopConfig:
                        or root.casefold() == "pla" for root in roots)
                 or len(roots) != len(set(roots))):
             raise ValueError("Web API roots must be a unique list of valid workspace root names")
+        homes = value["sandbox_sdk_homes"]
+        if (not isinstance(homes, dict) or set(homes) - {"java", "go", "dotnet", "rust"}
+                or any(not isinstance(path, str) or not path or len(path) > 1024
+                       or not Path(path).is_absolute() or path.startswith(("\\\\", "//"))
+                       or "\x00" in path
+                       for path in homes.values())):
+            raise ValueError("sandbox_sdk_homes requires absolute ordinary local SDK paths")
         if value["web_api_enabled"] and (not origins or not roots or not tools):
             raise ValueError("At least one local webpage origin, tool and workspace root are required when Web API is enabled")
 
     def save(self, changes):
         allowed = {"runtime_port", "health_port", "browser_port", "browser_enabled", "tunnel_id", "onboarding_complete", "autostart",
-                   "web_api_enabled", "web_api_allowed_origins", "web_api_allowed_tools", "web_api_allowed_roots"}
+                   "web_api_enabled", "web_api_allowed_origins", "web_api_allowed_tools", "web_api_allowed_roots", "sandbox_sdk_homes"}
         if not isinstance(changes, dict) or set(changes) - allowed:
             raise ValueError("Unsupported configuration fields")
         updated = {**self.value, **changes}

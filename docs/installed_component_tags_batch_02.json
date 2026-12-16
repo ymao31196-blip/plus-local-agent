@@ -1,0 +1,72 @@
+[
+  {
+    "capability_id": "windows.action_status",
+    "tags": [
+      "windows",
+      "action",
+      "policy",
+      "status"
+    ],
+    "title": "Windows Action Policy Status",
+    "description": "Read the local Windows write-action policy without exposing config paths."
+  },
+  {
+    "capability_id": "windows.elevation_broker_restart",
+    "tags": [
+      "windows",
+      "elevation",
+      "runtime",
+      "lifecycle",
+      "restart"
+    ],
+    "title": "Restart Interactive Elevation Broker",
+    "description": "Restart only the currently verified PLA Interactive Elevation Broker and relaunch it through the fixed project startup entrypoint."
+  },
+  {
+    "capability_id": "windows.flush_dns_cache",
+    "tags": [
+      "windows",
+      "network",
+      "dns",
+      "write"
+    ],
+    "title": "Flush Windows DNS Cache",
+    "description": "Clear the local Windows DNS client cache using one fixed reviewed action."
+  },
+  {
+    "capability_id": "windows.service_control",
+    "tags": [
+      "windows",
+      "service",
+      "write",
+      "transaction",
+      "elevation"
+    ],
+    "title": "Control Allowlisted Windows Service",
+    "description": "Queue one allowlisted Windows service action through the Interactive Elevation Broker. The service and operation must both be authorized by deployment-local policy."
+  },
+  {
+    "capability_id": "windows.service_control_preflight",
+    "tags": [
+      "windows",
+      "service",
+      "preflight",
+      "read",
+      "elevation"
+    ],
+    "title": "Windows Service Control Preflight",
+    "description": "Read service state, local policy authorization, and elevation readiness before a service-control request is created."
+  },
+  {
+    "capability_id": "windows.service_control_status",
+    "tags": [
+      "windows",
+      "service",
+      "write",
+      "status",
+      "elevation"
+    ],
+    "title": "Windows Service Control Status",
+    "description": "Read one broker-mediated service-control request and its verified result."
+  }
+]

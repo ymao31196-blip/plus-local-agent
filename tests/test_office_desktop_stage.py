@@ -24,6 +24,8 @@ def _sandbox(tmp_path):
         dest.mkdir(parents=True, exist_ok=True)
         for name in names:
             shutil.copy2(ROOT / folder / name, dest / name)
+    shutil.copytree(ROOT / 'provider_patches' / 'wps-office',
+                    templates / 'provider_patches' / 'wps-office')
     return tmp_path / "private", resources
 
 

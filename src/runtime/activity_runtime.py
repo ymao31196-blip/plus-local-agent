@@ -17,7 +17,9 @@ from typing import Any, Callable, TypeVar
 from uuid import uuid4
 
 from runtime.event_runtime import EVENT_STORE
-from runtime.conversation_activity import current_conversation_number
+from runtime.conversation_activity import (
+    CURRENT_DESKTOP_MANAGEMENT, current_conversation_number,
+)
 from runtime.failure_diagnostics import (
     exception_diagnostic, failure_projection, result_diagnostic,
 )
@@ -103,20 +105,29 @@ def record_native_activity(function: F) -> F:
         program = _safe_program_name(
             kwargs.get("program", args[0] if args else None)
         ) if name == "run_process" else None
-        _emit("native_tool.started", name, "native_mcp", call_id,
+        # Desktop's recurring browser availability probe is diagnostic traffic,
+        # not user/agent activity. Keep its raw events outside both UI projections.
+        health_probe = (
+            CURRENT_DESKTOP_MANAGEMENT.get()
+            and name == "capability_describe"
+            and kwargs.get("capability_id", args[0] if args else None) == "browser.inspect"
+        )
+        event_prefix = "desktop_health" if health_probe else "native_tool"
+        source = "desktop_health" if health_probe else "native_mcp"
+        _emit(f"{event_prefix}.started", name, source, call_id,
               {"program": program} if program else None)
         token = _NATIVE_CALL.set(call_id)
         try:
             try:
                 result = function(*args, **kwargs)
             except BaseException as exc:
-                _emit("native_tool.failed", name, "native_mcp", call_id,
+                _emit(f"{event_prefix}.failed", name, source, call_id,
                       exception_diagnostic(exc))
                 raise
             failed = result_failed(result)
             _emit(
-                "native_tool.failed" if failed else "native_tool.succeeded",
-                name, "native_mcp", call_id,
+                f"{event_prefix}.failed" if failed else f"{event_prefix}.succeeded",
+                name, source, call_id,
                 result_diagnostic(result) if failed else None,
             )
             return result
@@ -157,7 +168,9 @@ def record_internal_action_finish(
         )
 
 
-def recent_activity(db_path: str | Path, limit: int = 5, *, only_components: bool = False) -> dict[str, Any]:
+def recent_activity(db_path: str | Path, limit: int = 5, *, only_components: bool = False,
+                    conversation_number: int | None = None,
+                    conversation_since: str | None = None) -> dict[str, Any]:
     """Read a small, normalized activity snapshot using a separate read-only connection.
 
     Uses an indexed descending lookup by sequence, then correlation-indexed
@@ -165,6 +178,8 @@ def recent_activity(db_path: str | Path, limit: int = 5, *, only_components: boo
     """
     if type(limit) is not int or not 1 <= limit <= 30:
         raise ValueError("Activity limit must be between 1 and 30")
+    if conversation_number is not None and (type(conversation_number) is not int or conversation_number < 1):
+        raise ValueError("Invalid conversation number")
     path = Path(db_path)
     if not path.is_file():
         return {"activities": [], "available": True}
@@ -175,22 +190,34 @@ def recent_activity(db_path: str | Path, limit: int = 5, *, only_components: boo
             db.execute("PRAGMA query_only=ON")
             start_types = _START_TYPES[2:] if only_components else _START_TYPES
             placeholders = ",".join("?" for _ in start_types)
+            scope = ("AND CASE WHEN json_valid(payload) THEN "
+                     "json_type(payload, '$.conversation_number') = 'integer' AND "
+                     "json_extract(payload, '$.conversation_number') = ? ELSE 0 END"
+                     if conversation_number is not None else "")
+            scope_args = (conversation_number,) if conversation_number is not None else ()
+            if conversation_number is not None and conversation_since is not None:
+                scope += " AND julianday(timestamp) >= julianday(?)"
+                scope_args += (conversation_since,)
             base = db.execute(
                 f"""SELECT sequence, timestamp, event_type, source, subject,
                            correlation_id, provider_id, capability_id, payload
                     FROM runtime_events
                     WHERE event_type IN ({placeholders})
+                    {scope}
                     AND NOT (
                         event_type = 'capability.before_invoke'
                         AND (
-                            subject LIKE 'runtime.%'
+                            (subject LIKE 'runtime.%' AND subject NOT IN (
+                                'runtime.run_process','runtime.run_powershell','runtime.execute_actions',
+                                'runtime.submit_task','runtime.cancel_task','runtime.task_result'
+                            ))
                             OR subject LIKE 'core.event_%'
                             OR subject LIKE 'core.hook_%'
                             OR subject LIKE 'core.gate_%'
                         )
                     )
                     ORDER BY sequence DESC LIMIT ?""",
-                (*start_types, limit),
+                (*start_types, *scope_args, limit),
             ).fetchall()
             if not base:
                 return {"activities": [], "available": True}
@@ -242,7 +269,7 @@ def recent_activity(db_path: str | Path, limit: int = 5, *, only_components: boo
                     "source": source,
                     "provider": row["provider_id"] if source == "capability" else None,
                     "capability": row["capability_id"] if source == "capability" else None,
-                    "program": program if source != "capability" else None,
+                    "program": program if source != "capability" or row["subject"] == "runtime.run_process" else None,
                     "conversation_number": conversation_number,
                     "started_at": row["timestamp"],
                     "finished_at": end["timestamp"] if end else None,

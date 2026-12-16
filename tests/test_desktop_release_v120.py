@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_desktop_release_version_consistent():
     desktop = ROOT / "desktop"
-    version = "1.3.0"
+    version = "1.4.0"
     assert json.loads((desktop / "package.json").read_text(encoding="utf-8"))["version"] == version
     lock = json.loads((desktop / "package-lock.json").read_text(encoding="utf-8"))
     assert lock["version"] == version
@@ -23,21 +23,24 @@ def test_desktop_release_version_consistent():
     assert re.search(rf'(?m)^name = "pla-desktop"\nversion = "{re.escape(version)}"$', cargo_lock)
 
 
-def test_release_docs_point_to_v120_and_preserve_signed_update_caveat():
-    tag = "desktop-v1.2.0"
-    installer = "PLA.Desktop_1.2.0_x64-setup.exe"
-    notes = ROOT / "docs/desktop-v1.2.0-release-notes.md"
+def test_release_docs_point_to_current_release_and_preserve_historical_signature_evidence():
+    tag = "desktop-v1.4.0"
+    installer = "PLA.Desktop_1.4.0_x64-setup.exe"
+    notes = ROOT / "docs/desktop-v1.4.0-release-notes.md"
     assert notes.is_file()
     for name in ("README.md", "README.zh-CN.md"):
         intro = "\n".join((ROOT / name).read_text(encoding="utf-8").splitlines()[:35])
         assert tag in intro
         assert installer in intro
         assert "SHA256SUMS.txt" in intro
-        assert "v1.2.0" in intro
+        assert "v1.4.0" in intro
+        assert "Authenticode" in intro
     content = notes.read_text(encoding="utf-8")
-    assert tag in content and installer in content
-    assert "source_dirty=false" in content
-    assert "updater_signature=true" in content
+    assert installer in content and "Authenticode" in content
+    historical = (ROOT / "docs/desktop-v1.2.0-release-notes.md").read_text(encoding="utf-8")
+    assert "desktop-v1.2.0" in historical and "PLA.Desktop_1.2.0_x64-setup.exe" in historical
+    assert "source_dirty=false" in historical
+    assert "updater_signature=true" in historical
 
 
 def test_office_inplace_upgrade_hook_and_backend_preservation():

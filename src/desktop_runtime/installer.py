@@ -7,12 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tomllib
 import zipfile
 import urllib.request
-from uuid import uuid4
 
 from desktop_runtime.components import ComponentProject, PROVIDER_ID
 from desktop_runtime.config import atomic_write
@@ -21,8 +19,8 @@ UV_SHA256 = '1e9d1e0a766024a212d165dc67db2d7f71831a5ff4bb60ab7e6863391871c1d5'
 UV_ARCHIVE_SHA256 = '7c38608c8a18ee137d748a1773053b07ec8f3a30fab49aebaa6f4e4efeceb019'
 UV_URL = 'https://releases.astral.sh/github/uv/releases/download/0.12.24/uv-x86_64-pc-windows-msvc.zip'
 PYTHON_VERSION = '3.11.9'
-SKILL_LIBRARY_WHEEL_NAME = 'chatgpt_skill_library-0.5.0-py3-none-any.whl'
-SKILL_LIBRARY_WHEEL_SHA256 = '869bd376af7c729172283017b36c694ad0fc128c5d54ffa7a897ce4b4d3f1eb0'
+SKILL_LIBRARY_WHEEL_NAME = 'chatgpt_skill_library-0.5.1-py3-none-any.whl'
+SKILL_LIBRARY_WHEEL_SHA256 = 'cbaaaeb1cf5146198a386990b7ec895e36abbd92b61a18f2dc0b5649d84333d1'
 
 
 def bundled_skill_package(resources):
@@ -38,15 +36,15 @@ def bundled_skill_package(resources):
 
 def validate_skill_package(raw):
     if not raw:
-        raise ValueError('Select the reviewed Skill Library v0.5.0 source or wheel')
+        raise ValueError('Select the reviewed Skill Library v0.5.1 source or wheel')
     path = Path(raw)
     if not path.is_absolute() or str(path).startswith(('\\\\', '//')):
         raise ValueError('Select an absolute local package path')
     path = path.resolve()
     if path.is_dir():
         metadata = tomllib.loads((path / 'pyproject.toml').read_text(encoding='utf-8'))['project']
-        if metadata.get('name') != 'chatgpt-skill-library' or metadata.get('version') != '0.5.0':
-            raise ValueError('Expected chatgpt-skill-library v0.5.0')
+        if metadata.get('name') != 'chatgpt-skill-library' or metadata.get('version') != '0.5.1':
+            raise ValueError('Expected chatgpt-skill-library v0.5.1')
         if not (path / 'src/skill_library/server.py').is_file():
             raise ValueError('Skill Library server source is missing')
     elif path.is_file() and path.suffix == '.whl':
@@ -56,8 +54,8 @@ def validate_skill_package(raw):
             if len(names) != 1:
                 raise ValueError('Invalid Skill Library wheel metadata')
             metadata = Parser().parsestr(archive.read(names[0]).decode())
-        if metadata.get('Name') != 'chatgpt-skill-library' or metadata.get('Version') != '0.5.0':
-            raise ValueError('Expected chatgpt-skill-library v0.5.0 wheel')
+        if metadata.get('Name') != 'chatgpt-skill-library' or metadata.get('Version') != '0.5.1':
+            raise ValueError('Expected chatgpt-skill-library v0.5.1 wheel')
     else:
         raise ValueError('Skill Library package was not found')
     return path
@@ -111,7 +109,14 @@ class ComponentInstaller:
             raise ValueError('A local package is accepted only for Skill Library')
         # Include the reviewed WPS and Enhancement engines in the Office plan.
         deps = [self.plan(name) for name in ('office-enhancement', 'wps-office')] if provider_id == 'office' else []
+        from provider.source_provider_setup import load_source_spec, reviewed_source_patches
+        source_spec = next((path for path in present if path.name.endswith('.source.json')), None)
+        patch_hashes = []
+        if source_spec is not None:
+            patch_hashes = reviewed_source_patches(
+                self.resources / 'provider-assets', provider_id, load_source_spec(source_spec))
         return {'provider_id': provider_id, 'python_version': PYTHON_VERSION,
+                'patch_hashes': patch_hashes,
                 'environment': str((self.resources if provider_id == 'browser' else self.project.root) / f'.provider_envs/{provider_id}'),
                 'bundled_component': provider_id == 'browser',
                 'specs': [{'name': path.name, 'content': path.read_text(encoding='utf-8'),
@@ -124,6 +129,150 @@ class ComponentInstaller:
                                    'archive_sha256': UV_ARCHIVE_SHA256, 'download_on_demand': True} if provider_id != 'browser' else None,
                 'installs_into_private_data': provider_id != 'browser', 'activates_provider': False,
                  'source': 'bundled' if present[0].is_relative_to(self.resources) else 'user_custom'}
+
+    @staticmethod
+    def _compare_plans(current, installed, mismatches, unknown):
+        provider_id = current['provider_id']
+        if not isinstance(installed, dict):
+            mismatches.append(f'{provider_id}:receipt_missing')
+            return
+        for field in ('provider_id', 'python_version', 'source',
+                      'skill_package_sha256', 'skill_package_origin'):
+            if field not in installed:
+                if current.get(field) is not None:
+                    unknown.append(f'{provider_id}:{field}_unrecorded')
+            elif current.get(field) != installed.get(field):
+                mismatches.append(f'{provider_id}:{field}_changed')
+        # Exact raw bytes remain bound into the approval digest. A receipt's
+        # dependency meaning, however, must not drift just because CRLF became LF.
+        def normalized_specs(plan):
+            return {row['name']: row['content'].replace('\r\n', '\n')
+                    for row in plan['specs']}
+        if 'specs' not in installed:
+            unknown.append(f'{provider_id}:specs_unrecorded')
+        elif normalized_specs(current) != normalized_specs(installed):
+            mismatches.append(f'{provider_id}:specs_changed')
+        hashes = current.get('patch_hashes', [])
+        if hashes and 'patch_hashes' not in installed:
+            unknown.append(f'{provider_id}:patch_hashes_unrecorded')
+        elif hashes != installed.get('patch_hashes', []):
+            mismatches.append(f'{provider_id}:patch_content_changed')
+        previous = {item.get('provider_id'): item for item in installed.get('dependencies', [])
+                    if isinstance(item, dict)}
+        if set(previous) != {item['provider_id'] for item in current['dependencies']}:
+            mismatches.append(f'{provider_id}:dependencies_changed')
+        for dependency in current['dependencies']:
+            ComponentInstaller._compare_plans(dependency, previous.get(dependency['provider_id']),
+                                              mismatches, unknown)
+
+    def _read_receipt(self, provider_id):
+        path = self.project.root / 'receipts' / f'{provider_id}.json'
+        if not path.is_file():
+            return None
+        if path.is_symlink() or not path.resolve().is_relative_to(self.project.root):
+            raise ValueError('Invalid component receipt path')
+        result = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(result, dict) or result.get('status') != 'installed':
+            raise ValueError('Invalid component installation receipt')
+        return result
+
+    def _check_installed_sources(self, plan, receipt, mismatches, unknown):
+        provider_id = plan['provider_id']
+        source_spec = next((row for row in plan['specs']
+                            if row['name'].endswith('.source.json')), None)
+        if source_spec is not None:
+            from provider.source_provider_setup import _safe_relative
+            root = _safe_relative(self.project.root / '.provider_sources', provider_id,
+                                  'provider cache')
+            root.relative_to(self.project.root.resolve())
+            expected_entry = json.loads(source_spec['content'])
+            entry = _safe_relative(_safe_relative(root, expected_entry.get('package_subdir', '.'),
+                                                 'package_subdir'),
+                                   expected_entry['entrypoint'], 'entrypoint')
+            if not entry.is_file():
+                mismatches.append(f'{provider_id}:entrypoint_missing')
+            records = receipt.get('source_integrity')
+            if not isinstance(records, list) or not records or len(records) > 2000:
+                unknown.append(f'{provider_id}:source_integrity_unrecorded')
+            else:
+                entry_relative = entry.relative_to(root).as_posix()
+                seen = set()
+                for record in records:
+                    relative, digest = record['path'], record['sha256']
+                    if relative in seen or (digest is not None and
+                            not re.fullmatch(r'[0-9a-f]{64}', digest)):
+                        raise ValueError('Invalid source integrity receipt')
+                    seen.add(relative)
+                    path = _safe_relative(root, relative, 'receipt source file')
+                    if digest is None:
+                        matches = not path.exists()
+                    else:
+                        matches = path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+                    if not matches:
+                        mismatches.append(f'{provider_id}:source_files_changed')
+                if entry_relative not in seen:
+                    mismatches.append(f'{provider_id}:entrypoint_missing')
+        for dependency in plan['dependencies']:
+            dependency_id = dependency['provider_id']
+            installed = self._read_receipt(dependency_id)
+            if installed is None:
+                mismatches.append(f'{dependency_id}:receipt_missing')
+                continue
+            self._compare_plans(dependency, installed, mismatches, unknown)
+            self._check_installed_sources(dependency, installed, mismatches, unknown)
+
+    def pending_source_recovery(self, provider_id):
+        """A marker is evidence of an unfinished swap, not an installed version."""
+        from provider.source_provider_setup import _source_promotion_journal
+        sources = self.project.root / '.provider_sources'
+        if not sources.resolve().is_relative_to(self.project.root.resolve()):
+            raise ValueError('Provider source cache escapes private data')
+        pending = []
+        for item in sorted(installation_conflict_ids(provider_id)):
+            if not PROVIDER_ID.fullmatch(item):
+                raise ValueError('Invalid provider ID')
+            journal = _source_promotion_journal(sources / item)
+            if journal.exists() or journal.is_symlink():
+                pending.append(item)
+        return pending
+
+    def pending_environment_recovery(self, provider_id):
+        from desktop_runtime.installation_transaction import pending_transactions
+        return pending_transactions(self.project.root, installation_conflict_ids(provider_id))
+
+    def receipt_status(self, provider_id):
+        """Read-only installation evidence; independent of MCP connection state."""
+        if not isinstance(provider_id, str) or not PROVIDER_ID.fullmatch(provider_id):
+            return {'state': 'unverified', 'update_required': False, 'reasons': ['invalid_provider_id']}
+        if provider_id == 'browser':
+            return {'state': 'bundled', 'update_required': False, 'reasons': []}
+        try:
+            groups = self.pending_environment_recovery(provider_id)
+            if groups:
+                return {'state': 'update_required', 'update_required': True,
+                        'reasons': [f'{item}:environment_recovery_pending' for item in groups]}
+            pending = self.pending_source_recovery(provider_id)
+            if pending:
+                return {'state': 'update_required', 'update_required': True,
+                        'reasons': [f'{item}:source_recovery_pending' for item in pending]}
+            receipt = self._read_receipt(provider_id)
+            if receipt is None:
+                return {'state': 'not_recorded', 'update_required': False, 'reasons': []}
+            mismatches, unknown = [], []
+            plan = self.plan(provider_id)
+            if provider_id == 'skill-library' and receipt.get('skill_package_origin') == 'local':
+                # Do not repeatedly read a user-selected source tree in status polling.
+                for field in ('skill_package_sha256', 'skill_package_origin'):
+                    plan[field] = receipt.get(field)
+                unknown.append(f'{provider_id}:local_package_not_rehashed')
+            self._compare_plans(plan, receipt, mismatches, unknown)
+            self._check_installed_sources(plan, receipt, mismatches, unknown)
+            state = 'update_required' if mismatches else 'unverified' if unknown else 'current'
+            return {'state': state, 'update_required': bool(mismatches),
+                    'reasons': sorted(set(mismatches + unknown))}
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+            return {'state': 'unverified', 'update_required': False,
+                    'reasons': ['receipt_or_reviewed_assets_unreadable']}
 
     def ensure_uv(self):
         if not self.uv.resolve().is_relative_to(self.project.root):
@@ -155,14 +304,15 @@ class ComponentInstaller:
 
     def run(self, command):
         print('STEP ' + command[1], flush=True)
-        subprocess.run(command, cwd=self.project.root, env=self.env, check=True,
-                       timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        from desktop_runtime.installer_process_guard import run_install_command
+        run_install_command(command, cwd=self.project.root, env=self.env, check=True,
+                            timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
     def _install_skill_library(self, plan, python_spec):
-        """Install into a fresh environment and preserve the previous one on failure.
+        """Install at the final path under the environment+receipt transaction.
 
-        Only the managed environment is swapped; Skill sources, caches and
-        permissions are stored separately and are never touched.
+        Skill sources, caches and permissions are outside the reviewed
+        environment inventory. No Windows venv is executed after relocation.
         """
         if python_spec is None:
             raise ValueError('Missing reviewed Skill Library dependency specification')
@@ -172,67 +322,68 @@ class ComponentInstaller:
                 r'[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[A-Za-z0-9_.+-]+', row)
                 for row in lines):
             raise ValueError('Invalid reviewed Skill Library dependency specification')
+        target = Path(plan['environment'])
+        expected = self.project.root / '.provider_envs/skill-library'
+        if target != expected or target.resolve() != expected or target.exists() or target.is_symlink():
+            raise ValueError('Skill Library requires a clean final managed environment path')
         self.ensure_uv()
-        target = Path(plan['environment']).resolve()
-        if not target.is_relative_to(self.project.root) or target.name != 'skill-library':
-            raise ValueError('Skill Library environment escapes managed component data')
-        if target.exists() and not target.is_dir():
-            raise ValueError('Existing Skill Library environment is not a directory')
         target.parent.mkdir(parents=True, exist_ok=True)
-        stage = target.with_name('.skill-library-stage-' + uuid4().hex)
-        backup = target.with_name('.skill-library-previous-' + uuid4().hex)
-        if stage.exists() or backup.exists():
-            raise ValueError('Unexpected Skill Library installation staging path')
-        stage_python = stage / 'Scripts/python.exe'
+        python = target / 'Scripts/python.exe'
         smoke = ('from importlib.metadata import version; '
                  'from skill_library.server import mcp; '
-                 'assert version("chatgpt-skill-library") == "0.5.0"; '
+                 'assert version("chatgpt-skill-library") == "0.5.1"; '
                  'assert mcp.name == "Skill Library"')
-        old_moved = False
-        new_moved = False
-        try:
-            self.run([str(self.uv), 'venv', '--no-config', '--no-project',
-                      '--python', PYTHON_VERSION, '--managed-python', str(stage)])
-            self.run([str(self.uv), 'pip', 'install', '--no-config',
-                      '--only-binary', ':all:', '--python', str(stage_python),
-                      '--index-url', 'https://pypi.org/simple', '-r', str(python_spec)])
-            self.run([str(self.uv), 'pip', 'install', '--no-config',
-                      '--python', str(stage_python), '--no-deps',
-                      plan['skill_package']])
-            self.run([str(stage_python), '-I', '-c', smoke])
-            if target.exists():
-                os.replace(target, backup)
-                old_moved = True
-            try:
-                os.replace(stage, target)
-                new_moved = True
-                # A Windows venv may behave differently after directory promotion.
-                self.run([str(target / 'Scripts/python.exe'), '-I', '-c', smoke])
-            except BaseException:
-                if new_moved:
-                    os.replace(target, stage)
-                if old_moved:
-                    os.replace(backup, target)
-                    old_moved = False
-                raise
-        finally:
-            if stage.is_dir():
-                shutil.rmtree(stage, ignore_errors=True)
-        if old_moved:
-            # Cleanup failure cannot invalidate a working promoted environment;
-            # leave the private backup for supervised recovery.
-            try:
-                shutil.rmtree(backup)
-            except OSError:
-                pass
+        self.run([str(self.uv), 'venv', '--no-config', '--no-project',
+                  '--python', PYTHON_VERSION, '--managed-python', str(target)])
+        if not python.is_file():
+            raise RuntimeError('Skill Library installer did not create the reviewed Python executable')
+        self.run([str(self.uv), 'pip', 'install', '--no-config',
+                  '--only-binary', ':all:', '--python', str(python),
+                  '--index-url', 'https://pypi.org/simple', '-r', str(python_spec)])
+        self.run([str(self.uv), 'pip', 'install', '--no-config',
+                  '--python', str(python), '--no-deps', plan['skill_package']])
+        self.run([str(python), '-I', '-c', smoke])
 
-    def install(self, provider_id, skill_package=None):
+    def install(self, provider_id, skill_package=None, *, expected_plan=None):
+        from desktop_runtime.installation_transaction import (
+            InstallationTransaction, recover_transaction, reviewed_artifacts)
         plan = self.plan(provider_id, skill_package)
+        if expected_plan is not None and plan != expected_plan:
+            raise ValueError('Installation plan changed after review')
+        groups = self.pending_environment_recovery(provider_id)
+        if len(groups) > 1:
+            raise RuntimeError('Overlapping installation recovery journals; supervised repair required')
+        for owner in groups:
+            recover_transaction(self.project.root, owner)
         self.project.stage(int(os.environ.get('PLA_BROWSER_PORT', '18931')))
-        if provider_id == 'office':
-            # Legacy provider IDs are now internal-only dependency installers.
-            for backend in ('office-enhancement', 'wps-office'):
-                self.install(backend)
+        if self.plan(provider_id, skill_package) != plan:
+            raise ValueError('Installation plan changed during staging')
+        # Office is a single group. Standard Python/npm installs use the same
+        # transaction with one provider; WPS source-only installations retain
+        # their finer-grained receipt transaction from P22.
+        transactional = provider_id == 'office' or (
+            provider_id != 'browser' and
+            any(kind == 'environment' for kind, _ in reviewed_artifacts(plan)))
+        if transactional:
+            with InstallationTransaction(self.project.root, plan) as transaction:
+                for dependency in plan['dependencies']:
+                    if self.plan(dependency['provider_id']) != dependency:
+                        raise ValueError('Office dependency changed after review')
+                    self._install_reviewed(dependency)
+                receipt = self._install_reviewed(plan)
+                if self.plan(provider_id, skill_package) != plan:
+                    raise ValueError('Installation plan changed before group commit')
+                for member in [*plan['dependencies'], plan]:
+                    installed = self._read_receipt(member['provider_id'])
+                    if installed is None or any(installed.get(k) != v for k, v in member.items()):
+                        raise RuntimeError('Installation receipt does not match reviewed group plan')
+                transaction.commit()
+                return receipt
+        return self._install_reviewed(plan)
+
+    def _install_reviewed(self, plan):
+        provider_id = plan['provider_id']
+        receipt = {**plan, 'status': 'installed', 'activated': False}
         from desktop_runtime.custom_packages import get_spec_paths
         reviewed_specs = {path.name: path for path in get_spec_paths(self.project, provider_id)}
         python_spec = reviewed_specs.get(f'{provider_id}.txt')
@@ -268,7 +419,7 @@ class ComponentInstaller:
             if plan['skill_package']:
                 self.run([str(self.uv), 'pip', 'install', '--no-config', '--python', str(python),
                           '--no-deps', plan['skill_package']])
-                self.run([str(python), '-I', '-c', 'from importlib.metadata import version; from skill_library.server import mcp; assert version("chatgpt-skill-library") == "0.5.0"; assert mcp.name == "Skill Library"'])
+                self.run([str(python), '-I', '-c', 'from importlib.metadata import version; from skill_library.server import mcp; assert version("chatgpt-skill-library") == "0.5.1"; assert mcp.name == "Skill Library"'])
         if node_spec is not None:
             lines = [line.strip() for line in node_spec.read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')]
             if not lines or any(not re.fullmatch(r'(?:@[a-z0-9_.-]+/)?[a-z0-9_.-]+@[0-9][A-Za-z0-9_.+-]*', line) for line in lines):
@@ -291,15 +442,22 @@ class ComponentInstaller:
             npm_cli = self.resources / 'node-runtime/node_modules/npm/bin/npm-cli.js'
             if not node.is_file() or not npm_cli.is_file():
                 raise ValueError('Bundled Node/npm CLI is missing; repair the Desktop installer')
+            def receipt_payload(result):
+                if result.get('source_integrity') is not None:
+                    receipt['source_integrity'] = result['source_integrity']
+                return json.dumps(receipt, indent=2).encode()
+
             prior = os.environ.copy()
             try:
                 os.environ.clear(); os.environ.update(self.env)
                 setup_git_npm_source(
                     self.project.root, provider_id, source_spec,
-                    timeout_seconds=600, managed_node=node, managed_npm_cli=npm_cli)
+                    timeout_seconds=600, managed_node=node, managed_npm_cli=npm_cli,
+                    expected_patches=plan['patch_hashes'],
+                    receipt_factory=receipt_payload, receipt_writer=atomic_write)
             finally:
                 os.environ.clear(); os.environ.update(prior)
-        receipt = {**plan, 'status': 'installed', 'activated': False}
+            return receipt
         atomic_write(self.project.root / f'receipts/{provider_id}.json', json.dumps(receipt, indent=2).encode())
         return receipt
 
@@ -308,6 +466,15 @@ CORE_BUNDLE_IDS = (
     'computer', 'markitdown', 'office',
     'pdf', 'software-migration', 'windows-management',
 )
+
+
+def installation_conflict_ids(provider_id):
+    """An Office child backend must not be replaced while its parent is active."""
+    selected = set(CORE_BUNDLE_IDS if provider_id == 'starter-pack' else (provider_id,))
+    office_family = {'office', 'office-enhancement', 'wps-office'}
+    if selected & office_family:
+        selected.update(office_family)
+    return selected
 
 
 def core_bundle_plan(installer):
@@ -327,18 +494,27 @@ def main():
     parser.add_argument('--bundle', action='store_true')
     parser.add_argument('--skill-package')
     parser.add_argument('--expected-plan-sha256')
+    parser.add_argument('--installer-handoff')
     args = parser.parse_args()
     if args.bundle == bool(args.provider_id) or (args.bundle and args.skill_package):
         parser.error('Select one provider ID or the reviewed starter bundle')
-    installer = ComponentInstaller(args.data_dir, args.resources)
-    plan = core_bundle_plan(installer) if args.bundle else installer.plan(args.provider_id, args.skill_package)
-    if args.expected_plan_sha256 and hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest() != args.expected_plan_sha256:
-        raise ValueError('Installation plan or package changed after review')
-    if args.bundle:
-        for provider_id in CORE_BUNDLE_IDS:
-            print('BUNDLE ' + provider_id, flush=True)
-            installer.install(provider_id)
-        print(json.dumps({'bundle': 'starter-pack', 'status': 'installed', 'providers': CORE_BUNDLE_IDS,
-                          'activated': False, 'requires_explicit_enable': True}), flush=True)
-    else:
-        print(json.dumps(installer.install(args.provider_id, args.skill_package)), flush=True)
+    from desktop_runtime.component_lock import component_worker
+    from desktop_runtime.installer_process_guard import installer_process_lifetime
+    with component_worker(args.data_dir, args.installer_handoff), installer_process_lifetime(args.data_dir):
+        installer = ComponentInstaller(args.data_dir, args.resources)
+        plan = core_bundle_plan(installer) if args.bundle else installer.plan(args.provider_id, args.skill_package)
+        if args.expected_plan_sha256 and hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest() != args.expected_plan_sha256:
+            raise ValueError('Installation plan or package changed after review')
+        from desktop_runtime.installation_transaction import cleanup_completed_workspaces
+        removed = cleanup_completed_workspaces(installer.project.root)
+        if removed:
+            print(f'STEP Cleaned {removed} finalized installation workspaces', flush=True)
+        if args.bundle:
+            for item in plan['plans']:
+                provider_id = item['provider_id']
+                print('BUNDLE ' + provider_id, flush=True)
+                installer.install(provider_id, expected_plan=item)
+            print(json.dumps({'bundle': 'starter-pack', 'status': 'installed', 'providers': CORE_BUNDLE_IDS,
+                              'activated': False, 'requires_explicit_enable': True}), flush=True)
+        else:
+            print(json.dumps(installer.install(args.provider_id, args.skill_package, expected_plan=plan)), flush=True)

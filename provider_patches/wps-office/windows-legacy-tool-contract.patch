@@ -1,0 +1,224 @@
+diff --git a/wps-office-mcp/src/client/office-target.ts b/wps-office-mcp/src/client/office-target.ts
+--- a/wps-office-mcp/src/client/office-target.ts
++++ b/wps-office-mcp/src/client/office-target.ts
+@@ -14,8 +14,66 @@
+   'wps_ppt_open_presentation', 'wps_ppt_create_presentation', 'wps_ppt_get_open_presentations',
+ ]);
+ 
++// Exact bridge actions from the reviewed WPS action inventory. Keep this map
++// aligned with the pinned source/action audit when adding new typed tools.
++const rawActions: Record<string, Set<string>> = {
++  excel: new Set(["getActiveWorkbook", "addConditionalFormat", "addDataValidation", "addExcelComment", "autoFilter", "autoSum", "cleanData", "clearRange", "closeWorkbook", "copyRange", "copySheet", "createChart", "createNamedRange", "createPivotTable", "createSheet", "createWorkbook", "deleteCellComment", "deleteColumns", "deleteRows", "deleteSheet", "diagnoseFormula", "evaluateFormula", "exportChartAsImage", "exportRangeAsImage", "fillSeries", "findReplaceExcel", "freezePanes", "getCellComments", "getCellInfo", "getCellValue", "getContext", "getFormula", "getOpenWorkbooks", "getRangeData", "getSelection", "getSheetList", "groupRows", "hideColumns", "hideRows", "insertColumns", "insertExcelImage", "insertRows", "lockCells", "mergeCells", "moveSheet", "openWorkbook", "pasteRange", "protectSheet", "protectWorkbook", "removeDuplicates", "renameSheet", "setArrayFormula", "setBorder", "setCellFormat", "setCellStyle", "setCellValue", "setColumnWidth", "setFormula", "setHyperlink", "setNumberFormat", "setPrintArea", "setRangeData", "setRowHeight", "setZoom", "showColumns", "showRows", "sortRange", "subtotal", "switchSheet", "switchWorkbook", "textToColumns", "transpose", "unmergeCells", "unprotectSheet", "updateChart", "updatePivotTable"]),
++  ppt: new Set(["getActivePresentation", "addAnimation", "addAnimationPreset", "addEmphasisAnimation", "addMasterElement", "addPageIndicator", "addPptHyperlink", "addShape", "addSlide", "addTextBox", "addTitleDecoration", "alignShapes", "applyColorScheme", "applyTransitionToAll", "autoBeautifySlide", "autoLayout", "beautifyAllSlides", "beautifySlide", "closePresentation", "create3DText", "createDonutChart", "createFlowChart", "createGauge", "createGrid", "createKpiCards", "createMiniCharts", "createOrgChart", "createPresentation", "createProgressBar", "createStyledTable", "createTimeline", "deletePptImage", "deleteShape", "deleteSlide", "deleteTextBox", "distributeShapes", "duplicateShape", "duplicateSlide", "exportSlideAsImage", "findPptText", "getAnimations", "getOpenPresentations", "getPptTableCell", "getShapes", "getSlideCount", "getSlideInfo", "getSlideMaster", "getSlideNotes", "getSlideTitle", "getTextBoxes", "groupShapes", "insertPptChart", "insertPptImage", "insertPptTable", "insertSlidesFromFile", "moveSlide", "openPresentation", "removeAnimation", "removePptHyperlink", "removeSlideTransition", "replacePptImage", "replacePptText", "set3DDepth", "set3DMaterial", "set3DRotation", "setAnimationOrder", "setBackgroundColor", "setBackgroundGradient", "setBackgroundImage", "setFontColor", "setImageStyle", "setMasterBackground", "setPptChartData", "setPptChartStyle", "setPptDateTime", "setPptFooter", "setPptTableCell", "setPptTableCellStyle", "setPptTableRowStyle", "setPptTableStyle", "setShapeBorder", "setShapeFill", "setShapeGradient", "setShapePosition", "setShapeShadow", "setShapeStyle", "setShapeText", "setShapeTransparency", "setShapeZOrder", "setSlideBackground", "setSlideContent", "setSlideLayout", "setSlideNotes", "setSlideNumber", "setSlideSize", "setSlideSubtitle", "setSlideTheme", "setSlideTitle", "setSlideTransition", "setTextBoxStyle", "setTextBoxText", "smartDistribute", "startSlideShow", "switchPresentation", "switchSlide", "unifyFont"]),
++  shared: new Set(["convertFormat", "convertToPDF", "getAppInfo", "getSelectedText", "ping", "save", "saveAs", "setSelectedText", "wireCheck"]),
++  word: new Set(["addComment", "applyStyle", "enableTrackChanges", "findInDocument", "findReplace", "generateTOC", "getActiveDocument", "getDocumentParagraphs", "getDocumentText", "getOpenDocuments", "getTrackChangesStatus", "insertBookmark", "insertFooter", "insertHeader", "insertImage", "insertPageBreak", "insertSectionBreak", "insertTable", "insertText", "openDocument", "replaceBookmarkContent", "replaceRange", "setFont", "setLineSpacing", "setPageSetup", "setParagraph", "setTextColor", "smartFillField", "switchDocument"]),
++};
++const noRawTarget = new Set([
++  'ping', 'wireCheck', 'getActiveWorkbook', 'getActiveDocument', 'getActivePresentation',
++  'openWorkbook', 'createWorkbook', 'getOpenWorkbooks',
++  'openDocument', 'createDocument', 'getOpenDocuments',
++  'openPresentation', 'createPresentation', 'getOpenPresentations',
++]);
++
++const legacyApps: Record<string, string> = { et: 'excel', wps: 'word', wpp: 'ppt' };
++export function rawWindowsRequest(args: Record<string, unknown>) {
++  const app = typeof args.appType === 'string' && Object.prototype.hasOwnProperty.call(legacyApps, args.appType)
++    ? legacyApps[args.appType] : undefined;
++  if (!app) throw new Error('Windows raw method requires explicit appType: wps, et or wpp');
++  if (typeof args.method !== 'string' || !args.method) throw new Error('Raw method is required');
++  let method = args.method;
++  if (app === 'excel' && method === 'findReplace') method = 'findReplaceExcel';
++  if (app === 'excel' && method === 'addComment') method = 'addExcelComment';
++  if (app === 'ppt' && method === 'insertImage') method = 'insertPptImage';
++  if (!rawActions[app].has(method) && !rawActions.shared.has(method)) {
++    throw new Error('Raw action is not reviewed for this application; use a dedicated WPS tool');
++  }
++  if (args.params !== undefined && (typeof args.params !== 'object' || !args.params || Array.isArray(args.params))) {
++    throw new Error('Raw params must be an object');
++  }
++  const params = { ...(args.params as Record<string, unknown> | undefined) };
++  if (params.appType !== undefined && params.appType !== app && params.appType !== args.appType) {
++    throw new Error('Conflicting raw appType');
++  }
++  const selector = args.targetDocument ?? params.targetDocument;
++  if (args.targetDocument !== undefined && params.targetDocument !== undefined && args.targetDocument !== params.targetDocument) {
++    throw new Error('Conflicting raw targetDocument');
++  }
++  if (selector !== undefined && (typeof selector !== 'string' || !selector.trim())) {
++    throw new Error('targetDocument must be a non-empty exact document name or full path');
++  }
++  if (!noRawTarget.has(method) && selector === undefined) {
++    throw new Error('Raw document actions require explicit targetDocument; use a dedicated WPS tool');
++  }
++  params.appType = app;
++  if (selector !== undefined) params.targetDocument = selector;
++  return { method, app, selector: selector as string | undefined, params };
++}
++
++const legacyTargets = new Set([
++  'wps_get_active_workbook', 'wps_get_active_document', 'wps_get_active_presentation',
++  'wps_get_cell_value', 'wps_set_cell_value', 'wps_insert_text', 'wps_execute_method',
++]);
++const legacyCache = new Set([
++  'wps_cache_data', 'wps_get_cached_data', 'wps_list_cache', 'wps_clear_cache',
++]);
++
+ function targetable(name: string): boolean {
+-  return !noTarget.has(name) && /^wps_(excel|word|ppt|common|convert)_/.test(name);
++  return legacyTargets.has(name) || (!noTarget.has(name) && /^wps_(excel|word|ppt|common|convert)_/.test(name));
+ }
+ 
+ function shared(name: string): boolean {
+@@ -24,8 +82,31 @@
+ 
+ // At publication time add one optional selector without modifying every upstream handler.
+ export function officeTargetDefinition(definition: ToolDefinition): ToolDefinition {
+-  if (!windows || !targetable(definition.name)) return definition;
++  if (!windows) return definition;
++  if (definition.name === 'wps_check_connection') {
++    return { ...definition, description: 'Windows bridge ping only. Does not verify that any WPS desktop application/document is open.' };
++  }
++  if (legacyCache.has(definition.name)) {
++    const properties = { ...definition.inputSchema.properties,
++      cache_id: { type: 'string' as const, description: 'Opaque PLA runtime transfer cache token. Use the value returned by wps_cache_data. Never share it. Expires after 30 minutes or runtime restart.' },
++    };
++    const required = [...(definition.inputSchema.required || [])];
++    if (definition.name !== 'wps_cache_data') required.push('cache_id');
++    return { ...definition,
++      description: 'PLA runtime scoped temporary transfer cache. First wps_cache_data without cache_id creates an isolated namespace; subsequent calls require its token. No global cache access. ' + definition.description,
++      inputSchema: { ...definition.inputSchema, required, properties },
++    };
++  }
++  if (!targetable(definition.name)) return definition;
+   const properties = { ...definition.inputSchema.properties };
++  if (definition.name === 'wps_insert_text') {
++    properties.position = { type: 'string', enum: ['cursor','start','end'], description: 'Windows insertion location (default cursor); numeric offsets are unsupported.' };
++  }
++  if (['wps_get_cell_value','wps_set_cell_value'].includes(definition.name)) {
++    properties.sheet = { type: 'string', description: 'Exact worksheet name; Windows legacy cell calls do not accept numeric indexes.' };
++  }
++  const required = [...(definition.inputSchema.required || [])];
++  if (definition.name === 'wps_execute_method') required.push('appType');
+   properties.targetDocument = {
+     type: 'string',
+     description: 'Windows: exact open document name or full path; full path preferred. Required if several documents of the app are open. Never falls back to another document. For cursor/window actions, the target must have a unique suitable window.',
+@@ -39,19 +120,35 @@
+   return {
+     ...definition,
+     description: definition.description + '\nWindows multi-document use: carry targetDocument on each call. No process-wide target lock.',
+-    inputSchema: { ...definition.inputSchema, properties },
++    inputSchema: { ...definition.inputSchema, properties, required },
+   };
+ }
+ 
+ export async function withOfficeTarget(
+   name: string, args: Record<string, unknown>, handler: () => Promise<ToolCallResult>,
+ ): Promise<ToolCallResult> {
+-  if (!windows || !targetable(name)) return handler();
+-  const selector = args.targetDocument;
++  if (!windows) return handler();
++  if (legacyCache.has(name)) throw new Error('Use the PLA runtime scoped transfer cache; direct legacy process-local cache is disabled on Windows');
++  if (!targetable(name)) return handler();
++  const raw = name === 'wps_execute_method' ? rawWindowsRequest(args) : undefined;
++  const selector = raw ? raw.selector : args.targetDocument;
++  if (['wps_get_cell_value','wps_set_cell_value'].includes(name)) {
++    if (typeof args.sheet !== 'string' || !args.sheet.trim() ||
++        !Number.isInteger(args.row) || (args.row as number) < 1 ||
++        !Number.isInteger(args.col) || (args.col as number) < 1) {
++      throw new Error('Windows legacy cell calls require an exact worksheet name and positive integer row/col');
++    }
++    if (name === 'wps_set_cell_value' && typeof args.value !== 'string') {
++      throw new Error('Legacy cell value must be a string; use a typed WPS operation for other values');
++    }
++  }
++  if (name === 'wps_insert_text' && args.position !== undefined && !['cursor','start','end'].includes(args.position as string)) {
++    throw new Error('Windows position must be cursor, start or end');
++  }
+   if (selector !== undefined && (typeof selector !== 'string' || selector.trim() === '')) {
+     throw new Error('targetDocument must be a non-empty exact document name or full path');
+   }
+-  const appType = shared(name) ? args.appType : undefined;
++  const appType = raw ? raw.app : shared(name) ? args.appType : undefined;
+   if (appType !== undefined && (typeof appType !== 'string' || !['excel','word','ppt'].includes(appType))) {
+     throw new Error('appType must be excel, word or ppt');
+   }
+diff --git a/wps-office-mcp/src/server/mcp-server.ts b/wps-office-mcp/src/server/mcp-server.ts
+--- a/wps-office-mcp/src/server/mcp-server.ts
++++ b/wps-office-mcp/src/server/mcp-server.ts
+@@ -18,6 +18,7 @@
+ 
+ import { toolRegistry, ToolRegistry } from './tool-registry';
+ import { wpsClient } from '../client/wps-client';
++import { rawWindowsRequest } from '../client/office-target';
+ import { ToolCallResult, ToolCategory } from '../types/tools';
+ import { allTools } from '../tools';
+ import { createChildLogger } from '../utils/logger';
+@@ -181,6 +182,7 @@
+               text: JSON.stringify({
+                 connected,
+                 status,
++                ...(process.platform === 'win32' ? { bridgeReachable: connected, officeConnectionVerified: false, note: 'Bridge ping only; use an active-document discovery tool to verify a WPS application.' } : {}),
+               }),
+             },
+           ],
+@@ -241,7 +243,12 @@
+       async (args) => {
+         const text = args.text as string;
+         const position = args.position as number | undefined;
+-
++        if (process.platform === 'win32') {
++          if (typeof text !== 'string' || !text.trim()) throw new Error('Non-empty text is required');
++          const response = await wpsClient.invokeAction('insertText', { text, position: args.position });
++          return { id: '', success: response.success, content: [{ type: 'text',
++            text: JSON.stringify({ ...response, readback_verified: false }) }] };
++        }
+         const success = await wpsClient.insertText(text, position);
+ 
+         return {
+@@ -316,6 +323,13 @@
+         const row = args.row as number;
+         const col = args.col as number;
+ 
++        if (process.platform === 'win32') {
++          const response = await wpsClient.invokeAction<{ value: unknown }>('getCellValue', { sheet, row, col });
++          if (!response.data || !Object.prototype.hasOwnProperty.call(response.data, 'value')) {
++            throw new Error('Bridge cell response is missing value');
++          }
++          return { id: '', success: response.success, content: [{ type: 'text', text: JSON.stringify(response.data) }] };
++        }
+         const value = await wpsClient.getCellValue(sheet, row, col);
+ 
+         return {
+@@ -366,6 +380,17 @@
+         const col = args.col as number;
+         const value = args.value;
+ 
++        if (process.platform === 'win32') {
++          const response = await wpsClient.invokeAction<{ value: unknown }>('setCellValue', { sheet, row, col, value });
++          if (!response.data || !Object.prototype.hasOwnProperty.call(response.data, 'value')) {
++            throw new Error('Cell write was attempted but bridge readback is missing; inspect before retry');
++          }
++          const exact = response.data.value === value;
++          return { id: '', success: response.success && exact, content: [{ type: 'text',
++            text: JSON.stringify({ ...response, requested_value: value, readback_verified: exact,
++              ...(exact ? {} : { success: false, status: 'indeterminate', retry_safe: false,
++                error: 'Cell changed or coerced the requested value; inspect the observed value before retrying' }) }) }] };
++        }
+         const success = await wpsClient.setCellValue(sheet, row, col, value);
+ 
+         return {
+@@ -441,11 +466,9 @@
+         const params = args.params as Record<string, unknown> | undefined;
+         const appType = args.appType as string | undefined;
+ 
+-        const response = await wpsClient.executeMethod(
+-          method,
+-          params,
+-          appType as any
+-        );
++        const response = process.platform === 'win32'
++          ? await (() => { const raw = rawWindowsRequest(args); return wpsClient.invokeAction(raw.method, raw.params); })()
++          : await wpsClient.executeMethod(method, params, appType as any);
+ 
+         return {
+           id: '',

@@ -53,6 +53,7 @@ def test_runner_cancel_execution_stops_owned_child_tree(tmp_path, monkeypatch):
                 "-c",
                 (
                     "from pathlib import Path; import time; "
+                    "print('before-cancel',flush=True); "
                     "Path('started.txt').write_text('started'); "
                     "time.sleep(30); Path('done.txt').write_text('done')"
                 ),
@@ -67,6 +68,7 @@ def test_runner_cancel_execution_stops_owned_child_tree(tmp_path, monkeypatch):
         assert cancelled["status"] == "cancellation_requested"
         terminal = _wait_terminal_result(request_id)
         assert terminal["status"] == "cancelled"
+        assert terminal["stdout"]["content"] == "before-cancel\n"
         assert not done_marker.exists()
     finally:
         runner_runtime.stop_execution_runner()
@@ -93,6 +95,7 @@ def test_task_cancel_forwards_exact_production_request_id(tmp_path, monkeypatch)
                         "-c",
                         (
                             "from pathlib import Path; import time; "
+                            "print('task-before-cancel',flush=True); "
                             "Path('task-started.txt').write_text('started'); "
                             "time.sleep(30); Path('task-done.txt').write_text('done')"
                         ),
@@ -113,6 +116,9 @@ def test_task_cancel_forwards_exact_production_request_id(tmp_path, monkeypatch)
             assert time.monotonic() < deadline
             record = store.get(task_id, cursor=0, wait_seconds=1)
         assert record["status"] == "cancelled", record
+        # Cursor reads expose progress only; the terminal payload is fetched
+        # separately without a cursor.
+        assert store.get(task_id)["result"]["result"]["stdout"] == "task-before-cancel\n"
         assert not done_marker.exists()
         forwarded = [
             event for event in record["events"]

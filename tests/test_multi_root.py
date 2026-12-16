@@ -375,7 +375,8 @@ def test_git_is_not_newly_enabled_for_pla_root(roots):
     assert result["status"] == "blocked"
     assert result["reason"] == "specialized_capability_required"
     assert result["routing_mode"] == "specialized_enforced"
-    assert result["suggested_capabilities"][0]["name"] == "git_status"
+    assert result["suggested_capabilities"][0]["name"] == "core.git_status"
+    assert result["suggested_capabilities"][0]["surface"] == "capability"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell policy")
@@ -439,3 +440,23 @@ def test_internal_tool_root_schema_is_dynamic_not_hardcoded(roots):
     assert root_schemas
     assert all(schema["type"] == "string" for schema in root_schemas)
     assert all("enum" not in schema for schema in root_schemas)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows extended-length drive path")
+def test_internal_extended_drive_root_keeps_relative_paths_and_policy(roots, monkeypatch, tmp_path):
+    workspace, pla = roots
+    extended = Path("\\\\?\\" + str(pla))
+    monkeypatch.setattr(local_tools, "PLA_ROOT", extended.resolve())
+    (pla / "sample.txt").write_text("hello", encoding="utf-8")
+    record = local_tools.read_text("sample.txt", root="pla")
+    assert record["path"] == "sample.txt"
+    assert "hello" in record["content"]
+    assert local_tools._relative_path(local_tools.safe_path(".", root="pla"), "pla") == "."
+    for user_path in (str(extended / "sample.txt"), r"\\server\share\file.txt",
+                      r"\\?\UNC\server\share\file.txt", r"\\.\PhysicalDrive0"):
+        with pytest.raises(ValueError, match="UNC"):
+            local_tools.safe_path(user_path, root="pla")
+    with pytest.raises(ValueError, match="outside root"):
+        local_tools._relative_path(Path("\\\\?\\" + str(tmp_path / "outside.txt")), "pla")
+    with pytest.raises(ValueError, match="Protected path"):
+        local_tools._relative_path(extended / ".env", "pla")

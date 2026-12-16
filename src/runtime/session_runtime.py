@@ -13,8 +13,10 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 from threading import Condition, Lock, RLock, Thread
 import time
@@ -25,6 +27,7 @@ from execution.execution_backend import runner_metadata, spawn_session_backend
 from execution.execution_runtime import ExecutionPermissionEnvelope
 from execution.command_semantics import classify_command
 from execution.execution_program_policy import SESSION_ALLOWED_PROGRAMS
+from execution.shell_interpreters import SHELLS, build_interactive_launch, resolve_interpreter, terminate_wsl_process_group
 from runtime.runtime_context import current_trace, terminate_owned_process_tree
 
 
@@ -37,6 +40,7 @@ MAX_INPUT_CHARACTERS = 65_536
 MAX_INPUT_BYTES = 65_536
 MAX_WAIT_SECONDS = 60
 OUTPUT_CHUNK_CHARACTERS = 4_096
+MAX_REVIEWED_HOST_SHELL_LIFETIME_SECONDS = 900
 
 _CONFIRMED_SESSION_WRITE_SUGGESTION = {
     "name": "runtime.confirmed_session_write",
@@ -44,6 +48,7 @@ _CONFIRMED_SESSION_WRITE_SUGGESTION = {
     "purpose": "Write to an interactive code session behind explicit INVOKE confirmation.",
 }
 _INTERACTIVE_CODE_ACTIONS = {"repl", "interactive", "module.code"}
+_WSL_PGID_RE = re.compile(r"__PLA_WSL_PGID__(\d+)")
 
 
 def _now() -> str:
@@ -86,10 +91,24 @@ class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
     ]
 
 
+class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("TotalUserTime", ctypes.c_longlong),
+        ("TotalKernelTime", ctypes.c_longlong),
+        ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+        ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+        ("TotalPageFaultCount", wintypes.DWORD),
+        ("TotalProcesses", wintypes.DWORD),
+        ("ActiveProcesses", wintypes.DWORD),
+        ("TotalTerminatedProcesses", wintypes.DWORD),
+    ]
+
+
 class _WindowsKillOnCloseJob:
     """Own a Job Object that kills its member tree when the last handle closes."""
 
     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 
     def __init__(self) -> None:
@@ -111,6 +130,13 @@ class _WindowsKillOnCloseJob:
             wintypes.HANDLE,
         ]
         kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateJobObject.restype = wintypes.BOOL
+        kernel32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.QueryInformationJobObject.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -136,6 +162,8 @@ class _WindowsKillOnCloseJob:
         self._kernel32 = kernel32
         self._handle = handle
         self._closed = False
+        self._verified = False
+        self._cleanup_error = None
 
     def assign(self, process: subprocess.Popen) -> None:
         if self._closed:
@@ -155,6 +183,50 @@ class _WindowsKillOnCloseJob:
         if handle:
             self._kernel32.CloseHandle(handle)
 
+    def terminate_and_verify(self, *, timeout: float = 5.0) -> bool:
+        """Terminate every Job member and verify the kernel reports zero active members.
+
+        Closing a kill-on-close Job is the final fallback, but a successful
+        CloseHandle alone is not evidence that all descendants have exited.
+        A Job without breakaway permission contains the full Windows child tree.
+        """
+        if self._verified:
+            return True
+        if self._closed or not self._handle:
+            return False
+
+        def active_processes() -> int:
+            info = _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+            returned = wintypes.DWORD()
+            if not self._kernel32.QueryInformationJobObject(
+                self._handle, self.JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+                ctypes.byref(info), ctypes.sizeof(info), ctypes.byref(returned),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return int(info.ActiveProcesses)
+
+        try:
+            if not self._kernel32.TerminateJobObject(self._handle, 1):
+                # An already-empty Job can still be considered clean; any
+                # non-empty Job must fail closed if explicit termination fails.
+                if active_processes() != 0:
+                    raise ctypes.WinError(ctypes.get_last_error())
+            deadline = time.monotonic() + max(0.1, min(float(timeout), 15.0))
+            while True:
+                if active_processes() == 0:
+                    self._verified = True
+                    break
+                if time.monotonic() >= deadline:
+                    self._cleanup_error = "Job Object still contains active processes after termination timeout"
+                    break
+                time.sleep(0.025)
+        except Exception as exc:
+            self._cleanup_error = f"{type(exc).__name__}: {exc}"
+        finally:
+            # KILL_ON_JOB_CLOSE remains enabled even if verification failed.
+            self.close()
+        return self._verified
+
 
 @dataclass
 class _Session:
@@ -164,6 +236,7 @@ class _Session:
     job: _WindowsKillOnCloseJob
     permissions: ExecutionPermissionEnvelope
     command_name: str
+    conversation_number: int | None = None
     origin_trace: dict[str, Any] = field(default_factory=dict)
     runner: dict[str, object] = field(default_factory=dict)
     terminal_mode: str = "pipe"
@@ -181,6 +254,17 @@ class _Session:
     exit_event_emitted: bool = False
     stdin_closed: bool = False
     operation_seq: int = 0
+    session_kind: str = "process"
+    host_shell_request_id: str | None = None
+    host_shell_interpreter: str | None = None
+    host_shell_distribution: str | None = None
+    host_shell_executable: str | None = None
+    host_shell_receipt_path: str | None = None
+    host_shell_process_group: int | None = None
+    host_shell_marker_buffer: str = ""
+    host_shell_cleanup_verified: bool | None = None
+    host_shell_audit_failed: bool = False
+    expires_at: str | None = None
     lock: RLock = field(default_factory=RLock)
     interaction_lock: Lock = field(default_factory=Lock)
     condition: Condition = field(init=False)
@@ -204,14 +288,17 @@ class InteractiveSessionStore:
         self.max_sessions = max_sessions
         self._lock = RLock()
         self._sessions: dict[str, _Session] = {}
+        self._pending_opens = 0
+        self._pending_host_shell_opens = 0
 
     def _get(self, session_id: str) -> _Session:
+        from runtime.ownership import current_execution_owner, owner_matches, require_execution_owner
         if not isinstance(session_id, str) or not session_id:
             raise ValueError("session_id must be a non-empty string")
         with self._lock:
             session = self._sessions.get(session_id)
-        if session is None:
-            raise ValueError(f"Unknown process session: {session_id}")
+        if session is None or not owner_matches(session.conversation_number, current_execution_owner()):
+            raise PermissionError("Process session unavailable")
         return session
 
     def _prune_terminal(self) -> None:
@@ -221,7 +308,7 @@ class InteractiveSessionStore:
             if item.status in {"exited", "closed", "failed"}
         ]
         terminal.sort(key=lambda item: item.created_at)
-        while len(self._sessions) >= self.max_sessions and terminal:
+        while len(self._sessions) + self._pending_opens >= self.max_sessions and terminal:
             victim = terminal.pop(0)
             self._sessions.pop(victim.session_id, None)
 
@@ -292,6 +379,15 @@ class InteractiveSessionStore:
                 }
             )
             session.condition.notify_all()
+        if session.session_kind == "reviewed_host_shell" and session.host_shell_receipt_path:
+            try:
+                from execution.host_shell_session import append_audit_event
+                append_audit_event(session.host_shell_receipt_path, "process_exit", {
+                    "session_id": session.session_id, "returncode": returncode,
+                    "shell": session.host_shell_interpreter,
+                })
+            except Exception:
+                session.host_shell_audit_failed = True
 
     def _reader(self, session: _Session, pipe, stream: str) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -303,15 +399,16 @@ class InteractiveSessionStore:
                     pending += decoder.decode(b"", final=True)
                     break
                 pending += decoder.decode(block, final=False)
-                while "\n" in pending:
+                if session.session_kind == "reviewed_host_shell" and session.host_shell_interpreter == "wsl":
+                    self._capture_wsl_process_group(session, pending)
+                    pending = _WSL_PGID_RE.sub("", pending)
+                # Flush partial lines too: prompts often have no newline and
+                # otherwise deadlock an interactive caller waiting for output.
+                # Bound each output event even for a very long single line.
+                while pending:
                     newline = pending.find("\n") + 1
-                    chunk, pending = pending[:newline], pending[newline:]
-                    self._append_output(session, stream, chunk)
-                while len(pending) >= OUTPUT_CHUNK_CHARACTERS:
-                    chunk, pending = (
-                        pending[:OUTPUT_CHUNK_CHARACTERS],
-                        pending[OUTPUT_CHUNK_CHARACTERS:],
-                    )
+                    end = min(newline or len(pending), OUTPUT_CHUNK_CHARACTERS)
+                    chunk, pending = pending[:end], pending[end:]
                     self._append_output(session, stream, chunk)
         except Exception as exc:
             self._append_event(
@@ -331,19 +428,58 @@ class InteractiveSessionStore:
             except Exception:
                 pass
 
+    @staticmethod
+    def _capture_wsl_process_group(session: _Session, content: str) -> None:
+        with session.condition:
+            if session.host_shell_process_group is not None:
+                return
+            combined = (session.host_shell_marker_buffer + content)[-512:]
+            match = _WSL_PGID_RE.search(combined)
+            if match:
+                value = int(match.group(1))
+                if value > 1:
+                    session.host_shell_process_group = value
+                    session.host_shell_marker_buffer = ""
+                    session.condition.notify_all()
+                    return
+            session.host_shell_marker_buffer = combined[-64:]
+
     def _watch(self, session: _Session) -> None:
         try:
             returncode = session.process.wait()
+            if session.session_kind == "reviewed_host_shell":
+                # Do not publish an exited state until the Host Shell process
+                # tree (including a WSL Linux process group) has been checked.
+                self._terminate_host_shell_process_group(session)
             self._record_exit(session, returncode)
         finally:
-            # Closing the Job handle also reaps any descendants intentionally left
-            # behind by the direct child. PLA sessions never detach process trees.
+            # A Host Shell Job is explicitly terminated and verified before the
+            # exit event is published. Close remains the kill-on-close fallback.
             session.job.close()
             close_terminal = getattr(session.process, "close_terminal", None)
             if callable(close_terminal):
                 close_terminal()
 
     def _open_resolved(
+        self,
+        **kwargs,
+    ) -> dict[str, Any]:
+        # Reserve a slot before releasing the lock for potentially slow spawn.
+        # Concurrent requests cannot both pass the capacity check.
+        with self._lock:
+            self._prune_terminal()
+            if len(self._sessions) + self._pending_opens >= self.max_sessions:
+                raise RuntimeError(
+                    f"At most {self.max_sessions} active process sessions are allowed"
+                )
+            self._pending_opens += 1
+        try:
+            return self._open_reserved(**kwargs)
+        finally:
+            with self._lock:
+                self._pending_opens -= 1
+
+    def _open_reserved(
         self,
         *,
         command: tuple[str, ...],
@@ -353,14 +489,42 @@ class InteractiveSessionStore:
         terminal_mode: str,
         columns: int,
         rows: int,
+        conversation_number: int | None = None,
+        session_kind: str = "process",
+        host_shell_request_id: str | None = None,
+        host_shell_interpreter: str | None = None,
+        host_shell_distribution: str | None = None,
+        host_shell_executable: str | None = None,
+        host_shell_receipt_path: str | None = None,
+        lifetime_seconds: int | None = None,
     ) -> dict[str, Any]:
-        with self._lock:
-            self._prune_terminal()
-            if len(self._sessions) >= self.max_sessions:
-                raise RuntimeError(
-                    f"At most {self.max_sessions} active process sessions are allowed"
-                )
-
+        from runtime.ownership import require_execution_owner, valid_owner
+        owner = require_execution_owner() if conversation_number is None else conversation_number
+        if not valid_owner(owner):
+            raise PermissionError("A valid execution owner is required for this session")
+        if session_kind not in {"process", "reviewed_host_shell"}:
+            raise ValueError("Unsupported process session kind")
+        if session_kind == "reviewed_host_shell":
+            if (not isinstance(host_shell_request_id, str) or
+                    len(host_shell_request_id) != 32 or
+                    any(ch not in "0123456789abcdef" for ch in host_shell_request_id) or
+                    host_shell_interpreter not in SHELLS or
+                    not isinstance(host_shell_executable, str) or not host_shell_executable or
+                    (host_shell_receipt_path is not None and
+                     (not isinstance(host_shell_receipt_path, str) or not host_shell_receipt_path)) or
+                    type(lifetime_seconds) is not int or
+                    not 1 <= lifetime_seconds <= MAX_REVIEWED_HOST_SHELL_LIFETIME_SECONDS):
+                raise ValueError("Invalid reviewed host shell session metadata")
+            if host_shell_interpreter == "wsl":
+                if not isinstance(host_shell_distribution, str) or not host_shell_distribution:
+                    raise ValueError("A WSL session requires a registered distribution")
+            elif host_shell_distribution is not None:
+                raise ValueError("Only WSL sessions may specify a distribution")
+        elif any(value is not None for value in (
+            host_shell_request_id, host_shell_interpreter, host_shell_distribution,
+            host_shell_executable, host_shell_receipt_path, lifetime_seconds,
+        )):
+            raise ValueError("Host shell metadata is not valid for an ordinary process session")
         runner = runner_metadata()
         process = spawn_session_backend(
             command,
@@ -392,11 +556,20 @@ class InteractiveSessionStore:
             job=job,
             permissions=permissions,
             command_name=Path(command[0]).name,
+            conversation_number=owner,
             origin_trace=current_trace(),
             runner=runner,
             terminal_mode=terminal_mode,
             columns=columns if terminal_mode == "conpty" else None,
             rows=rows if terminal_mode == "conpty" else None,
+            session_kind=session_kind,
+            host_shell_request_id=host_shell_request_id,
+            host_shell_interpreter=host_shell_interpreter,
+            host_shell_distribution=host_shell_distribution,
+            host_shell_executable=host_shell_executable,
+            host_shell_receipt_path=host_shell_receipt_path,
+            expires_at=(datetime.fromtimestamp(time.time() + lifetime_seconds, timezone.utc).isoformat()
+                        if lifetime_seconds is not None else None),
         )
         with self._lock:
             self._sessions[session.session_id] = session
@@ -411,12 +584,33 @@ class InteractiveSessionStore:
                 daemon=True,
                 name=f"pla-session-{session.session_id[:8]}-{stream}",
             ).start()
+        if session.session_kind == "reviewed_host_shell" and session.host_shell_receipt_path:
+            try:
+                from execution.host_shell_session import append_audit_event
+                append_audit_event(session.host_shell_receipt_path, "runtime_session_started", {
+                    "session_id": session.session_id, "execution_id": session.execution_id,
+                    "shell": session.host_shell_interpreter,
+                    "distribution": session.host_shell_distribution,
+                    "interpreter_path": session.host_shell_executable,
+                    "expires_at": session.expires_at,
+                })
+            except Exception as exc:
+                session.host_shell_audit_failed = True
+                self._close_owned(session)
+                raise RuntimeError("Host Shell session could not record its durable start audit") from exc
         Thread(
             target=self._watch,
             args=(session,),
             daemon=True,
             name=f"pla-session-{session.session_id[:8]}-watch",
         ).start()
+        if lifetime_seconds is not None:
+            Thread(
+                target=self._expire_after,
+                args=(session, lifetime_seconds),
+                daemon=True,
+                name=f"pla-session-{session.session_id[:8]}-expiry",
+            ).start()
 
         return {
             "session_id": session.session_id,
@@ -432,9 +626,40 @@ class InteractiveSessionStore:
             "rows": session.rows,
             "stdin_closed": session.stdin_closed,
             "operation_seq": session.operation_seq,
+            "session_kind": session.session_kind,
+            "shell": session.host_shell_interpreter,
+            "distribution": session.host_shell_distribution,
+            "interpreter_path": session.host_shell_executable,
+            "returncode": session.returncode,
+            "audit_complete": not session.host_shell_audit_failed,
+            "expires_at": session.expires_at,
             "origin_trace": dict(session.origin_trace),
             "runner": dict(session.runner),
         }
+
+    def _expire_after(self, session: _Session, lifetime_seconds: int) -> None:
+        deadline = time.monotonic() + lifetime_seconds
+        with session.condition:
+            while session.status == "running":
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                session.condition.wait(remaining)
+            if session.status != "running":
+                return
+        self._append_event(
+            session,
+            "session_expired",
+            {"reason": "maximum_lifetime_reached", "expires_at": session.expires_at},
+        )
+        try:
+            self._close_owned(session)
+        except Exception as exc:
+            self._append_event(
+                session,
+                "runtime_error",
+                {"error_type": type(exc).__name__, "message": "Host shell expiry cleanup failed"},
+            )
 
     def open(
         self,
@@ -513,20 +738,230 @@ class InteractiveSessionStore:
             rows=rows,
         )
 
+    def open_reviewed_host_shell(
+        self,
+        *,
+        request_id: str,
+        shell: str,
+        target: Path,
+        root: str,
+        cwd_relative: str,
+        conversation_number: int,
+        distribution: str | None = None,
+        expected_executable: str | None = None,
+        receipt_path: str | None = None,
+    ) -> dict[str, Any]:
+        """Start one discovered Host Shell interpreter after a private Desktop review.
+
+        This method is intentionally not exposed as an MCP capability. The
+        caller must be the Desktop review path and must supply the owner captured
+        when the proposal was created. Ordinary process-session allowlists remain
+        unchanged.
+        """
+        if os.environ.get("PLA_DESKTOP_RUNTIME") != "1":
+            raise RuntimeError("Reviewed host shell sessions require PLA Desktop")
+        if os.name != "nt":
+            raise RuntimeError("Reviewed host shell sessions require Windows")
+        from runtime.ownership import valid_owner
+        if not valid_owner(conversation_number):
+            raise PermissionError("A valid proposal owner is required")
+        if not isinstance(request_id, str) or len(request_id) != 32 or any(
+            ch not in "0123456789abcdef" for ch in request_id
+        ):
+            raise ValueError("Invalid host shell request ID")
+        if shell not in SHELLS:
+            raise ValueError(f"Choose one of: {', '.join(SHELLS)}")
+        if (not isinstance(root, str) or not root or len(root) > 128 or root.casefold() == "pla" or
+                any(ord(ch) < 32 for ch in root)):
+            raise ValueError("Host shell sessions require a non-private authorized root")
+        if not isinstance(cwd_relative, str) or not cwd_relative or len(cwd_relative) > 1024 or any(
+            ord(ch) < 32 for ch in cwd_relative
+        ):
+            raise ValueError("A normalized authorized working directory is required")
+        relative_cwd = Path(cwd_relative)
+        if relative_cwd.is_absolute() or relative_cwd.drive or ".." in relative_cwd.parts:
+            raise ValueError("Host shell working directory must remain relative to its approved root")
+        target = Path(target).resolve(strict=True)
+        if not target.is_dir():
+            raise ValueError("Host shell working directory is unavailable")
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            raise RuntimeError("Host shell sessions are disabled in elevated Desktop")
+        launch = build_interactive_launch(shell, target, distribution=distribution)
+        executable = launch.interpreter.executable
+        if executable is None:
+            raise RuntimeError(f"{shell} interpreter was not resolved")
+        if expected_executable is not None and str(executable) != expected_executable:
+            raise RuntimeError("Selected Shell interpreter changed after Desktop review")
+        permissions = ExecutionPermissionEnvelope(
+            selected_root=root,
+            cwd=cwd_relative,
+            route="interactive_conpty_session",
+            program_policy="fixed_system_program",
+            confirmation_required=True,
+            confirmation_supplied=True,
+            semantic_domain=shell,
+            semantic_action="interactive_shell",
+            semantic_risk_level="destructive",
+            semantic_effect_class="arbitrary_code",
+            network_intent="possible",
+            semantic_confidence="high",
+            execution_policy_id="desktop_reviewed_host_shell",
+            execution_policy_version="1",
+        )
+        with self._lock:
+            active = [
+                item for item in self._sessions.values()
+                if item.session_kind == "reviewed_host_shell" and item.status == "running"
+            ]
+            if active or self._pending_host_shell_opens:
+                raise RuntimeError("Only one reviewed host shell session may be active")
+            self._pending_host_shell_opens += 1
+        try:
+            opened = self._open_resolved(
+                command=launch.argv,
+                cwd=launch.cwd,
+                env=launch.env,
+                permissions=permissions,
+                terminal_mode="conpty",
+                columns=120,
+                rows=30,
+                conversation_number=conversation_number,
+                session_kind="reviewed_host_shell",
+                host_shell_request_id=request_id,
+                host_shell_interpreter=shell,
+                host_shell_distribution=launch.interpreter.distribution,
+                host_shell_executable=str(executable),
+                host_shell_receipt_path=receipt_path,
+                lifetime_seconds=MAX_REVIEWED_HOST_SHELL_LIFETIME_SECONDS,
+            )
+            result = self._sessions[opened["session_id"]]
+            if shell == "wsl":
+                deadline = time.monotonic() + 12
+                with result.condition:
+                    while result.host_shell_process_group is None and result.status == "running":
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        result.condition.wait(remaining)
+                if result.host_shell_process_group is None:
+                    self._close_owned(result)
+                    raise RuntimeError("WSL Shell started without a verifiable Linux process-group handshake; the Windows launcher was closed, but Linux cleanup could not be verified")
+                return {**self._session_open_result(result), "shell": shell, "distribution": launch.interpreter.distribution,
+                        "interpreter_path": str(executable), "process_group_id": result.host_shell_process_group}
+            return {
+                **opened,
+                "shell": shell,
+                "distribution": launch.interpreter.distribution,
+                "interpreter_path": str(executable),
+            }
+        finally:
+            with self._lock:
+                self._pending_host_shell_opens -= 1
+
     @staticmethod
-    def _record_interaction(session: _Session, action: str) -> int:
+    def _session_open_result(session: _Session) -> dict[str, Any]:
+        return {
+            "session_id": session.session_id,
+            "execution_id": session.execution_id,
+            "status": session.status,
+            "terminal_mode": session.terminal_mode,
+            "command_name": session.command_name,
+            "created_at": session.created_at,
+            "next_cursor": 0,
+            "permissions": session.permissions.to_dict(),
+            "job_containment": "kill_on_close",
+            "columns": session.columns,
+            "rows": session.rows,
+            "stdin_closed": session.stdin_closed,
+            "operation_seq": session.operation_seq,
+            "session_kind": session.session_kind,
+            "expires_at": session.expires_at,
+            "shell": session.host_shell_interpreter,
+            "distribution": session.host_shell_distribution,
+            "interpreter_path": session.host_shell_executable,
+            "audit_complete": not session.host_shell_audit_failed,
+            "origin_trace": dict(session.origin_trace),
+            "runner": dict(session.runner),
+        }
+
+    def find_reviewed_host_shell(self, request_id: str, conversation_number: int) -> dict[str, Any] | None:
+        from runtime.ownership import owner_matches
+        with self._lock:
+            session = next((
+                item for item in self._sessions.values()
+                if item.session_kind == "reviewed_host_shell" and item.host_shell_request_id == request_id
+            ), None)
+        if session is None or not owner_matches(session.conversation_number, conversation_number):
+            return None
+        return {
+            "session_id": session.session_id,
+            "status": session.status,
+            "expires_at": session.expires_at,
+            "created_at": session.created_at,
+            "command_name": session.command_name,
+            "returncode": session.returncode,
+            "shell": session.host_shell_interpreter,
+            "distribution": session.host_shell_distribution,
+            "interpreter_path": session.host_shell_executable,
+            "process_group_id": session.host_shell_process_group,
+            "cleanup_verified": session.host_shell_cleanup_verified,
+            "audit_complete": not session.host_shell_audit_failed,
+        }
+
+    def list_reviewed_host_shells(self) -> list[dict[str, Any]]:
+        with self._lock:
+            sessions = [item for item in self._sessions.values() if item.session_kind == "reviewed_host_shell"]
+        return [{
+            "session_id": item.session_id,
+            "request_id": item.host_shell_request_id,
+            "status": item.status,
+            "created_at": item.created_at,
+            "expires_at": item.expires_at,
+            "command_name": item.command_name,
+            "shell": item.host_shell_interpreter,
+            "distribution": item.host_shell_distribution,
+            "interpreter_path": item.host_shell_executable,
+            "returncode": item.returncode,
+            "cleanup_verified": item.host_shell_cleanup_verified,
+            "audit_complete": not item.host_shell_audit_failed,
+            "root": item.permissions.selected_root,
+            "cwd": item.permissions.cwd,
+        } for item in sorted(sessions, key=lambda item: item.created_at)]
+
+    def desktop_terminate_reviewed_host_shell(self, session_id: str) -> dict[str, Any]:
+        with self._lock:
+            session = self._sessions.get(session_id)
+        if session is None or session.session_kind != "reviewed_host_shell":
+            raise ValueError("Reviewed host shell session is unavailable")
+        return self._close_owned(session)
+
+    @staticmethod
+    def _record_interaction(session: _Session, action: str, payload: bytes | None = None) -> int:
         with session.lock:
             session.operation_seq += 1
             operation_seq = session.operation_seq
+        data = {
+            "operation_seq": operation_seq,
+            "action": action,
+            "trace": current_trace(),
+        }
+        if payload is not None and session.session_kind == "reviewed_host_shell":
+            # Record verifiable input evidence without persisting command text or secrets.
+            data.update({"input_bytes": len(payload), "input_sha256": hashlib.sha256(payload).hexdigest()})
         InteractiveSessionStore._append_event(
             session,
             "interaction",
-            {
-                "operation_seq": operation_seq,
-                "action": action,
-                "trace": current_trace(),
-            },
+            data,
         )
+        if session.session_kind == "reviewed_host_shell" and session.host_shell_receipt_path:
+            try:
+                from execution.host_shell_session import append_audit_event
+                append_audit_event(session.host_shell_receipt_path, "session_interaction", data)
+            except Exception as exc:
+                session.host_shell_audit_failed = True
+                if action not in {"close", "terminate", "close_stdin", "resize"}:
+                    raise RuntimeError("Durable Host Shell audit write failed; command input was not sent") from exc
         return operation_seq
 
     @staticmethod
@@ -542,6 +977,17 @@ class InteractiveSessionStore:
                 "network_intent": "none",
                 "confidence": "high",
                 "reason": "terminal interrupt control input",
+            }
+        if session.session_kind == "reviewed_host_shell":
+            return {
+                "policy_id": "desktop_reviewed_host_shell_input",
+                "policy_version": "1",
+                "requires_confirmation": False,
+                "risk_level": "destructive",
+                "effect_class": "arbitrary_code",
+                "network_intent": "possible",
+                "confidence": "high",
+                "reason": "this time-limited host shell was explicitly approved in PLA Desktop",
             }
         interactive_code = (
             permissions.semantic_domain == "python"
@@ -602,6 +1048,7 @@ class InteractiveSessionStore:
             operation_seq = self._record_interaction(
                 session,
                 "write_confirmed" if confirmed else "write",
+                payload,
             )
             with session.lock:
                 if session.status != "running" or session.process.poll() is not None:
@@ -790,6 +1237,7 @@ class InteractiveSessionStore:
                 if session.status == "closed":
                     raise RuntimeError("Process session is closed")
                 already_exited = session.process.poll() is not None
+            cleanup_verified = self._terminate_host_shell_process_group(session)
             if not already_exited:
                 session.job.close()
                 if session.process.poll() is None:
@@ -812,6 +1260,8 @@ class InteractiveSessionStore:
             "returncode": session.returncode,
             "operation_seq": operation_seq,
             "terminal_mode": session.terminal_mode,
+            "cleanup_verified": cleanup_verified,
+            "audit_complete": not session.host_shell_audit_failed,
         }
 
     @staticmethod
@@ -859,6 +1309,7 @@ class InteractiveSessionStore:
         cursor: int = 0,
         wait_seconds: float = 0,
         max_output_bytes: int = DEFAULT_READ_OUTPUT_BYTES,
+        complete_events: bool = False,
     ) -> dict[str, Any]:
         if type(cursor) is not int or cursor < 0:
             raise ValueError("cursor must be a non-negative integer")
@@ -878,6 +1329,10 @@ class InteractiveSessionStore:
             raise ValueError(
                 f"max_output_bytes must be between 0 and {MAX_READ_OUTPUT_BYTES}"
             )
+        if type(complete_events) is not bool:
+            raise ValueError("complete_events must be a boolean")
+        if complete_events and max_output_bytes < OUTPUT_CHUNK_CHARACTERS * 4:
+            raise ValueError("complete_events requires max_output_bytes >= 16384")
 
         session = self._get(session_id)
         deadline = time.monotonic() + wait_seconds
@@ -899,6 +1354,18 @@ class InteractiveSessionStore:
                     break
                 session.condition.wait(remaining)
 
+            if complete_events:
+                # Do not advance over an event whose bytes were not returned.
+                # Ring-buffer eviction is still reported separately.
+                remaining = max_output_bytes
+                count = 0
+                for event in events:
+                    size = len(event.get("data", {}).get("content", "").encode("utf-8")) if event["type"] == "output" else 0
+                    if size > remaining:
+                        break
+                    remaining -= size
+                    count += 1
+                events = events[:count]
             next_cursor = events[-1]["cursor"] if events else cursor
             has_more = any(
                 item["cursor"] > next_cursor
@@ -908,6 +1375,24 @@ class InteractiveSessionStore:
                 events,
                 max_output_bytes,
             )
+            if session.session_kind == "reviewed_host_shell" and session.host_shell_receipt_path:
+                output_bytes = "".join(
+                    event.get("data", {}).get("content", "")
+                    for event in budgeted_events if event.get("type") == "output"
+                ).encode("utf-8")
+                try:
+                    from execution.host_shell_session import append_audit_event
+                    append_audit_event(session.host_shell_receipt_path, "session_output_read", {
+                        "session_id": session.session_id,
+                        "cursor": cursor,
+                        "next_cursor": next_cursor,
+                        "output_bytes": len(output_bytes),
+                        "output_sha256": hashlib.sha256(output_bytes).hexdigest(),
+                        "event_count": len(budgeted_events),
+                    })
+                except Exception as exc:
+                    session.host_shell_audit_failed = True
+                    raise RuntimeError("Durable Host Shell output-read audit failed") from exc
             return {
                 "session_id": session_id,
                 "execution_id": session.execution_id,
@@ -928,13 +1413,25 @@ class InteractiveSessionStore:
                 "rows": session.rows,
                 "stdin_closed": session.stdin_closed,
                 "operation_seq": session.operation_seq,
+                "session_kind": session.session_kind,
+                "shell": session.host_shell_interpreter,
+                "distribution": session.host_shell_distribution,
+                "interpreter_path": session.host_shell_executable,
+                "returncode": session.returncode,
+                "cleanup_verified": session.host_shell_cleanup_verified,
+                "audit_complete": not session.host_shell_audit_failed,
+                "expires_at": session.expires_at,
                 "max_output_bytes": max_output_bytes,
+                "complete_events": complete_events,
                 **budget,
             }
 
     def close(self, session_id: str) -> dict[str, Any]:
         session = self._get(session_id)
+        return self._close_owned(session)
 
+    def _close_owned(self, session: _Session) -> dict[str, Any]:
+        session_id = session.session_id
         with session.interaction_lock:
             operation_seq = self._record_interaction(session, "close")
             with session.lock:
@@ -946,6 +1443,8 @@ class InteractiveSessionStore:
                         "returncode": session.returncode,
                         "operation_seq": operation_seq,
                         "terminal_mode": session.terminal_mode,
+                        "cleanup_verified": session.host_shell_cleanup_verified,
+                        "audit_complete": not session.host_shell_audit_failed,
                     }
                 session.status = "closed"
                 session.finished_at = session.finished_at or _now()
@@ -955,6 +1454,7 @@ class InteractiveSessionStore:
                 except Exception:
                     pass
                 session.stdin_closed = True
+                cleanup_verified = self._terminate_host_shell_process_group(session)
                 session.job.close()
 
             if session.process.poll() is None:
@@ -975,23 +1475,61 @@ class InteractiveSessionStore:
             "returncode": session.returncode,
             "operation_seq": operation_seq,
             "terminal_mode": session.terminal_mode,
+            "cleanup_verified": cleanup_verified,
+            "audit_complete": not session.host_shell_audit_failed,
         }
+
+    @staticmethod
+    def _terminate_host_shell_process_group(session: _Session) -> bool:
+        if session.session_kind != "reviewed_host_shell":
+            return True
+        if session.host_shell_cleanup_verified is True and not session.host_shell_audit_failed:
+            return True
+        shell_cleanup_verified = True
+        if session.host_shell_interpreter == "wsl":
+            try:
+                interpreter = resolve_interpreter("wsl", session.host_shell_distribution)
+                terminate_wsl_process_group(interpreter, session.host_shell_process_group)
+            except Exception as exc:
+                shell_cleanup_verified = False
+                InteractiveSessionStore._append_event(
+                    session,
+                    "cleanup_warning",
+                    {"status": "unverified", "error_type": type(exc).__name__,
+                     "message": "WSL Linux process-group cleanup could not be verified"},
+                )
+        job_cleanup_verified = session.job.terminate_and_verify()
+        session.host_shell_cleanup_verified = shell_cleanup_verified and job_cleanup_verified
+        if session.host_shell_receipt_path:
+            try:
+                from execution.host_shell_session import append_audit_event
+                append_audit_event(session.host_shell_receipt_path, "process_tree_cleanup", {
+                    "session_id": session.session_id,
+                    "shell": session.host_shell_interpreter,
+                    "process_group_id": session.host_shell_process_group,
+                    "shell_cleanup_verified": shell_cleanup_verified,
+                    "job_cleanup_verified": job_cleanup_verified,
+                    "cleanup_verified": session.host_shell_cleanup_verified,
+                })
+            except Exception:
+                session.host_shell_audit_failed = True
+        return session.host_shell_cleanup_verified is True
 
     def close_all(self) -> dict[str, int]:
         with self._lock:
-            session_ids = list(self._sessions)
+            sessions = list(self._sessions.values())
 
         closed = 0
         errors = 0
-        for session_id in session_ids:
+        for session in sessions:
             try:
-                result = self.close(session_id)
+                result = self._close_owned(session)
                 if result["status"] == "closed":
                     closed += 1
             except Exception:
                 errors += 1
         return {
-            "sessions_seen": len(session_ids),
+            "sessions_seen": len(sessions),
             "sessions_closed": closed,
             "errors": errors,
         }
@@ -1065,6 +1603,7 @@ def process_session_request(arguments: dict[str, Any]) -> dict[str, Any]:
                 "max_output_bytes",
                 DEFAULT_READ_OUTPUT_BYTES,
             ),
+            complete_events=arguments.get("complete_events", False),
         )
 
     if action == "resize":

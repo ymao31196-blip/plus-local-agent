@@ -32,7 +32,7 @@ def test_execute_actions_runs_two_successful_actions(tmp_path, monkeypatch):
         {"tool": "read_text", "arguments": {"path": "a.txt"}},
     ])
 
-    assert result["status"] == "completed"
+    assert result["status"] == "completed", result
     assert result["actions_requested"] == result["actions_executed"] == 2
     assert all(item["ok"] for item in result["results"])
     assert result["results"][1]["result"]["content"] == "1: hello"
@@ -98,7 +98,7 @@ def test_specialized_routing_block_is_error_in_unified_executor():
     assert result.ok is False
     assert result.error["type"] == "SpecializedCapabilityRequired"
     assert result.result["reason"] == "specialized_capability_required"
-    assert result.result["suggested_capabilities"][0]["name"] == "git_status"
+    assert result.result["suggested_capabilities"][0]["name"] == "core.git_status"
 
 
 def test_powershell_service_steering_is_error_in_unified_executor():
@@ -279,18 +279,20 @@ def test_fastmcp_action_schema_and_batch_call(tmp_path, monkeypatch):
     async def inspect_and_call():
         async with Client(mcp) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
-            result = await client.call_tool_mcp("execute_actions", {
-                "actions": [{
-                    "tool": "write_text",
-                    "arguments": {"path": "mcp.txt", "content": "mcp"},
-                }],
-            })
-            return tools["execute_actions"].input_schema, result.structured_content
+            assert "execute_actions" not in tools
+            schema = (await client.call_tool_mcp("capability_describe",
+                {"capability_id": "runtime.execute_actions"}, meta={"openai/session":"test_execution_runtime-owner"})).structured_content["input_schema"]
+            result = await client.call_tool_mcp("capability_invoke", {
+                "capability_id": "runtime.execute_actions", "arguments": {
+                    "actions": [{"tool": "write_text",
+                                 "arguments": {"path": "mcp.txt", "content": "mcp"}}],
+                }}, meta={"openai/session":"test_execution_runtime-owner"})
+            return schema, result.structured_content["data"]
 
     schema, result = asyncio.run(inspect_and_call())
     action_items = schema["properties"]["actions"]["items"]
     assert set(action_items["required"]) == {"tool", "arguments"}
-    assert result["status"] == "completed"
+    assert result["status"] == "completed", result
 
 
 def test_fastmcp_submit_and_task_result(tmp_path, monkeypatch):
@@ -298,15 +300,16 @@ def test_fastmcp_submit_and_task_result(tmp_path, monkeypatch):
 
     async def submit_and_wait():
         async with Client(mcp) as client:
-            submitted = (await client.call_tool_mcp("submit_task", {
-                "tool": "write_text",
-                "arguments": {"path": "async.txt", "content": "ok"},
-            })).structured_content
+            submitted = (await client.call_tool_mcp("capability_invoke", {
+                "capability_id": "runtime.submit_task", "arguments": {
+                    "tool": "write_text",
+                    "arguments": {"path": "async.txt", "content": "ok"},
+                }}, meta={"openai/session":"test_execution_runtime-owner"})).structured_content["data"]
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 record = (await client.call_tool_mcp("task_result", {
                     "task_id": submitted["task_id"],
-                })).structured_content
+                }, meta={"openai/session":"test_execution_runtime-owner"})).structured_content
                 if record["status"] in {"completed", "failed"}:
                     return submitted, record
                 await asyncio.sleep(0.01)

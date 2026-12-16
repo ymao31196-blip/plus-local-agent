@@ -15,6 +15,42 @@
     "invoke_timeout_seconds": 240
   },
   "tool_overrides": {
+    "wps_cache_data": {
+      "risk_level": "write_local",
+      "requires_confirmation": false,
+      "tags": [
+        "wps",
+        "office",
+        "runtime-transfer-cache"
+      ]
+    },
+    "wps_get_cached_data": {
+      "risk_level": "read",
+      "requires_confirmation": false,
+      "tags": [
+        "wps",
+        "office",
+        "runtime-transfer-cache"
+      ]
+    },
+    "wps_list_cache": {
+      "risk_level": "read",
+      "requires_confirmation": false,
+      "tags": [
+        "wps",
+        "office",
+        "runtime-transfer-cache"
+      ]
+    },
+    "wps_clear_cache": {
+      "risk_level": "write_local",
+      "requires_confirmation": false,
+      "tags": [
+        "wps",
+        "office",
+        "runtime-transfer-cache"
+      ]
+    },
     "wps_check_connection": {
       "title": "Check WPS Connection",
       "risk_level": "read",
@@ -412,7 +448,7 @@
     },
     "office_enhancement_status": {
       "title": "Office Enhancement Status",
-      "description": "Check the Office补强 runtime: artifact-tool, PyMuPDF, lxml, pywin32, Node.js and PowerPoint/WPS COM registration.",
+      "description": "Check the Office补强 runtime: artifact-tool, PyMuPDF, lxml, pywin32, Node.js and PowerPoint/WPS COM registration. Optionally inspect interrupted output batch records in recovery_directory under the selected approved root; never deletes or rewrites output files.",
       "risk_level": "read",
       "requires_confirmation": false,
       "tags": [
@@ -425,7 +461,7 @@
     },
     "artifact_build_overlay": {
       "title": "Build Editable PowerPoint Overlay",
-      "description": "Use the installed @oai/artifact-tool through a fixed structured adapter to build one editable PPTX overlay slide containing shapes, text, images and connectors. Does not execute caller-supplied JavaScript.",
+      "description": "Use the installed @oai/artifact-tool through a fixed structured adapter to build one editable PPTX overlay slide containing shapes, text, images and connectors. Does not execute caller-supplied JavaScript. Publishes PPTX and requested preview as a verified batch to new, nonexisting paths.",
       "risk_level": "write_local",
       "requires_confirmation": false,
       "tags": [
@@ -507,7 +543,7 @@
     },
     "pdf_extract_images": {
       "title": "Extract PDF Images",
-      "description": "Extract embedded raster images from selected PDF pages with PyMuPDF.",
+      "description": "Extract embedded raster images from selected PDF pages with PyMuPDF. Stages all outputs before publication; existing filenames are not overwritten. Limits: 1000 pages, 128 images, 64 MiB per image and 256 MiB total.",
       "risk_level": "write_local",
       "requires_confirmation": false,
       "tags": [

@@ -57,12 +57,11 @@ def test_streamable_http_endpoint_serves_tool_catalog():
         process.terminate()
         process.wait(timeout=10)
 
-    assert {
-        "diagnose_client",
-        "list_directory", "read_text", "extract_document_text", "write_text", "replace_text",
-        "search_text", "run_process", "run_powershell", "apply_patch",
-        "execute_actions", "submit_task", "task_result",
-    } <= set(names)
+    assert set(names) == {
+        "basic_tool_schemas", "capability_search", "component_expand", "capability_describe", "capability_invoke",
+        "provider_doctor", "export_artifact", "export_artifact_chunks",
+        "task_result", "cancel_task", "diagnose_client",
+    }
     assert {
         "probe_artifact_resource_link",
         "probe_sampling", "run_agent_task",

@@ -35,7 +35,7 @@ def test_source_managed_npm_uses_bundled_node_not_host_cmd(tmp_path, monkeypatch
     (source_root / ".git").mkdir(parents=True)
     package_root = source_root / "wps-office-mcp"
     (package_root / "dist").mkdir(parents=True)
-    (package_root / "dist/index.js").write_text("module.exports={};\n")
+    (package_root / "dist/index.js").write_text("// built fixture\n")
     (package_root / "package.json").write_text("{}\n")
     (package_root / "package-lock.json").write_text("{}\n")
     node = tmp_path / "bundled/node.exe"
@@ -52,6 +52,14 @@ def test_source_managed_npm_uses_bundled_node_not_host_cmd(tmp_path, monkeypatch
 
     def fake_run(argv, **kwargs):
         calls.append((argv, kwargs))
+        if argv[0] == git and argv[1] == 'clone':
+            stage = Path(argv[-1])
+            (stage / '.git').mkdir()
+            new_pkg = stage / 'wps-office-mcp'
+            (new_pkg / 'dist').mkdir(parents=True)
+            (new_pkg / 'dist/index.js').write_text("// built fixture\n")
+            (new_pkg / 'package.json').write_text("{}\n")
+            (new_pkg / 'package-lock.json').write_text("{}\n")
         if argv[-3:] == ["remote", "get-url", "origin"]:
             return SimpleNamespace(returncode=0, stdout="https://github.com/lc2panda/wps-skills.git\n", stderr="")
         if argv[-2:] == ["rev-parse", "HEAD"]:
@@ -101,10 +109,14 @@ def test_desktop_source_installer_passes_own_managed_binaries(tmp_path, monkeypa
     seen = []
     def fake_source(root, provider, spec, **kwargs):
         seen.append((root, provider, spec, kwargs))
-        return {"status": "installed"}
+        result = {"status": "installed"}
+        kwargs["receipt_writer"](root / "receipts" / (provider + ".json"),
+                                 kwargs["receipt_factory"](result))
+        return result
     monkeypatch.setattr(source, "setup_git_npm_source", fake_source)
     receipt = installer.install("wps-office")
     assert receipt["status"] == "installed"
+    assert (installer.project.root / "receipts/wps-office.json").is_file()
     assert len(seen) == 1
     assert seen[0][1] == "wps-office"
     assert seen[0][3]["managed_node"] == node

@@ -108,15 +108,14 @@ def test_second_provider_failure_preserves_existing_artifacts(tmp_path, monkeypa
             confirmation="INVOKE",
         )
         intermediate_id = first["artifacts"][0]["artifact_id"]
-        try:
-            await broker.invoke(
-                "provider_b.fail_after_read",
-                {"input_artifact": intermediate_id},
-                confirmation="INVOKE",
-            )
-        except ToolError as exc:
-            return intermediate_id, str(exc)
-        raise AssertionError("provider_b.fail_after_read should fail")
+        failure = await broker.invoke(
+            "provider_b.fail_after_read",
+            {"input_artifact": intermediate_id},
+            confirmation="INVOKE",
+        )
+        assert failure["is_error"] and failure["status"] == "failed"
+        assert failure["artifacts"] == []
+        return intermediate_id, str(failure["content"])
 
     intermediate_id, message = asyncio.run(scenario())
 

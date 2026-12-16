@@ -1,0 +1,765 @@
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -225,8 +225,23 @@
+     $r = [Convert]::ToInt32($hex.Substring(0, 2), 16)
+     $g = [Convert]::ToInt32($hex.Substring(2, 2), 16)
+     $b = [Convert]::ToInt32($hex.Substring(4, 2), 16)
+     return $r + ($g * 256) + ($b * 65536)
++}
++
++# Return validated relative range column from a sheet column letter or relative index.
++function Get-RangeColumnIndex($range, $column) {
++    if ($null -eq $column) { throw "Column is required" }
++    if ([string]$column -match '^[A-Za-z]+$') { $index = (Convert-ColumnLetterToNumber([string]$column)) - [int]$range.Column + 1 }
++    elseif ([string]$column -match '^[1-9][0-9]*$') { $index = [int]$column }
++    else { throw "Invalid column identifier" }
++    if ($index -lt 1 -or $index -gt $range.Columns.Count) { throw "Column lies outside the target range" }
++    return $index
++}
++
++function Get-PositiveInt($value, [string]$label) {
++    if ($null -eq $value -or [double]$value -lt 1 -or [math]::Floor([double]$value) -ne [double]$value -or [double]$value -gt [int]::MaxValue) { throw "$label must be a positive integer" }
++    return [int]$value
+ }
+ 
+ function Get-RangeFromAddress($workbook, [string]$address) {
+     if ($address -match "^(?<sheet>[^!]+)!(?<range>.+)$") {
+@@ -943,72 +958,40 @@
+     }
+ 
+     "setCellStyle" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if (-not $p.range -or [string]::IsNullOrWhiteSpace([string]$p.style)) { throw "Range and named style are required" }
+         $range = $sheet.Range($p.range)
+-        if ($p.fontSize) { $range.Font.Size = $p.fontSize }
+-        if ($null -ne $p.bold) { $range.Font.Bold = [bool]$p.bold }
+-        if ($null -ne $p.italic) { $range.Font.Italic = [bool]$p.italic }
+-        if ($p.fontName) { $range.Font.Name = $p.fontName }
+-        if ($p.backgroundColor) {
+-            $bg = Convert-HexColorToRgbInt([string]$p.backgroundColor)
+-            if ($null -ne $bg) { $range.Interior.Color = $bg }
+-        }
+-        if ($p.fontColor) {
+-            $fc = Convert-HexColorToRgbInt([string]$p.fontColor)
+-            if ($null -ne $fc) { $range.Font.Color = $fc }
+-        }
+-        if ($p.horizontalAlignment) {
+-            $hAlignMap = @{ left = -4131; center = -4108; right = -4152 }
+-            $hAlign = $hAlignMap[$p.horizontalAlignment]
+-            if ($null -ne $hAlign) { $range.HorizontalAlignment = $hAlign }
+-        }
+-        if ($p.verticalAlignment) {
+-            $vAlignMap = @{ top = -4160; center = -4108; bottom = -4107 }
+-            $vAlign = $vAlignMap[$p.verticalAlignment]
+-            if ($null -ne $vAlign) { $range.VerticalAlignment = $vAlign }
+-        }
+-        if ($null -ne $p.border -and $p.border) {
+-            $range.Borders.LineStyle = 1
+-            if ($p.borderColor) {
+-                $bc = Convert-HexColorToRgbInt([string]$p.borderColor)
+-                if ($null -ne $bc) { $range.Borders.Color = $bc }
+-            }
+-        }
+-        Output-Json @{ success = $true; data = @{ range = $p.range } }
++        $range.Style = [string]$p.style
++        Output-Json @{ success = $true; data = @{ range = $p.range; style = $p.style; sheet = $sheet.Name } }
+     }
+ 
+     "setBorder" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+-        $styleMap = @{ thin = 1; medium = 2; thick = 4; double = 6; none = 0 }
+-        $style = $styleMap[$p.style]
+-        if ($null -eq $style) { $style = 1 }
+-        $position = if ($p.position) { $p.position } else { "all" }
+-        $borders = @()
+-        if ($position -eq "all" -or $position -eq "outside") { $borders += 7, 8, 9, 10 }
+-        if ($position -eq "all" -or $position -eq "inside") { $borders += 11, 12 }
+-        if ($position -eq "left") { $borders += 7 }
+-        if ($position -eq "top") { $borders += 8 }
+-        if ($position -eq "bottom") { $borders += 9 }
+-        if ($position -eq "right") { $borders += 10 }
+-        $colorValue = $null
+-        if ($p.color) { $colorValue = Convert-HexColorToRgbInt([string]$p.color) }
+-        foreach ($b in $borders) {
++        $style = if ($p.borderStyle) { [string]$p.borderStyle } else { [string]$p.style }
++        $styleWeights = @{ thin = 2; medium = -4138; thick = 4 }
++        if ($style -notin @("thin","medium","thick","double","none")) { throw "Unknown border style" }
++        $position = if ($p.position) { [string]$p.position } else { "all" }
++        $positions = @{ all = @(7,8,9,10,11,12); outline = @(7,8,9,10); outside = @(7,8,9,10); inside = @(11,12); left = @(7); top = @(8); bottom = @(9); right = @(10) }
++        if (-not $positions.ContainsKey($position)) { throw "Unknown border position" }
++        $color = $null
++        if ($p.color) {
++            $color = Convert-HexColorToRgbInt([string]$p.color)
++            if ($null -eq $color) { throw "Invalid border color" }
++        }
++        foreach ($b in $positions[$position]) {
+             $border = $range.Borders.Item($b)
+-            if ($style -eq 0) {
+-                $border.LineStyle = -4142
+-            } else {
+-                $border.LineStyle = 1
+-                $border.Weight = $style
+-            }
+-            if ($null -ne $colorValue) { $border.Color = $colorValue }
+-        }
+-        Output-Json @{ success = $true; data = @{ range = $p.range; style = $p.style; position = $position } }
++            if ($style -eq "none") { $border.LineStyle = -4142 }
++            elseif ($style -eq "double") { $border.LineStyle = -4119 }
++            else { $border.LineStyle = 1; $border.Weight = $styleWeights[$style] }
++            if ($null -ne $color -and $style -ne "none") { $border.Color = $color }
++        }
++        Output-Json @{ success = $true; data = @{ range = $p.range; style = $style; position = $position; sheet = $sheet.Name } }
+     }
+ 
+     "copyFormat" {
+         $excel = Get-WpsExcel
+@@ -1089,38 +1072,39 @@
+     }
+ 
+     "addDataValidation" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+-        $typeMap = @{ list = 3; whole = 1; decimal = 2; date = 4; time = 5; textLength = 6; custom = 7 }
+-        $validationType = $typeMap[$p.validationType]
+-        if ($null -eq $validationType) { $validationType = 3 }
+-        $range.Validation.Delete()
+-        if ($p.validationType -eq "list") {
+-            $listFormula = if ($p.formula1) { $p.formula1 } elseif ($p.list) { ($p.list -join ",") } else { "" }
+-            $range.Validation.Add($validationType, 1, 1, $listFormula)
+-            if ($null -ne $p.showDropdown -and -not [bool]$p.showDropdown) {
+-                $range.Validation.InCellDropdown = $false
+-            } else {
+-                $range.Validation.InCellDropdown = $true
+-            }
+-        } else {
+-            $operatorMap = @{ between = 1; notBetween = 2; equal = 3; notEqual = 4; greater = 5; less = 6; greaterEqual = 7; lessEqual = 8 }
+-            $op = $operatorMap[$p.operator]
+-            if ($null -eq $op) { $op = 1 }
+-            $range.Validation.Add($validationType, 1, $op, $p.formula1, $p.formula2)
+-        }
+-        if ($p.inputTitle -or $p.inputMessage) {
+-            $range.Validation.InputTitle = if ($p.inputTitle) { $p.inputTitle } else { "" }
+-            $range.Validation.InputMessage = if ($p.inputMessage) { $p.inputMessage } else { "" }
+-        }
+-        if ($p.errorTitle -or $p.errorMessage) {
+-            $range.Validation.ErrorTitle = if ($p.errorTitle) { $p.errorTitle } else { "" }
+-            $range.Validation.ErrorMessage = if ($p.errorMessage) { $p.errorMessage } else { "" }
+-        }
+-        Output-Json @{ success = $true; data = @{ range = $p.range; type = $p.validationType } }
++        $type = if ($p.type) { [string]$p.type } else { [string]$p.validationType }
++        $map = @{ list = 3; whole = 1; decimal = 2; date = 4; time = 5; textLength = 6; custom = 7 }
++        if (-not $map.ContainsKey($type)) { throw "Unknown validation type" }
++        $formula = if ($null -ne $p.formula) { [string]$p.formula } else { [string]$p.formula1 }
++        if ([string]::IsNullOrWhiteSpace($formula)) { throw "Validation formula is required" }
++        $second = $null
++        if ($type -notin @("list","custom")) {
++            if ($null -ne $p.formula2) { $second = [string]$p.formula2 }
++            else {
++                $parts = $formula.Split(",")
++                if ($parts.Count -ne 2 -or -not $parts[0].Trim() -or -not $parts[1].Trim()) { throw "Range validation requires two bounds separated by comma" }
++                $formula = $parts[0].Trim(); $second = $parts[1].Trim()
++            }
++            if ($type -in @("whole","decimal","textLength")) {
++                $lo=0.0;$hi=0.0
++                if (-not [double]::TryParse($formula,[ref]$lo) -or -not [double]::TryParse($second,[ref]$hi) -or $lo -gt $hi) { throw "Invalid numeric validation bounds" }
++                if ($type -in @("whole","textLength") -and ([math]::Floor($lo) -ne $lo -or [math]::Floor($hi) -ne $hi)) { throw "Integer validation requires integers" }
++            }
++        }
++        if ($type -eq "list" -and -not $formula.StartsWith("=") -and $formula.Length -gt 255) { throw "Literal validation list exceeds 255 characters; use range formula" }
++        if ($type -eq "custom" -and -not $formula.StartsWith("=")) { throw "Custom validation must be an Excel formula" }
++        try {
++            [void]$range.Validation.Delete()
++            if ($type -in @("list","custom")) { [void]$range.Validation.Add($map[$type],1,1,$formula) }
++            else { [void]$range.Validation.Add($map[$type],1,1,$formula,$second) }
++            if ($type -eq "list") { $range.Validation.InCellDropdown=$true }
++        } catch { throw "Validation update failed; previous validation may have been removed: $($_.Exception.Message)" }
++        Output-Json @{ success = $true; data = @{ range = $p.range; type = $type; sheet = $sheet.Name } }
+     }
+ 
+     "removeDataValidation" {
+         $excel = Get-WpsExcel
+@@ -1159,9 +1143,9 @@
+ 
+     "setArrayFormula" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $range.FormulaArray = $p.formula
+         Output-Json @{ success = $true; data = @{ range = $p.range; formula = $p.formula } }
+     }
+@@ -1285,17 +1269,19 @@
+     }
+ 
+     "autoFilter" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+-        if ($p.criteria) {
+-            $range.AutoFilter($p.field, $p.criteria)
++        if ($null -ne $p.criteria) {
++            $field = Get-RangeColumnIndex $range $(if ($null -ne $p.column) { $p.column } else { $p.field })
++            [void]$range.AutoFilter($field,$p.criteria)
+         } else {
+-            $range.AutoFilter()
+-        }
+-        Output-Json @{ success = $true }
++            if ($null -ne $p.column) { throw "A filter column requires criteria" }
++            [void]$range.AutoFilter()
++        }
++        Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name } }
+     }
+ 
+     "createChart" {
+         $excel = Get-WpsExcel
+@@ -1383,9 +1369,9 @@
+ 
+     "exportChartAsImage" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $outputPath = if ($p.outputPath) { $p.outputPath } else { $p.path }
+         if ([string]::IsNullOrEmpty($outputPath)) { Output-Json @{ success = $false; error = "Missing outputPath" }; exit }
+         $chartName = $p.chartName
+         if ([string]::IsNullOrEmpty($chartName)) { Output-Json @{ success = $false; error = "Missing chartName" }; exit }
+@@ -1399,9 +1385,9 @@
+ 
+     "exportRangeAsImage" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $outputPath = if ($p.outputPath) { $p.outputPath } else { $p.path }
+         if ([string]::IsNullOrEmpty($outputPath)) { Output-Json @{ success = $false; error = "Missing outputPath" }; exit }
+         if ([string]::IsNullOrEmpty($p.range)) { Output-Json @{ success = $false; error = "Missing range" }; exit }
+         $rawFormat = if ($p.format) { $p.format.ToString().ToUpper() } else { "PNG" }
+@@ -1426,28 +1412,17 @@
+     }
+ 
+     "removeDuplicates" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+-        $originalCount = $range.Rows.Count
+-        $cols = @()
+-        if ($p.columns -and $p.columns.Count -gt 0) {
+-            foreach ($col in $p.columns) {
+-                if ($col -is [int]) { $cols += $col }
+-                else {
+-                    $num = Convert-ColumnLetterToNumber([string]$col)
+-                    if ($num) { $cols += $num }
+-                }
+-            }
+-        }
+-        if ($cols.Count -eq 0) { $cols = @(1) }
+-        $hasHeader = if ($null -ne $p.hasHeader) { [int]([bool]$p.hasHeader) } else { 1 }
+-        $range.RemoveDuplicates($cols, $hasHeader)
+-        $remainingCount = $range.Rows.Count
+-        $removedCount = $originalCount - $remainingCount
+-        Output-Json @{ success = $true; data = @{ originalCount = $originalCount; removedCount = $removedCount; remainingCount = $remainingCount } }
++        $original = $range.Rows.Count
++        $cols = if ($p.columns -and $p.columns.Count -gt 0) { @($p.columns | ForEach-Object { Get-RangeColumnIndex $range $_ }) } else { @(1..$range.Columns.Count) }
++        $hasHeader = if ($null -ne $p.hasHeader -and -not [bool]$p.hasHeader) { 2 } else { 1 }
++        # Range.Rows.Count is fixed after RemoveDuplicates and is not an observed removed count.
++        [void]$range.RemoveDuplicates([object[]]@($cols),$hasHeader)
++        Output-Json @{ success = $true; data = @{ originalCount = $original; sheet = $sheet.Name; countsVerified = $false } }
+     }
+ 
+     "createSheet" {
+         try {
+@@ -1790,79 +1765,94 @@
+     }
+ 
+     "clearRange" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if (-not $p.range) { throw "Range is required" }
+         $range = $sheet.Range($p.range)
+-        $clearType = if ($p.type) { $p.type } else { "all" }
+-        if ($clearType -eq "contents") { $range.ClearContents() }
+-        elseif ($clearType -eq "formats") { $range.ClearFormats() }
+-        elseif ($clearType -eq "comments") { $range.ClearComments() }
+-        else { $range.Clear() }
+-        Output-Json @{ success = $true; data = @{ range = $p.range; clearType = $clearType } }
++        $clearType = if ($null -ne $p.type) { [string]$p.type } else { "all" }
++        switch ($clearType) {
++            "contents" { [void]$range.ClearContents() }
++            "formats" { [void]$range.ClearFormats() }
++            "comments" { [void]$range.ClearComments() }
++            "all" { [void]$range.Clear() }
++            default { throw "Invalid clear type; nothing cleared" }
++        }
++        Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name; clearType = $clearType } }
+     }
+ 
+     "insertRows" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $startRow = if ($p.row) { [int]$p.row } elseif ($p.startRow) { [int]$p.startRow } else { $null }
+-        if ($null -eq $startRow) { Output-Json @{ success = $false; error = "row/startRow required" }; exit }
+-        $count = if ($p.count) { [int]$p.count } else { 1 }
+-        $endRow = $startRow + $count - 1
+-        $sheet.Range("${startRow}:${endRow}").Insert()
+-        Output-Json @{ success = $true; data = @{ insertedAt = $startRow; count = $count } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
++        $count = Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count"
++        $end = [long]$start + $count - 1
++        if ($end -gt $sheet.Rows.Count) { throw "Row interval outside worksheet" }
++        [void]$sheet.Range("$($start):$($end)").Insert()
++        Output-Json @{ success = $true; data = @{ row = $start; count = $count; sheet = $sheet.Name } }
+     }
+ 
+     "insertColumns" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $col = if ($p.column) { $p.column } elseif ($p.startColumn) { $p.startColumn } else { $null }
+-        if ($null -eq $col) { Output-Json @{ success = $false; error = "column/startColumn required" }; exit }
+-        if ($col -is [int]) { $col = Convert-ColumnNumberToLetter([int]$col) }
+-        $count = if ($p.count) { [int]$p.count } else { 1 }
+-        for ($i = 0; $i -lt $count; $i++) {
+-            $sheet.Range("${col}:${col}").Insert()
+-        }
+-        Output-Json @{ success = $true; data = @{ insertedAt = $col; count = $count } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $inputCol = if ($null -ne $p.column) { $p.column } else { $p.startColumn }
++        $start = if ([string]$inputCol -match '^[A-Za-z]+$') { Convert-ColumnLetterToNumber([string]$inputCol) } else { Get-PositiveInt $inputCol "Start column" }
++        $count = Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count"
++        $end = [long]$start + $count - 1
++        if ($end -gt $sheet.Columns.Count) { throw "Column interval outside worksheet" }
++        $first = Convert-ColumnNumberToLetter([int]$start)
++        $last = Convert-ColumnNumberToLetter([int]$end)
++        [void]$sheet.Range("$($first):$($last)").Insert()
++        Output-Json @{ success = $true; data = @{ column = $first; count = $count; sheet = $sheet.Name } }
+     }
+ 
+     "deleteRows" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $startRow = if ($p.row) { [int]$p.row } elseif ($p.startRow) { [int]$p.startRow } else { $null }
+-        if ($null -eq $startRow) { Output-Json @{ success = $false; error = "row/startRow required" }; exit }
+-        $count = if ($p.count) { [int]$p.count } else { 1 }
+-        $endRow = $startRow + $count - 1
+-        $sheet.Range("${startRow}:${endRow}").Delete()
+-        Output-Json @{ success = $true; data = @{ deletedFrom = $startRow; count = $count } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
++        $count = Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count"
++        $end = [long]$start + $count - 1
++        if ($end -gt $sheet.Rows.Count) { throw "Row interval outside worksheet" }
++        [void]$sheet.Range("$($start):$($end)").Delete()
++        Output-Json @{ success = $true; data = @{ row = $start; count = $count; sheet = $sheet.Name } }
+     }
+ 
+     "deleteColumns" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $col = if ($p.column) { $p.column } elseif ($p.startColumn) { $p.startColumn } else { $null }
+-        if ($null -eq $col) { Output-Json @{ success = $false; error = "column/startColumn required" }; exit }
+-        if ($col -is [int]) { $col = Convert-ColumnNumberToLetter([int]$col) }
+-        $count = if ($p.count) { [int]$p.count } else { 1 }
+-        for ($i = 0; $i -lt $count; $i++) {
+-            $sheet.Range("${col}:${col}").Delete()
+-        }
+-        Output-Json @{ success = $true; data = @{ deletedFrom = $col; count = $count } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $inputCol = if ($null -ne $p.column) { $p.column } else { $p.startColumn }
++        $start = if ([string]$inputCol -match '^[A-Za-z]+$') { Convert-ColumnLetterToNumber([string]$inputCol) } else { Get-PositiveInt $inputCol "Start column" }
++        $count = Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count"
++        $end = [long]$start + $count - 1
++        if ($end -gt $sheet.Columns.Count) { throw "Column interval outside worksheet" }
++        $first = Convert-ColumnNumberToLetter([int]$start)
++        $last = Convert-ColumnNumberToLetter([int]$end)
++        [void]$sheet.Range("$($first):$($last)").Delete()
++        Output-Json @{ success = $true; data = @{ column = $first; count = $count; sheet = $sheet.Name } }
+     }
+ 
+     "hideRows" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $rows = if ($p.rows) { $p.rows } elseif ($p.row) { @($p.row) } else { @() }
+-        if ($rows.Count -eq 0) { Output-Json @{ success = $false; error = "row/rows required" }; exit }
+-        foreach ($r in $rows) { $sheet.Range("${r}:${r}").Hidden = $true }
+-        Output-Json @{ success = $true; data = @{ hiddenRows = $rows } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $hidden = $true
++        if ($null -ne $p.hide) { $hidden = [bool]$p.hide }
++        if ($null -ne $p.rows) {
++            $rows = @($p.rows | ForEach-Object { Get-PositiveInt $_ "Row" })
++            if ($rows.Count -eq 0 -or ($rows | Where-Object { $_ -gt $sheet.Rows.Count })) { throw "Invalid rows" }
++            foreach ($row in $rows) { $sheet.Range("$($row):$($row)").Hidden = $hidden }
++        } else {
++            $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
++            $end = if ($null -ne $p.endRow) { Get-PositiveInt $p.endRow "End row" } else { [long]$start + (Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count") - 1 }
++            if ($end -lt $start -or $end -gt $sheet.Rows.Count) { throw "Invalid row interval" }
++            $sheet.Range("$($start):$($end)").Hidden = $hidden
++        }
++        Output-Json @{ success = $true; data = @{ hidden = $hidden; sheet = $sheet.Name } }
+     }
+ 
+     "hideColumns" {
+         $excel = Get-WpsExcel
+@@ -1881,39 +1871,49 @@
+     }
+ 
+     "showRows" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $rows = if ($p.rows) { $p.rows } elseif ($p.row) { @($p.row) } else { @() }
+-        if ($rows.Count -eq 0) { Output-Json @{ success = $false; error = "row/rows required" }; exit }
+-        foreach ($r in $rows) { $sheet.Range("${r}:${r}").Hidden = $false }
+-        Output-Json @{ success = $true; data = @{ shownRows = $rows } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $hidden = $false
++        if ($null -ne $p.hide) { $hidden = [bool]$p.hide }
++        if ($null -ne $p.rows) {
++            $rows = @($p.rows | ForEach-Object { Get-PositiveInt $_ "Row" })
++            if ($rows.Count -eq 0 -or ($rows | Where-Object { $_ -gt $sheet.Rows.Count })) { throw "Invalid rows" }
++            foreach ($row in $rows) { $sheet.Range("$($row):$($row)").Hidden = $hidden }
++        } else {
++            $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
++            $end = if ($null -ne $p.endRow) { Get-PositiveInt $p.endRow "End row" } else { [long]$start + (Get-PositiveInt $(if ($null -ne $p.count) { $p.count } else { 1 }) "Count") - 1 }
++            if ($end -lt $start -or $end -gt $sheet.Rows.Count) { throw "Invalid row interval" }
++            $sheet.Range("$($start):$($end)").Hidden = $hidden
++        }
++        Output-Json @{ success = $true; data = @{ hidden = $hidden; sheet = $sheet.Name } }
+     }
+ 
+     "showColumns" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $cols = if ($p.columns) { $p.columns } elseif ($p.column) { @($p.column) } else { @() }
+-        if ($cols.Count -eq 0) { Output-Json @{ success = $false; error = "column/columns required" }; exit }
+-        $shown = @()
+-        foreach ($c in $cols) {
+-            $col = $c
+-            if ($col -is [int]) { $col = Convert-ColumnNumberToLetter([int]$col) }
+-            $sheet.Range("${col}:${col}").Hidden = $false
+-            $shown += $col
+-        }
+-        Output-Json @{ success = $true; data = @{ shownColumns = $shown } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $startInput = if ($null -ne $p.startColumn) { $p.startColumn } elseif ($null -ne $p.column) { $p.column } else { throw "Start column required" }
++        $endInput = if ($null -ne $p.endColumn) { $p.endColumn } else { $startInput }
++        $start = if ([string]$startInput -match '^[A-Za-z]+$') { Convert-ColumnLetterToNumber([string]$startInput) } else { Get-PositiveInt $startInput "Start column" }
++        $end = if ([string]$endInput -match '^[A-Za-z]+$') { Convert-ColumnLetterToNumber([string]$endInput) } else { Get-PositiveInt $endInput "End column" }
++        if ($end -lt $start -or $end -gt $sheet.Columns.Count) { throw "Invalid column interval" }
++        $first = Convert-ColumnNumberToLetter([int]$start)
++        $last = Convert-ColumnNumberToLetter([int]$end)
++        $sheet.Range("$($first):$($last)").Hidden = $false
++        Output-Json @{ success = $true; data = @{ first = $first; last = $last; sheet = $sheet.Name } }
+     }
+ 
+     "groupRows" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        if (-not $p.startRow -or -not $p.endRow) { Output-Json @{ success = $false; error = "startRow/endRow required" }; exit }
+-        $sheet.Range("$($p.startRow):$($p.endRow)").Group()
+-        Output-Json @{ success = $true; data = @{ grouped = "$($p.startRow):$($p.endRow)" } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $start = Get-PositiveInt $p.startRow "Start row"
++        $end = Get-PositiveInt $p.endRow "End row"
++        if ($end -lt $start -or $end -gt $sheet.Rows.Count) { throw "Invalid row interval" }
++        [void]$sheet.Range("$($start):$($end)").Group()
++        Output-Json @{ success = $true; data = @{ grouped = "$($start):$($end)"; sheet = $sheet.Name } }
+     }
+ 
+     "groupColumns" {
+         $excel = Get-WpsExcel
+@@ -1999,19 +1999,21 @@
+     }
+ 
+     "copyRange" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $range = $sheet.Range($p.range)
+-        $range.Copy()
+-        Output-Json @{ success = $true; data = @{ range = $p.range; message = "已复制到剪贴板" } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if (-not $p.source -or -not $p.destination) { throw "Source and destination are required" }
++        $source = $sheet.Range($p.source)
++        $dest = $sheet.Range($p.destination)
++        [void]$source.Copy($dest)
++        Output-Json @{ success = $true; data = @{ source = $p.source; destination = $p.destination; sheet = $sheet.Name } }
+     }
+ 
+     "pasteRange" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $destRange = $sheet.Range($p.destination)
+         if ($p.pasteType -eq "values") {
+             $destRange.PasteSpecial(-4163)
+         } elseif ($p.pasteType -eq "formats") {
+@@ -2025,39 +2027,54 @@
+     }
+ 
+     "fillSeries" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if ($p.sourceRange -or $p.targetRange) {
++            if (-not $p.sourceRange -or -not $p.targetRange) { throw "Source and target range are required" }
++            $source = $sheet.Range($p.sourceRange)
++            $target = $sheet.Range($p.targetRange)
++            [void]$source.AutoFill($target,0)
++            Output-Json @{ success = $true; data = @{ sourceRange = $p.sourceRange; targetRange = $p.targetRange; sheet = $sheet.Name } }
++            exit
++        }
+         $range = $sheet.Range($p.range)
+-        $startCell = $range.Cells.Item(1, 1)
+-        $startCell.Value2 = if ($null -ne $p.startValue) { $p.startValue } else { 1 }
+-        $typeMap = @{ linear = 0; growth = 1; date = 2; autoFill = 3 }
+-        $fillType = $typeMap[$p.type]
+-        if ($null -eq $fillType) { $fillType = 0 }
+-        $step = if ($null -ne $p.step) { $p.step } else { 1 }
+-        $range.DataSeries($null, -4132, $fillType, $step)
+-        Output-Json @{ success = $true; data = @{ range = $p.range; type = $p.type } }
++        $direction = if ($p.direction) { [string]$p.direction } else { "down" }
++        $type = if ($p.type) { [string]$p.type } else { "auto" }
++        $map = @{ auto = 4; linear = -4132; growth = 2; date = 3 }
++        if (-not $map.ContainsKey($type) -or $direction -notin @("down","right","up","left")) { throw "Unknown fill type or direction" }
++        if ($direction -in @("up","left")) {
++            if ($type -ne "auto" -or $null -ne $p.step) { throw "Reverse stepped series is unsupported; use source/target autoFill" }
++            if ($direction -eq "up") { [void]$range.FillUp() } else { [void]$range.FillLeft() }
++        } else {
++            $rowcol = if ($direction -eq "down") { 2 } else { 1 }
++            $step = if ($null -ne $p.step) { [double]$p.step } else { 1 }
++            [void]$range.DataSeries($rowcol,$map[$type],1,$step)
++        }
++        Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name; type = $type; direction = $direction } }
+     }
+ 
+     "transpose" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $sourceRange = $sheet.Range($p.sourceRange)
+-        $destCell = if ($p.destinationCell) { $p.destinationCell } elseif ($p.targetCell) { $p.targetCell } else { $null }
+-        if ($null -eq $destCell) { Output-Json @{ success = $false; error = "destinationCell/targetCell required" }; exit }
+-        $destRange = $sheet.Range($destCell)
+-        $sourceRange.Copy()
+-        $destRange.PasteSpecial(-4163, -4142, $false, $true)
+-        $excel.CutCopyMode = $false
+-        Output-Json @{ success = $true; data = @{ source = $p.sourceRange; destination = $destCell } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $sourceName = if ($p.source) { $p.source } else { $p.sourceRange }
++        $destName = if ($p.destination) { $p.destination } elseif ($p.destinationCell) { $p.destinationCell } else { $p.targetCell }
++        if (-not $sourceName -or -not $destName) { throw "Source and destination are required" }
++        $source = $sheet.Range($sourceName)
++        $dest = $sheet.Range($destName)
++        try {
++            [void]$source.Copy()
++            [void]$dest.PasteSpecial(-4163, -4142, $false, $true)
++        } finally { $excel.CutCopyMode = $false }
++        Output-Json @{ success = $true; data = @{ source = $sourceName; destination = $destName; sheet = $sheet.Name } }
+     }
+ 
+     "textToColumns" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $delimiter = if ($p.delimiter) { $p.delimiter } else { "," }
+         $tab = $false; $semicolon = $false; $comma = $false; $space = $false; $other = $false; $otherChar = $null
+         if ($delimiter -eq "`t") { $tab = $true }
+@@ -2070,20 +2087,20 @@
+     }
+ 
+     "subtotal" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+-        $funcMap = @{ sum = 9; count = 2; average = 1; max = 4; min = 5 }
+-        $func = $funcMap[$p.function]
+-        if ($null -eq $func) { $func = 9 }
+-        $totalCols = $p.totalColumns
+-        if ($null -eq $totalCols) { $totalCols = $p.totalColumn }
+-        if ($totalCols -isnot [System.Array]) { $totalCols = @($totalCols) }
+-        $replace = if ($null -ne $p.replace) { [bool]$p.replace } else { $true }
+-        $range.Subtotal([int]$p.groupBy, $func, $totalCols, $replace, $false, $true)
+-        Output-Json @{ success = $true; data = @{ range = $p.range } }
++        $map = @{ sum = -4157; count = -4112; average = -4106; max = -4136; min = -4139 }
++        if (-not $p.function -or -not $map.ContainsKey([string]$p.function)) { throw "Unknown subtotal function" }
++        $group = Get-RangeColumnIndex $range $p.groupBy
++        $cols = if ($p.columns) { $p.columns } elseif ($p.totalColumns) { $p.totalColumns } else { $p.totalColumn }
++        if ($null -eq $cols) { throw "Subtotal columns required" }
++        $indices = @($cols | ForEach-Object { Get-RangeColumnIndex $range $_ })
++        if ($indices.Count -eq 0) { throw "Subtotal columns required" }
++        [void]$range.Subtotal($group,$map[[string]$p.function],[object[]]$indices,$true,$false,$true)
++        Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name } }
+     }
+ 
+     "createNamedRange" {
+         $excel = Get-WpsExcel
+@@ -2132,21 +2149,23 @@
+ 
+     "deleteCellComment" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $cell = $sheet.Range($p.cell)
+         if ($cell.Comment) { $cell.Comment.Delete() }
+         Output-Json @{ success = $true; data = @{ cell = $p.cell } }
+     }
+ 
+     "getCellComments" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
++        $wanted = if ($p.range) { $sheet.Range($p.range) } else { $null }
+         $comments = @()
+         for ($i = 1; $i -le $sheet.Comments.Count; $i++) {
+             $c = $sheet.Comments.Item($i)
++            if ($null -ne $wanted -and ($c.Parent.Row -lt $wanted.Row -or $c.Parent.Row -ge ($wanted.Row + $wanted.Rows.Count) -or $c.Parent.Column -lt $wanted.Column -or $c.Parent.Column -ge ($wanted.Column + $wanted.Columns.Count))) { continue }
+             $addr = $c.Parent.Address()
+             $comments += @{ cell = ($addr -replace "\$", ""); text = $c.Text(); author = if ($c.Author) { $c.Author } else { "" } }
+         }
+         Output-Json @{ success = $true; data = @{ comments = $comments; count = $comments.Count } }
+@@ -2154,18 +2173,18 @@
+ 
+     "protectSheet" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $password = if ($p.password) { $p.password } else { "" }
+         $sheet.Protect($password, $p.drawingObjects, $p.contents, $p.scenarios)
+         Output-Json @{ success = $true; data = @{ sheet = $sheet.Name; protected = $true } }
+     }
+ 
+     "unprotectSheet" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $password = if ($p.password) { $p.password } else { "" }
+         $sheet.Unprotect($password)
+         Output-Json @{ success = $true; data = @{ sheet = $sheet.Name; protected = $false } }
+     }
+@@ -2182,35 +2201,42 @@
+     }
+ 
+     "insertExcelImage" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $left = if ($null -ne $p.left) { $p.left } else { 100 }
+-        $top = if ($null -ne $p.top) { $p.top } else { 100 }
+-        $width = if ($null -ne $p.width) { $p.width } else { -1 }
+-        $height = if ($null -ne $p.height) { $p.height } else { -1 }
+-        $pic = $sheet.Shapes.AddPicture($p.path, $false, $true, $left, $top, $width, $height)
+-        Output-Json @{ success = $true; data = @{ name = $pic.Name; path = $p.path } }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $path = [string]$p.path
++        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Image file not found" }
++        if ($p.cell) { $anchor = $sheet.Range($p.cell) }
++        else {
++            if ($excel.ActiveSheet.Name -ne $sheet.Name) { throw "An explicit cell is required when targeting a non-active sheet" }
++            $anchor = $excel.ActiveCell
++        }
++        if ($null -eq $anchor -or $anchor.Count -ne 1) { throw "Single image anchor cell is required" }
++        $width = if ($null -ne $p.width) { [double]$p.width * 0.75 } else { -1 }
++        $height = if ($null -ne $p.height) { [double]$p.height * 0.75 } else { -1 }
++        if (($null -ne $p.width -and $width -le 0) -or ($null -ne $p.height -and $height -le 0)) { throw "Image dimensions must be positive" }
++        $pic = $sheet.Shapes.AddPicture($path,$false,$true,$anchor.Left,$anchor.Top,$width,$height)
++        Output-Json @{ success = $true; data = @{ name = $pic.Name; path = $path; cell = $p.cell; sheet = $sheet.Name } }
+     }
+ 
+     "setHyperlink" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        $address = if ($null -ne $p.url) { [string]$p.url } else { [string]$p.address }
++        if (-not $p.cell -or [string]::IsNullOrWhiteSpace($address)) { throw "Cell and URL are required" }
+         $range = $sheet.Range($p.cell)
+-        $address = if ($p.address) { $p.address } else { "" }
+-        $subAddress = if ($p.subAddress) { $p.subAddress } else { "" }
+-        $screenTip = if ($p.screenTip) { $p.screenTip } else { "" }
+-        $textToDisplay = if ($p.textToDisplay) { $p.textToDisplay } else { "" }
+-        $sheet.Hyperlinks.Add($range, $address, $subAddress, $screenTip, $textToDisplay)
+-        Output-Json @{ success = $true; data = @{ cell = $p.cell; address = $address } }
++        if ($range.Count -ne 1) { throw "Hyperlink requires a single cell" }
++        $text = if ($null -ne $p.text) { [string]$p.text } elseif ($p.textToDisplay) { [string]$p.textToDisplay } else { $address }
++        [void]$sheet.Hyperlinks.Add($range, $address, "", "", $text)
++        Output-Json @{ success = $true; data = @{ cell = $p.cell; address = $address; sheet = $sheet.Name } }
+     }
+ 
+     "lockCells" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $locked = if ($null -ne $p.locked) { [bool]$p.locked } else { $true }
+         $range.Locked = $locked
+         Output-Json @{ success = $true; data = @{ range = $p.range; locked = $locked } }
+--- a/wps-office-mcp/src/tools/excel/data.ts
++++ b/wps-office-mcp/src/tools/excel/data.ts
+@@ -390,8 +390,11 @@
+       };
+     }
+ 
+     const result = response.data;
++    if (result.removedCount === undefined || result.remainingCount === undefined) {
++      return { id: uuidv4(), success: true, content: [{ type: 'text', text: '删除重复行操作已完成；当前后端未提供可靠的删除与剩余行数，请读回范围核对。' }] };
++    }
+ 
+     return {
+       id: uuidv4(),
+       success: true,

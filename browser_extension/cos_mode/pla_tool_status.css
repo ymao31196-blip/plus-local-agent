@@ -1,0 +1,27 @@
+    /* PLA status strip: connection on the left, calls/activity on the right. */
+    .monitor-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:8px 0;border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent);container-type:inline-size}
+    :host([data-placement=integrated]) .monitor-row{padding:4px 0 8px}
+    :host([data-layout=brief]) .monitor-row{padding:6px 0}
+    .monitor-row .monitor,:host([data-placement=integrated]) .monitor-row .monitor,:host([data-layout=brief]) .monitor-row .monitor{flex:0 0 auto;width:auto;border:0;padding:0;max-width:100%}
+    .monitor-row .header{container-type:normal;gap:6px}
+    .activity-toggle{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:right}
+    .activity-summary,.activity-fallback{display:flex;align-items:center;justify-content:flex-end;flex:1 1 auto;gap:6px;min-width:0}
+    .activity-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+    .activity-state{white-space:nowrap;color:var(--muted);font-size:11px;flex:none}
+    .activity-state[data-returned=true]{color:var(--green)}
+    .activity-counts{white-space:nowrap;color:var(--muted);font-size:11px;flex:none}
+    .activity-fallback .latest{order:0;flex:0 1 auto;min-width:0;font-size:11px;justify-content:flex-end}
+    .activity-fallback .metrics{font-size:12px;white-space:nowrap;margin:0}
+    .activity-toggle .arrow{flex:none}
+    .activity-details{min-width:0;max-height:min(180px,28dvh);overflow:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line);padding:6px 0;font-size:12px;color:inherit;scrollbar-width:thin}
+    .activity-details .clf-stream-row,.activity-details .clf-stream-group-head,.activity-details .clf-stream-tool-head{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+    .activity-details .clf-stream-icon{width:15px;height:15px;flex:none;display:inline-flex;align-items:center;justify-content:center}
+    .activity-details .clf-stream-icon svg{width:14px;height:14px}
+    .activity-details .clf-stream-text,.activity-details .clf-metric,.activity-details .clf-stream-tool-panel{overflow-wrap:anywhere;min-width:0}
+    .activity-details .clf-metric{color:var(--muted);font-size:11px}
+    .activity-details details{margin:3px 0;padding:3px 5px;border-radius:6px;background:color-mix(in srgb,currentColor 4%,transparent)}
+    .activity-details summary{cursor:pointer;color:inherit;overflow-wrap:anywhere}
+    .activity-details summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+    .activity-details .clf-stream-tool-panel{padding:5px 0 3px 12px;color:var(--muted)}
+    @container(max-width:560px){.activity-counts,.activity-fallback .tool-time,.activity-fallback .tool-prefix{display:none}}
+    @container(max-width:360px){.activity-toggle{gap:3px}.activity-summary,.activity-fallback{flex-wrap:wrap;column-gap:4px;row-gap:0}.activity-name{flex:1 1 100%}.activity-summary .activity-state{margin-left:auto}.activity-fallback .metrics{white-space:normal;text-align:right}.activity-fallback .latest{flex-basis:100%}}

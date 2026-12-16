@@ -12,7 +12,7 @@ from capabilities.capability_registry import CapabilityRegistry
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY = {"list_skills", "search_skills", "read_skill", "refresh_library"}
 MANAGED = {
-    "source_manage", "source_list", "source_sync", "skill_search",
+    "source_manage", "source_list", "source_sync", "skill_search", "skill_metadata",
     "skill_read", "skill_resource", "skill_validate",
     "skill_prepare", "skill_apply_local",
     "skill_states", "skill_toggle", "skill_plan_change", "skill_apply_change",

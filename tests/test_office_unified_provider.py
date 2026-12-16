@@ -46,6 +46,15 @@ def test_reviewed_wps_source_includes_windows_ppt_compatibility_patch():
     assert patches == [
         "provider_patches/wps-office/windows-com-compat.patch",
         "provider_patches/wps-office/windows-ppt-actions.patch",
+        "provider_patches/wps-office/windows-excel-readback.patch",
+        "provider_patches/wps-office/windows-excel-writeback.patch",
+        "provider_patches/wps-office/windows-bridge-contract.patch",
+        "provider_patches/wps-office/windows-excel-target-contract.patch",
+        "provider_patches/wps-office/windows-document-target-contract.patch",
+        "provider_patches/wps-office/windows-write-integrity-contract.patch",
+        "provider_patches/wps-office/windows-batch-operation-contract.patch",
+        "provider_patches/wps-office/windows-legacy-tool-contract.patch",
+        "provider_patches/wps-office/windows-pivot-creation-contract.patch",
     ]
     patch = (PROJECT_ROOT / patches[1]).read_text(encoding="utf-8")
     assert '"setSlideSize" {' in patch

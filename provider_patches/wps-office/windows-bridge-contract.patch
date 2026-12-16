@@ -1,0 +1,921 @@
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -6,13 +6,15 @@
+ # Usage: powershell -File wps-com.ps1 -Action <action> -Params <json>
+ 
+ param(
+     [string]$Action,
+-    [string]$Params = "{}"
++    [string]$Params = "{}",
++    [switch]$ParamsFromStdin
+ )
+ 
+ $OutputEncoding = [System.Text.Encoding]::UTF8
+ [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
++[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+ 
+ # ==================== COM Object Getters ====================
+ 
+ function Get-WpsExcel {
+@@ -40,9 +42,10 @@
+ # Resolve an explicitly requested worksheet without falling back to another sheet.
+ function Get-TargetExcelSheet($excel, $p) {
+     $wb = $excel.ActiveWorkbook
+     if ($null -eq $wb) { throw "No active workbook" }
+-    $sheet = if ($p.sheet) { $wb.Sheets.Item([string]$p.sheet) } else { $excel.ActiveSheet }
++    if ($null -ne $p.sheet -and [string]::IsNullOrWhiteSpace([string]$p.sheet)) { throw "Worksheet name must not be empty" }
++    $sheet = if ($null -ne $p.sheet) { $wb.Sheets.Item([string]$p.sheet) } else { $excel.ActiveSheet }
+     if ($null -eq $sheet) { throw "Worksheet not found or no active worksheet" }
+     return $sheet
+ }
+ 
+@@ -97,9 +100,10 @@
+ # 解析目标演示文稿：优先按 presentationName 精确定位（避免多文稿打开时 ActivePresentation 漂移），
+ # 未提供则回退到当前活动文稿；提供了但找不到则返回 $null（让调用方报明确错误，而不是误改其它文稿）。
+ function Get-TargetPres($ppt, $p) {
+     if ($null -eq $ppt) { return $null }
+-    if ($p.presentationName) {
++    if ($null -ne $p.presentationName) {
++        if ([string]::IsNullOrWhiteSpace([string]$p.presentationName)) { return $null }
+         try { return $ppt.Presentations.Item([string]$p.presentationName) } catch { return $null }
+     }
+     return $ppt.ActivePresentation
+ }
+@@ -181,10 +185,12 @@
+     } catch {}
+     return $cnt
+ }
+ 
++# Store the terminal response, not incidental COM pipeline values.
+ function Output-Json($obj) {
+-    $obj | ConvertTo-Json -Depth 10 -Compress
++    if ($null -ne $script:BridgeResponse) { throw "Bridge produced multiple responses" }
++    $script:BridgeResponse = $obj
+ }
+ 
+ function Convert-ColumnLetterToNumber([string]$letters) {
+     if (-not $letters) { return $null }
+@@ -212,9 +218,9 @@
+     if (-not $hex) { return $null }
+     $hex = $hex.Trim()
+     if ($hex.StartsWith('#')) { $hex = $hex.Substring(1) }
+     if ($hex.Length -eq 3) {
+-        $hex = ($hex[0] + $hex[0] + $hex[1] + $hex[1] + $hex[2] + $hex[2])
++        $hex = (([string]$hex[0] * 2) + ([string]$hex[1] * 2) + ([string]$hex[2] * 2))
+     }
+     if ($hex.Length -ne 6) { return $null }
+     $r = [Convert]::ToInt32($hex.Substring(0, 2), 16)
+     $g = [Convert]::ToInt32($hex.Substring(2, 2), 16)
+@@ -264,10 +270,16 @@
+     $map = @{ ppt = 1; pptx = 24; pptm = 25; pdf = 32; png = 18; jpg = 17; jpeg = 17; gif = 16; bmp = 19 }
+     return $map[$f]
+ }
+ 
+-try { $p = $Params | ConvertFrom-Json } catch { $p = @{} }
+-
++$ErrorActionPreference = "Stop"
++$script:BridgeResponse = $null
++try {
++    if ($ParamsFromStdin) { $Params = [Console]::In.ReadToEnd() }
++    if ($Params.TrimStart() -notmatch '^\{') { throw "Params must be a JSON object" }
++    $p = ConvertFrom-Json -InputObject $Params -ErrorAction Stop
++    if ($null -eq $p -or $p -isnot [pscustomobject]) { throw "Params must be a JSON object" }
++    & {
+ switch ($Action) {
+ 
+     # ==================== Common ====================
+     "ping" {
+@@ -1260,15 +1272,17 @@
+     }
+ 
+     "sortRange" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++
+         $range = $sheet.Range($p.range)
+-        $keyCol = $sheet.Range($p.keyColumn)
+-        $order = if ($p.order -eq "desc") { 2 } else { 1 }
+-        $range.Sort($keyCol, $order)
+-        Output-Json @{ success = $true }
++        if ($null -eq $p.column -or [double]$p.column -lt 1 -or [math]::Floor([double]$p.column) -ne [double]$p.column -or [double]$p.column -gt $range.Columns.Count) { throw "Sort column must be a positive index within the selected range" }
++        $key = $range.Cells.Item(1,[int]$p.column)
++        $order = if ($null -ne $p.ascending -and -not [bool]$p.ascending) { 2 } else { 1 }
++        [void]$range.Sort($key,$order)
++        Output-Json @{ success = $true; data = @{ range = $p.range; column = $p.column; ascending = ($order -eq 1) } }
+     }
+ 
+     "autoFilter" {
+         $excel = Get-WpsExcel
+@@ -1472,44 +1486,89 @@
+     }
+ 
+     "deleteSheet" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
+         $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $name = $sheet.Name
+-        $excel.DisplayAlerts = $false
+-        $sheet.Delete()
+-        $excel.DisplayAlerts = $true
+-        Output-Json @{ success = $true; data = @{ deletedSheet = $name } }
++        if ($null -eq $wb) { throw "No active workbook" }
++        $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
++        if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
++        $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
++
++        if ($wb.Sheets.Count -le 1) { throw "Cannot delete the last worksheet" }
++        $oldAlerts = $excel.DisplayAlerts
++        $count = $wb.Sheets.Count
++        try {
++            $excel.DisplayAlerts = $false
++            [void]$sheet.Delete()
++        } finally {
++            $excel.DisplayAlerts = $oldAlerts
++        }
++        if ($wb.Sheets.Count -ne ($count - 1)) { throw "Worksheet deletion could not be verified" }
++        for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
++            if ($wb.Sheets.Item($i).Name -eq $name) { throw "Requested worksheet still exists" }
++        }
++        Output-Json @{ success = $true; data = @{ deleted = $name; deletedSheet = $name } }
+     }
+ 
+     "renameSheet" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
+         $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $oldName = $sheet.Name
+-        $sheet.Name = $p.newName
+-        Output-Json @{ success = $true; data = @{ oldName = $oldName; newName = $p.newName } }
++        if ($null -eq $wb) { throw "No active workbook" }
++        $name = if ($null -ne $p.oldName) { [string]$p.oldName } else { [string]$p.sheet }
++        if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
++        $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
++
++        $newName = [string]$p.newName
++        if ($sheet.Name -ceq $newName) {
++            Output-Json @{ success = $true; data = @{ oldName = $name; newName = $sheet.Name } }
++            exit
++        }
++        if ([string]::IsNullOrWhiteSpace($newName) -or $newName.Length -gt 31 -or $newName -match '[\\/:?*\[\]]' -or $newName.StartsWith("'") -or $newName.EndsWith("'")) { throw "Invalid worksheet name" }
++        for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
++            if ($i -ne $sheet.Index -and $wb.Sheets.Item($i).Name -eq $newName) { throw "Worksheet name already exists" }
++        }
++
++        $sheet.Name = $newName
++        if ($sheet.Name -cne $newName) { throw "Worksheet rename did not match request" }
++        Output-Json @{ success = $true; data = @{ oldName = $name; newName = $sheet.Name } }
+     }
+ 
+     "copySheet" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
+         $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        if ($p.before) {
+-            $sheet.Copy($wb.Sheets.Item($p.before))
+-        } elseif ($p.after) {
+-            $sheet.Copy($null, $wb.Sheets.Item($p.after))
+-        } else {
+-            $sheet.Copy($null, $wb.Sheets.Item($wb.Sheets.Count))
+-        }
+-        Output-Json @{ success = $true; data = @{ copiedFrom = $sheet.Name } }
++        if ($null -eq $wb) { throw "No active workbook" }
++        $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
++        if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
++        $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
++
++        $count = $wb.Sheets.Count
++        $position = $count
++        if ($null -ne $p.position) {
++            if ([double]$p.position -lt 0 -or [double]$p.position -gt $count -or [math]::Floor([double]$p.position) -ne [double]$p.position) { throw "Invalid worksheet insertion position" }
++            $position = [int]$p.position
++        }
++        $newName = [string]$p.newName
++        if ($null -ne $p.newName) {
++            if ([string]::IsNullOrWhiteSpace($newName) -or $newName.Length -gt 31 -or $newName -match '[\\/:?*\[\]]' -or $newName.StartsWith("'") -or $newName.EndsWith("'")) { throw "Invalid worksheet name" }
++            for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
++                if ($wb.Sheets.Item($i).Name -eq $newName) { throw "Worksheet name already exists" }
++            }
++        }
++        $oldNames = @()
++        for ($i = 1; $i -le $count; $i++) { $oldNames += [string]$wb.Sheets.Item($i).Name }
++        try {
++            if ($position -eq $count) { [void]$sheet.Copy([Type]::Missing, $wb.Sheets.Item($count)) }
++            else { [void]$sheet.Copy($wb.Sheets.Item($position + 1)) }
++            if ($wb.Sheets.Count -ne ($count + 1)) { throw "Worksheet copy count mismatch" }
++            $copy = $wb.Sheets.Item($position + 1)
++            if ($oldNames -contains $copy.Name) { throw "Copied worksheet position mismatch" }
++            if ($null -ne $p.newName) { $copy.Name = $newName }
++            if ($null -ne $p.newName -and $copy.Name -cne $newName) { throw "Copied worksheet rename mismatch" }
++        } catch { throw "Copy failed; inspect workbook before retrying because a copy may exist: $($_.Exception.Message)" }
++        Output-Json @{ success = $true; data = @{ sourceName = $name; copiedFrom = $name; newName = $copy.Name; index = ($copy.Index - 1) } }
+     }
+ 
+     "getSheetList" {
+         $excel = Get-WpsExcel
+@@ -1548,18 +1607,23 @@
+     }
+ 
+     "moveSheet" {
+         $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
++        if ($null -eq $excel) { throw "WPS Excel not running" }
+         $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        if ($p.before) {
+-            $sheet.Move($wb.Sheets.Item($p.before))
+-        } elseif ($p.after) {
+-            $sheet.Move($null, $wb.Sheets.Item($p.after))
+-        }
+-        Output-Json @{ success = $true; data = @{ movedSheet = $sheet.Name } }
++        if ($null -eq $wb) { throw "No active workbook" }
++        $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
++        if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
++        $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
++
++        $count = $wb.Sheets.Count
++        if ($null -eq $p.position -or [double]$p.position -lt 0 -or [double]$p.position -ge $count -or [math]::Floor([double]$p.position) -ne [double]$p.position) { throw "Invalid worksheet move position" }
++        $position = [int]$p.position
++        $old = [int]$sheet.Index - 1
++        if ($position -lt $old) { [void]$sheet.Move($wb.Sheets.Item($position + 1)) }
++        elseif ($position -gt $old) { [void]$sheet.Move([Type]::Missing, $wb.Sheets.Item($position + 1)) }
++        if (($sheet.Index - 1) -ne $position) { throw "Worksheet move position mismatch" }
++        Output-Json @{ success = $true; data = @{ name = $sheet.Name; movedSheet = $sheet.Name; newPosition = $position } }
+     }
+ 
+     "mergeCells" {
+         try {
+@@ -2307,21 +2371,38 @@
+     }
+ 
+     "findReplace" {
+         $word = Get-WpsWord
+-        if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
++        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
+         $doc = $word.ActiveDocument
+-        $find = $doc.Content.Find
+-        $find.ClearFormatting()
+-        $find.Replacement.ClearFormatting()
+-        $find.Text = $p.findText
+-        $find.Replacement.Text = $p.replaceText
+-        $matchCase = if ($null -ne $p.matchCase) { [bool]$p.matchCase } else { $false }
+-        $matchWholeWord = if ($null -ne $p.matchWholeWord) { [bool]$p.matchWholeWord } else { $false }
++        $findText = [string]$p.findText
++        if ([string]::IsNullOrWhiteSpace($findText)) { throw "Find text is required" }
++        $replaceMode = if ($null -ne $p.replaceMode) { [bool]$p.replaceMode } else { $null -ne $p.replaceText }
++        $replacement = [string]$p.replaceText
+         $replaceAll = if ($null -ne $p.replaceAll) { [bool]$p.replaceAll } else { $true }
+-        $replaceType = if ($replaceAll) { 2 } else { 1 }
+-        $result = $find.Execute($p.findText, $matchCase, $matchWholeWord, $false, $false, $false, $true, 1, $false, $p.replaceText, $replaceType)
+-        Output-Json @{ success = $true; data = @{ replaced = $result } }
++        $matchCase = [bool]$p.matchCase
++        $wholeWord = [bool]$p.matchWholeWord
++        $start = [int]$doc.Content.Start
++        $count = 0
++        while ($start -lt $doc.Content.End) {
++            $range = $doc.Range($start, $doc.Content.End)
++            $find = $range.Find
++            [void]$find.ClearFormatting()
++            [void]$find.Replacement.ClearFormatting()
++            $found = $find.Execute($findText, $matchCase, $wholeWord, $false, $false, $false, $true, 0, $false, "", 0)
++            if (-not $found) { break }
++            if ($range.End -le $range.Start -or $range.Start -lt $start) { throw "Find did not advance" }
++            $count++
++            if ($replaceMode) {
++                $next = [int]$range.Start + $replacement.Length
++                $range.Text = $replacement
++                if (-not $replaceAll) { break }
++                $start = $next
++            } else {
++                $start = [int]$range.End
++            }
++        }
++        Output-Json @{ success = $true; data = @{ count = $count; findText = $findText; replaceMode = $replaceMode; replaceText = $replacement } }
+     }
+ 
+     "insertTable" {
+         $word = Get-WpsWord
+@@ -3299,10 +3380,10 @@
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+         $slide = $pres.Slides.Item($slideIndex)
+-        $left = if ($p.left) { $p.left } else { 100 }
+-        $top = if ($p.top) { $p.top } else { 100 }
++        $left = if ($null -ne $p.left) { $p.left } else { 100 }
++        $top = if ($null -ne $p.top) { $p.top } else { 100 }
+         $width = if ($null -ne $p.width) { $p.width } else { -1 }
+         $height = if ($null -ne $p.height) { $p.height } else { -1 }
+         $pic = $slide.Shapes.AddPicture($p.path, $false, $true, $left, $top, $width, $height)
+         Output-Json @{ success = $true; data = @{ name = $pic.Name; path = $p.path } }
+@@ -4660,101 +4741,103 @@
+     }
+ 
+     "set3DRotation" {
+         $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } else { $p.shapeIndex }))
+-
+-        $shape.ThreeD.RotationX = if ($p.rotationX -ne $null) { $p.rotationX } else { 0 }
+-        $shape.ThreeD.RotationY = if ($p.rotationY -ne $null) { $p.rotationY } else { 0 }
+-        $shape.ThreeD.RotationZ = if ($p.rotationZ -ne $null) { $p.rotationZ } else { 0 }
+-
+-        if ($p.preset) {
+-            $presets = @{ isometric = @{ x = 45; y = 45; z = 0 }; perspective = @{ x = 30; y = 30; z = 0 }; oblique = @{ x = 20; y = 60; z = 0 }; tiltLeft = @{ x = 0; y = -30; z = 0 }; tiltRight = @{ x = 0; y = 30; z = 0 } }
+-            $preset = $presets[$p.preset]
+-            if ($preset) {
+-                $shape.ThreeD.RotationX = $preset.x
+-                $shape.ThreeD.RotationY = $preset.y
+-                $shape.ThreeD.RotationZ = $preset.z
+-            }
+-        }
+-
+-        Output-Json @{ success = $true; data = @{ shape = $shape.Name; rotationX = $shape.ThreeD.RotationX; rotationY = $shape.ThreeD.RotationY } }
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++        if ($p.slideIndex -lt 1 -or [math]::Floor([double]$p.slideIndex) -ne [double]$p.slideIndex) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$p.slideIndex)
++        if ($p.shapeName) { $shape = $slide.Shapes.Item([string]$p.shapeName) }
++        else {
++            if ($p.shapeIndex -lt 1 -or [math]::Floor([double]$p.shapeIndex) -ne [double]$p.shapeIndex) { throw "Invalid shape index" }
++            $shape = $slide.Shapes.Item([int]$p.shapeIndex)
++        }
++
++        $rotation = $p.rotation
++        if ($null -eq $rotation) { throw "Rotation object is required" }
++        if ($null -ne $rotation.perspective) { throw "Numeric perspective is unsupported by this Windows bridge; specify rotX/rotY/rotZ" }
++        if ($null -eq $rotation.rotX -and $null -eq $rotation.rotY -and $null -eq $rotation.rotZ) { throw "At least one axis is required" }
++        if ($null -ne $rotation.rotX) { $shape.ThreeD.RotationX = [double]$rotation.rotX }
++        if ($null -ne $rotation.rotY) { $shape.ThreeD.RotationY = [double]$rotation.rotY }
++        if ($null -ne $rotation.rotZ) { $shape.ThreeD.RotationZ = [double]$rotation.rotZ }
++        Output-Json @{ success = $true; data = @{ shape = $shape.Name; rotationX = $shape.ThreeD.RotationX; rotationY = $shape.ThreeD.RotationY; rotationZ = $shape.ThreeD.RotationZ } }
+     }
+ 
+     "set3DDepth" {
+         $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } else { $p.shapeIndex }))
+-
+-        $depth = if ($p.depth) { $p.depth } else { 20 }
+-        $shape.ThreeD.Depth = $depth
+-        if ($p.depthColor) {
+-            $colorValue = Convert-HexColorToRgbInt([string]$p.depthColor)
+-            if ($null -ne $colorValue) { $shape.ThreeD.ExtrusionColor.RGB = $colorValue }
+-        }
+-        if ($p.lighting) {
+-            $lightingMap = @{ bright = 1; normal = 2; dim = 3; flat = 4 }
+-            $lightingValue = if ($lightingMap[$p.lighting]) { $lightingMap[$p.lighting] } else { 2 }
+-            $shape.ThreeD.PresetLighting = $lightingValue
+-        }
+-
+-        Output-Json @{ success = $true; data = @{ shape = $shape.Name; depth = $depth } }
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++        if ($p.slideIndex -lt 1 -or [math]::Floor([double]$p.slideIndex) -ne [double]$p.slideIndex) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$p.slideIndex)
++        if ($p.shapeName) { $shape = $slide.Shapes.Item([string]$p.shapeName) }
++        else {
++            if ($p.shapeIndex -lt 1 -or [math]::Floor([double]$p.shapeIndex) -ne [double]$p.shapeIndex) { throw "Invalid shape index" }
++            $shape = $slide.Shapes.Item([int]$p.shapeIndex)
++        }
++
++        if ($null -eq $p.depth -or [double]$p.depth -lt 0) { throw "Depth must be nonnegative" }
++        $shape.ThreeD.Depth = [double]$p.depth
++        Output-Json @{ success = $true; data = @{ shape = $shape.Name; depth = $shape.ThreeD.Depth } }
+     }
+ 
+     "set3DMaterial" {
+         $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } else { $p.shapeIndex }))
+-
+-        $material = if ($p.material) { $p.material } else { "plastic" }
+-        $materialMap = @{ matte = 1; plastic = 2; metal = 3; wireFrame = 4; glass = 5 }
+-        $materialValue = if ($materialMap[$material]) { $materialMap[$material] } else { 2 }
+-        $shape.ThreeD.PresetMaterial = $materialValue
+-
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++        if ($p.slideIndex -lt 1 -or [math]::Floor([double]$p.slideIndex) -ne [double]$p.slideIndex) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$p.slideIndex)
++        if ($p.shapeName) { $shape = $slide.Shapes.Item([string]$p.shapeName) }
++        else {
++            if ($p.shapeIndex -lt 1 -or [math]::Floor([double]$p.shapeIndex) -ne [double]$p.shapeIndex) { throw "Invalid shape index" }
++            $shape = $slide.Shapes.Item([int]$p.shapeIndex)
++        }
++
++        $material = [string]$p.material
++        $materials = @{ matte = 1; plastic = 2; metal = 3; wireframe = 4; dark_edge = 11; soft_edge = 12; flat = 14 }
++        if (-not $materials.ContainsKey($material)) { throw "Unsupported 3D material" }
++        $shape.ThreeD.PresetMaterial = $materials[$material]
+         Output-Json @{ success = $true; data = @{ shape = $shape.Name; material = $material } }
+     }
+ 
+     "create3DText" {
+         $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-
+-        $text = if ($p.text) { $p.text } else { "3D文字" }
+-        $left = if ($p.left) { $p.left } else { 200 }
+-        $top = if ($p.top) { $p.top } else { 200 }
+-        $width = if ($p.width) { $p.width } else { 300 }
+-        $height = if ($p.height) { $p.height } else { 100 }
+-        $textBox = $slide.Shapes.AddTextbox(1, $left, $top, $width, $height)
+-        $textBox.TextFrame.TextRange.Text = $text
+-        $textBox.TextFrame.TextRange.Font.Size = if ($p.fontSize) { $p.fontSize } else { 48 }
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++
++        if ($p.slideIndex -lt 1 -or [math]::Floor([double]$p.slideIndex) -ne [double]$p.slideIndex) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$p.slideIndex)
++        if ([string]::IsNullOrWhiteSpace([string]$p.text)) { throw "Text is required" }
++        $style = $p.style
++        if ($null -eq $style) { $style = @{} }
++        $depth = if ($null -ne $style.depth) { [double]$style.depth } else { 10 }
++        $size = if ($null -ne $style.fontSize) { [double]$style.fontSize } else { 48 }
++        if ($depth -lt 0 -or $size -le 0) { throw "Invalid 3D depth or font size" }
++        $color = if ($style.color) { [string]$style.color } else { "#1a365d" }
++        if ($color -notmatch '^#?([0-9a-f]{3}|[0-9a-f]{6})$') { throw "Invalid 3D text color" }
++        $rgb = Convert-HexColorToRgbInt $color
++        $material = if ($style.material) { [string]$style.material } else { "plastic" }
++        $materialMap = @{ matte = 1; plastic = 2; metal = 3; wireframe = 4; dark_edge = 11; soft_edge = 12; flat = 14 }
++        if (-not $materialMap.ContainsKey($material)) { throw "Unsupported 3D material" }
++        if ($null -ne $style.rotation.perspective) { throw "Numeric perspective is unsupported by this Windows bridge" }
++        $rotX = if ($null -ne $style.rotation.rotX) { [double]$style.rotation.rotX } else { 15 }
++        $rotY = if ($null -ne $style.rotation.rotY) { [double]$style.rotation.rotY } else { 30 }
++        $rotZ = if ($null -ne $style.rotation.rotZ) { [double]$style.rotation.rotZ } else { 0 }
++        $textBox = $slide.Shapes.AddTextbox(1,200,200,300,100)
++        $textBox.TextFrame.TextRange.Text = [string]$p.text
++        $textBox.TextFrame.TextRange.Font.Size = $size
+         $textBox.TextFrame.TextRange.Font.Bold = $true
+-        $colorValue = Convert-HexColorToRgbInt([string]$(if ($p.color) { $p.color } else { "#1a365d" }))
+-        if ($null -ne $colorValue) { $textBox.TextFrame.TextRange.Font.Color.RGB = $colorValue }
++        $textBox.TextFrame.TextRange.Font.Color.RGB = $rgb
+         $textBox.TextFrame.TextRange.ParagraphFormat.Alignment = 2
+-
+-        $textBox.ThreeD.RotationX = if ($p.rotationX -ne $null) { $p.rotationX } else { 15 }
+-        $textBox.ThreeD.RotationY = if ($p.rotationY -ne $null) { $p.rotationY } else { 30 }
+-        $textBox.ThreeD.Depth = if ($p.depth) { $p.depth } else { 10 }
+-
+-        $textBox.Shadow.Visible = $true
+-        $textBox.Shadow.Blur = 8
+-        $textBox.Shadow.OffsetX = 5
+-        $textBox.Shadow.OffsetY = 5
+-        $textBox.Shadow.Transparency = 0.5
+-
+-        Output-Json @{ success = $true; data = @{ name = $textBox.Name; text = $text } }
++        $textBox.ThreeD.RotationX = $rotX
++        $textBox.ThreeD.RotationY = $rotY
++        $textBox.ThreeD.RotationZ = $rotZ
++        $textBox.ThreeD.Depth = $depth
++        $textBox.ThreeD.PresetMaterial = $materialMap[$material]
++        Output-Json @{ success = $true; data = @{ name = $textBox.Name; shapeId = $textBox.Id; text = $p.text } }
+     }
+ 
+     "setPptChartData" {
+         $ppt = Get-WpsPpt
+@@ -5072,97 +5155,8 @@
+         $slideIndexOut = if ($slideIndex -eq "all") { "all" } else { ($slides | Select-Object -First 1).SlideIndex }
+         Output-Json @{ success = $true; data = @{ slideIndex = $slideIndexOut; operations = $ops } }
+     }
+ 
+-    "set3DRotation" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { [int]$p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } elseif ($p.shapeIndex) { [int]$p.shapeIndex } else { 1 }))
+-        $rotX = if ($null -ne $p.rotationX) { [double]$p.rotationX } else { 0 }
+-        $rotY = if ($null -ne $p.rotationY) { [double]$p.rotationY } else { 0 }
+-        $rotZ = if ($null -ne $p.rotationZ) { [double]$p.rotationZ } else { 0 }
+-        if ($p.preset) {
+-            $presets = @{
+-                isometric   = @{ x = 45; y = 45; z = 0 }
+-                perspective = @{ x = 30; y = 30; z = 0 }
+-                oblique     = @{ x = 20; y = 60; z = 0 }
+-                tiltLeft    = @{ x = 0;  y = -30; z = 0 }
+-                tiltRight   = @{ x = 0;  y = 30; z = 0 }
+-            }
+-            $pr = $presets[$p.preset]
+-            if ($null -ne $pr) { $rotX = $pr.x; $rotY = $pr.y; $rotZ = $pr.z }
+-        }
+-        $shape.ThreeD.RotationX = $rotX
+-        $shape.ThreeD.RotationY = $rotY
+-        $shape.ThreeD.RotationZ = $rotZ
+-        Output-Json @{ success = $true; data = @{ shape = $shape.Name; rotationX = $rotX; rotationY = $rotY; rotationZ = $rotZ } }
+-    }
+-
+-    "set3DDepth" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { [int]$p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } elseif ($p.shapeIndex) { [int]$p.shapeIndex } else { 1 }))
+-        $depth = if ($null -ne $p.depth) { [double]$p.depth } else { 20 }
+-        $shape.ThreeD.Depth = $depth
+-        if ($p.depthColor) {
+-            $dc = Convert-HexColorToRgbInt([string]$p.depthColor)
+-            if ($null -ne $dc) { $shape.ThreeD.ExtrusionColor.RGB = $dc }
+-        }
+-        if ($p.lighting) {
+-            $lightingMap = @{ bright = 1; normal = 2; dim = 3; flat = 4 }
+-            $lv = $lightingMap[$p.lighting]
+-            if ($null -ne $lv) { $shape.ThreeD.PresetLighting = $lv }
+-        }
+-        Output-Json @{ success = $true; data = @{ shape = $shape.Name; depth = $depth } }
+-    }
+-
+-    "set3DMaterial" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { [int]$p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $shape = $slide.Shapes.Item($(if ($p.shapeName) { $p.shapeName } elseif ($p.shapeIndex) { [int]$p.shapeIndex } else { 1 }))
+-        $material = if ($p.material) { $p.material } else { "plastic" }
+-        $materialMap = @{ matte = 1; plastic = 2; metal = 3; wireFrame = 4; glass = 5 }
+-        $mv = $materialMap[$material]
+-        if ($null -eq $mv) { $mv = 2 }
+-        $shape.ThreeD.PresetMaterial = $mv
+-        Output-Json @{ success = $true; data = @{ shape = $shape.Name; material = $material } }
+-    }
+-
+-    "create3DText" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { [int]$p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $text = if ($p.text) { $p.text } else { "3D文字" }
+-        $left = if ($null -ne $p.left) { $p.left } else { 200 }
+-        $top = if ($null -ne $p.top) { $p.top } else { 200 }
+-        $width = if ($null -ne $p.width) { $p.width } else { 300 }
+-        $height = if ($null -ne $p.height) { $p.height } else { 100 }
+-        $tb = $slide.Shapes.AddTextbox(1, $left, $top, $width, $height)
+-        $tb.TextFrame.TextRange.Text = $text
+-        $tb.TextFrame.TextRange.Font.Size = if ($p.fontSize) { $p.fontSize } else { 36 }
+-        $tb.TextFrame.TextRange.Font.Bold = $true
+-        if ($p.fontColor) {
+-            $fc = Convert-HexColorToRgbInt([string]$p.fontColor)
+-            if ($null -ne $fc) { $tb.TextFrame.TextRange.Font.Color.RGB = $fc }
+-        }
+-        $tb.ThreeD.Depth = if ($null -ne $p.depth) { $p.depth } else { 20 }
+-        $tb.ThreeD.RotationX = if ($null -ne $p.rotationX) { $p.rotationX } else { 30 }
+-        $tb.ThreeD.RotationY = if ($null -ne $p.rotationY) { $p.rotationY } else { 30 }
+-        $tb.ThreeD.PresetMaterial = 2
+-        Output-Json @{ success = $true; data = @{ shape = $tb.Name; text = $text } }
+-    }
+-
+     "beautifySlide" {
+         $ppt = Get-WpsPpt
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+@@ -5190,8 +5184,176 @@
+         }
+         Output-Json @{ success = $true; data = @{ style = $p.style; count = $count } }
+     }
+ 
++    "findReplaceExcel" {
++        $excel = Get-WpsExcel
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if ([string]::IsNullOrEmpty([string]$p.find) -or $null -eq $p.replace) { throw "Find and replacement are required" }
++        $range = $sheet.UsedRange
++        # Excel Replace returns a boolean, not a match count.
++        $changed = $range.Replace([string]$p.find, [string]$p.replace, 2, 1, [bool]$p.matchCase)
++        Output-Json @{ success = $true; data = @{ changed = [bool]$changed; sheet = $sheet.Name } }
++    }
++
++    "addExcelComment" {
++        $excel = Get-WpsExcel
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++        if (-not $p.cell -or [string]::IsNullOrWhiteSpace([string]$p.comment)) { throw "Cell and comment are required" }
++        $cell = $sheet.Range($p.cell)
++        if ($cell.Count -ne 1) { throw "Comment target must be a single cell" }
++        if ($null -ne $cell.Comment) { throw "Cell already contains a comment; use an explicit edit operation" }
++        [void]$cell.AddComment([string]$p.comment)
++        if ($null -eq $cell.Comment) { throw "Comment creation could not be verified" }
++        Output-Json @{ success = $true; data = @{ cell = $p.cell; sheet = $sheet.Name } }
++    }
++
++    "setZoom" {
++        $excel = Get-WpsExcel
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++
++        if ($null -eq $p.percent -or [double]$p.percent -lt 10 -or [double]$p.percent -gt 400 -or [math]::Floor([double]$p.percent) -ne [double]$p.percent) { throw "Zoom must be an integer from 10 to 400" }
++        $window = $excel.ActiveWindow
++        if ($null -eq $window) { throw "No active Excel window" }
++        $window.Zoom = [int]$p.percent
++        if ([int]$window.Zoom -ne [int]$p.percent) { throw "Zoom state did not match request" }
++        Output-Json @{ success = $true; data = @{ percent = $window.Zoom } }
++    }
++
++    "evaluateFormula" {
++        $excel = Get-WpsExcel
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++
++        if (-not ([string]$p.formula).StartsWith("=")) { throw "Formula must start with =" }
++        if ($p.cell) { throw "Cell-relative evaluation is unsupported by this Windows bridge; omit cell and use explicit A1 references" }
++        $result = $sheet.Evaluate([string]$p.formula)
++        if ($result -is [System.Runtime.InteropServices.ErrorWrapper]) { throw "Formula evaluation returned an Excel error" }
++        if ([System.Runtime.InteropServices.Marshal]::IsComObject($result)) { throw "Formula returned a COM object; use an explicit scalar formula" }
++        Output-Json @{ success = $true; data = @{ result = $result; formula = $p.formula } }
++    }
++
++    "autoSum" {
++        $excel = Get-WpsExcel
++        if ($null -eq $excel) { throw "WPS Excel not running" }
++        $sheet = Get-TargetExcelSheet $excel $p
++
++        if ([string]$p.range -notmatch '^[A-Za-z]+[1-9][0-9]*(:[A-Za-z]+[1-9][0-9]*)?$' -or [string]$p.targetCell -notmatch '^[A-Za-z]+[1-9][0-9]*$') { throw "Use local A1 range and single target cell" }
++        $range = $sheet.Range($p.range)
++        $cell = $sheet.Range($p.targetCell)
++        if ($cell.Count -ne 1) { throw "Target must be a single cell" }
++        if ($cell.Row -ge $range.Row -and $cell.Row -lt ($range.Row + $range.Rows.Count) -and $cell.Column -ge $range.Column -and $cell.Column -lt ($range.Column + $range.Columns.Count)) { throw "Target overlaps source range" }
++        $cell.Formula = "=SUM($($p.range))"
++        Output-Json @{ success = $true; data = @{ range = $p.range; targetCell = $p.targetCell; result = $cell.Value2; formula = $cell.Formula } }
++    }
++
++    "setSlideTheme" {
++        $ppt = Get-WpsPpt
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++
++        $theme = [string]$p.theme
++        if (-not [System.IO.Path]::IsPathRooted($theme) -or -not (Test-Path -LiteralPath $theme -PathType Leaf) -or [System.IO.Path]::GetExtension($theme) -notin @(".thmx", ".potx", ".pot", ".potm")) { throw "Windows requires an existing absolute .thmx/.potx/.pot/.potm theme/template path; named themes are not resolved" }
++        [void]$pres.ApplyTemplate($theme)
++        Output-Json @{ success = $true; data = @{ theme = $theme } }
++    }
++
++    "setShapeFill" {
++        $ppt = Get-WpsPpt
++        if ($null -eq $ppt) { throw "WPS PPT not running" }
++        $pres = Get-TargetPres $ppt $p
++        if ($null -eq $pres) { throw "No target presentation" }
++        if ($p.slideIndex -lt 1 -or [math]::Floor([double]$p.slideIndex) -ne [double]$p.slideIndex) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$p.slideIndex)
++        if ($p.shapeName) { $shape = $slide.Shapes.Item([string]$p.shapeName) }
++        else {
++            if ($p.shapeIndex -lt 1 -or [math]::Floor([double]$p.shapeIndex) -ne [double]$p.shapeIndex) { throw "Invalid shape index" }
++            $shape = $slide.Shapes.Item([int]$p.shapeIndex)
++        }
++        $colorName = ([string]$p.color).Trim().ToLowerInvariant()
++        $namedColors = @{ red = "#FF0000"; blue = "#0000FF"; green = "#008000"; black = "#000000"; white = "#FFFFFF"; yellow = "#FFFF00"; gray = "#808080"; grey = "#808080" }
++        if ($namedColors.ContainsKey($colorName)) { $colorName = $namedColors[$colorName] }
++        if ($colorName -notmatch '^#?([0-9a-f]{3}|[0-9a-f]{6})$') { throw "Unsupported color" }
++        $rgb = Convert-HexColorToRgbInt $colorName
++        if ($null -eq $rgb) { throw "Invalid color" }
++
++        $shape.Fill.Visible = -1
++        [void]$shape.Fill.Solid()
++        $shape.Fill.ForeColor.RGB = $rgb
++        Output-Json @{ success = $true; data = @{ name = $shape.Name; color = $colorName } }
++    }
++
++    "setTextColor" {
++        $word = Get-WpsWord
++        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
++        $doc = $word.ActiveDocument
++        $colorName = ([string]$p.color).Trim().ToLowerInvariant()
++        $namedColors = @{ red = "#FF0000"; blue = "#0000FF"; green = "#008000"; black = "#000000"; white = "#FFFFFF"; yellow = "#FFFF00"; gray = "#808080"; grey = "#808080" }
++        if ($namedColors.ContainsKey($colorName)) { $colorName = $namedColors[$colorName] }
++        if ($colorName -notmatch '^#?([0-9a-f]{3}|[0-9a-f]{6})$') { throw "Unsupported color" }
++        $rgb = Convert-HexColorToRgbInt $colorName
++        if ($null -eq $rgb) { throw "Invalid color" }
++
++        $range = $word.Selection.Range
++        if ($null -eq $range) { throw "No Word selection" }
++        $range.Font.Color = $rgb
++        Output-Json @{ success = $true; data = @{ color = $colorName } }
++    }
++
++    "insertSectionBreak" {
++        $word = Get-WpsWord
++        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
++        $doc = $word.ActiveDocument
++
++        $breakType = if ($p.breakType) { [string]$p.breakType } else { "nextPage" }
++        $breakMap = @{ nextPage = 2; continuous = 3; evenPage = 4; oddPage = 5 }
++        if (-not $breakMap.ContainsKey($breakType)) { throw "Invalid section break type" }
++        $range = $word.Selection.Range.Duplicate
++        if ($null -eq $range) { throw "No Word selection" }
++        # Preserve existing selected text by collapsing before insertion.
++        [void]$range.Collapse(0)
++        [void]$range.InsertBreak($breakMap[$breakType])
++        Output-Json @{ success = $true; data = @{ breakType = $breakType } }
++    }
++
++    "setLineSpacing" {
++        $word = Get-WpsWord
++        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
++        $doc = $word.ActiveDocument
++
++        if ($null -eq $p.lineSpacing -or [double]$p.lineSpacing -le 0) { throw "Line spacing must be positive" }
++        if ($null -ne $p.paragraphIndex) {
++            if ([double]$p.paragraphIndex -lt 0 -or [math]::Floor([double]$p.paragraphIndex) -ne [double]$p.paragraphIndex -or [double]$p.paragraphIndex -ge $doc.Paragraphs.Count) { throw "Invalid zero-based paragraph index" }
++            $format = $doc.Paragraphs.Item([int]$p.paragraphIndex + 1).Range.ParagraphFormat
++        } else {
++            $format = $word.Selection.Range.ParagraphFormat
++        }
++        if ($null -eq $format) { throw "No target paragraph" }
++        # wdLineSpaceMultiple = 5; 12 points represents one line.
++        $format.LineSpacingRule = 5
++        $format.LineSpacing = 12 * [double]$p.lineSpacing
++        Output-Json @{ success = $true; data = @{ lineSpacing = $p.lineSpacing; paragraphIndex = $p.paragraphIndex } }
++    }
++
+     default {
+         Output-Json @{ success = $false; error = "Unknown action: $Action" }
+     }
+ }
++    } | Out-Null
++} catch {
++    # A COM exception may occur after a partial write; never report success.
++    $script:BridgeResponse = @{ success = $false; error = $_.Exception.Message }
++} finally {
++    if ($null -eq $script:BridgeResponse) {
++        $script:BridgeResponse = @{ success = $false; error = "Bridge produced no response" }
++    }
++    try {
++        $json = ConvertTo-Json -InputObject $script:BridgeResponse -Depth 10 -Compress -WarningAction SilentlyContinue
++    } catch {
++        $json = ConvertTo-Json -InputObject @{ success = $false; error = "Bridge response serialization failed" } -Compress
++    }
++    [Console]::Out.WriteLine($json)
++}
+--- a/wps-office-mcp/src/client/wps-client.ts
++++ b/wps-office-mcp/src/client/wps-client.ts
+@@ -81,15 +81,16 @@
+  * 执行PowerShell命令 (Windows)
+  */
+ async function execPowerShell(action: string, params: Record<string, unknown> = {}): Promise<unknown> {
+   return new Promise((resolve, reject) => {
+-    // JSON参数通过spawn args数组传递，Node自动处理Windows引号转义
++    // JSON over stdin avoids Windows command-line length and quoting limits.
+     const paramsJson = JSON.stringify(params);
+     const args = [
++      '-NoProfile', '-NonInteractive',
+       '-ExecutionPolicy', 'Bypass',
+       '-File', PS_SCRIPT_PATH,
+       '-Action', action,
+-      '-Params', paramsJson
++      '-ParamsFromStdin'
+     ];
+ 
+     log.debug('Executing PowerShell', { action, params });
+ 
+@@ -109,15 +110,12 @@
+       ps.kill('SIGTERM');
+       reject(new Error(`PowerShell 执行超时（${PS_TIMEOUT}ms）: ${action} (PID: ${ps.pid})`));
+     }, PS_TIMEOUT);
+ 
+-    ps.stdout.on('data', (data) => {
+-      stdout += data.toString();
+-    });
+-
+-    ps.stderr.on('data', (data) => {
+-      stderr += data.toString();
+-    });
++    ps.stdout.setEncoding('utf8');
++    ps.stderr.setEncoding('utf8');
++    ps.stdout.on('data', (data: string) => { stdout += data; });
++    ps.stderr.on('data', (data: string) => { stderr += data; });
+ 
+     ps.on('close', (code) => {
+       clearTimeout(timeoutHandle);
+       if (killed) return; // 已超时处理，忽略后续事件
+@@ -135,8 +133,15 @@
+       }
+ 
+       try {
+         const result = JSON.parse(stdout.trim());
++        if (typeof result !== 'object' || result === null || typeof result.success !== 'boolean') {
++          throw new Error('Bridge response is missing a boolean success field');
++        }
++        if (result.success && stderr.trim()) {
++          reject(new Error('PowerShell reported errors despite a success response: ' + stderr.trim().substring(0, 500)));
++          return;
++        }
+         resolve(result);
+       } catch (_e) {
+         log.error('Failed to parse PowerShell output', { stdout: stdout.substring(0, 200), pid: ps.pid, action });
+         reject(new Error(`PowerShell 输出解析失败（非有效JSON）: ${stdout.substring(0, 200)}`));
+@@ -148,8 +153,12 @@
+       if (killed) return;
+       log.error('PowerShell spawn error', { error: err.message, pid: ps.pid, action });
+       reject(new Error(`无法启动 PowerShell 进程: ${err.message}`));
+     });
++    ps.stdin.on('error', (err) => {
++      if (!killed) reject(new Error('PowerShell input failed: ' + err.message));
++    });
++    ps.stdin.end(paramsJson, 'utf8');
+   });
+ }
+ 
+ /**
+@@ -337,9 +346,16 @@
+     // 锁定目标文稿后，为演示类调用自动注入 presentationName（已显式传入则不覆盖）
+     if (appType === WpsAppType.PRESENTATION && pptTargetName && finalParams.presentationName === undefined) {
+       finalParams = { ...finalParams, presentationName: pptTargetName };
+     }
+-    return this.invokeAction<T>(method, finalParams);
++    // Windows has one COM action namespace; shared action names must be app-specific.
++    let action = method;
++    if (!USE_POLL) {
++      if (appType === WpsAppType.SPREADSHEET && method === 'findReplace') action = 'findReplaceExcel';
++      if (appType === WpsAppType.SPREADSHEET && method === 'addComment') action = 'addExcelComment';
++      if (appType === WpsAppType.PRESENTATION && method === 'insertImage') action = 'insertPptImage';
++    }
++    return this.invokeAction<T>(action, finalParams);
+   }
+ 
+   async openFile(filePath: string, _appType?: WpsAppType): Promise<boolean> {
+     const response = await this.invokeAction('openFile', { path: filePath });
+--- a/wps-office-mcp/src/tools/excel/data.ts
++++ b/wps-office-mcp/src/tools/excel/data.ts
+@@ -484,17 +484,23 @@
+     replace: string;
+     matchCase?: boolean;
+   };
+   try {
+-    const response = await wpsClient.executeMethod<{ count: number; message: string }>(
++    const response = await wpsClient.executeMethod<{ count?: number; changed?: boolean; message?: string }>(
+       'findReplace',
+       { find, replace, matchCase: matchCase || false },
+       WpsAppType.SPREADSHEET
+     );
+     if (!response.success) {
+       return { id: uuidv4(), success: false, content: [{ type: 'text', text: `查找替换失败: ${response.error}` }], error: response.error };
+     }
+-    const count = response.data?.count || 0;
++    const count = response.data?.count;
++    if (typeof count !== 'number') {
++      const message = response.data?.changed === false
++        ? '未找到可替换的匹配项'
++        : '查找替换已执行；当前后端未提供准确替换次数';
++      return { id: uuidv4(), success: true, content: [{ type: 'text', text: message }] };
++    }
+     return { id: uuidv4(), success: true, content: [{ type: 'text', text: `查找替换完成！将"${find}"替换为"${replace}"，共替换${count}处` }] };
+   } catch (error) {
+     const errMsg = error instanceof Error ? error.message : String(error);
+     return { id: uuidv4(), success: false, content: [{ type: 'text', text: `查找替换出错: ${errMsg}` }], error: errMsg };
+--- a/wps-office-mcp/src/tools/excel/formula.ts
++++ b/wps-office-mcp/src/tools/excel/formula.ts
+@@ -338,9 +338,9 @@
+   const response = await wpsClient.executeMethod<{ success: boolean; result: unknown }>(
+     'evaluateFormula', args, WpsAppType.SPREADSHEET // NOTE: macOS未实现，仅Windows支持
+   );
+ 
+-  return { id: uuidv4(), success: response.success, content: [{ type: "text" as const, text: JSON.stringify(response.data) }] };
++  return { id: uuidv4(), success: response.success, content: [{ type: "text" as const, text: response.success ? JSON.stringify(response.data) : (response.error || "Formula evaluation failed") }], error: response.error };
+ };
+ 
+ export const setPrintAreaDefinition: ToolDefinition = {
+   name: 'wps_excel_set_print_area',
+--- a/wps-office-mcp/src/tools/ppt/presentation.ts
++++ b/wps-office-mcp/src/tools/ppt/presentation.ts
+@@ -416,9 +416,9 @@
+     type: 'object',
+     properties: {
+       theme: {
+         type: 'string',
+-        description: '主题名称',
++        description: '主题名称；Windows 使用现有 .thmx/.potx/.pot/.potm 文件的绝对路径',
+       },
+     },
+     required: ['theme'],
+   },

@@ -1,6 +1,8 @@
 """Capability Broker lifecycle controls for PLA's production Execution Runner."""
 from __future__ import annotations
 
+import os
+
 from capabilities.capability_broker import CapabilityBroker
 from capabilities.capability_models import CapabilityDescriptor
 from execution.execution_runner_runtime import (
@@ -81,7 +83,7 @@ def execution_runner_descriptors() -> tuple[CapabilityDescriptor, ...]:
             title="Start Execution Runner",
             description=(
                 "Start the authenticated named-pipe production Execution Runner as an "
-                "independent local process. Normal PLA startup ensures this lifecycle automatically."
+                "independent local process. Desktop Manager owns its Runner; Desktop start is idempotent."
             ),
             input_schema=_EMPTY_INPUT,
             output_schema=_OBJECT_OUTPUT,
@@ -97,7 +99,7 @@ def execution_runner_descriptors() -> tuple[CapabilityDescriptor, ...]:
             title="Stop Execution Runner",
             description=(
                 "Stop the authenticated production Execution Runner through its fixed "
-                "named-pipe lifecycle protocol."
+                "named-pipe lifecycle protocol in standalone mode. Desktop Manager owns its Runner."
             ),
             input_schema=_EMPTY_INPUT,
             output_schema=_OBJECT_OUTPUT,
@@ -107,6 +109,21 @@ def execution_runner_descriptors() -> tuple[CapabilityDescriptor, ...]:
             tags=("runtime", "execution", "runner", "production", "stop"),
         ),
     )
+
+
+def _start_runner_capability() -> dict:
+    if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
+        current = execution_runner_status()
+        if current.get("production_ready"):
+            return {"status": "already_running", **current}
+        raise RuntimeError("Desktop Manager owns the Execution Runner; restart Runtime from the app")
+    return start_execution_runner()
+
+
+def _stop_runner_capability() -> dict:
+    if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
+        raise RuntimeError("Desktop Manager owns the Execution Runner; stop Runtime from the app")
+    return stop_execution_runner()
 
 
 def register_execution_runner_handlers(broker: CapabilityBroker) -> None:
@@ -124,9 +141,9 @@ def register_execution_runner_handlers(broker: CapabilityBroker) -> None:
     )
     broker.register_internal_handler(
         "runtime.execution_runner_start",
-        lambda _args: start_execution_runner(),
+        lambda _args: _start_runner_capability(),
     )
     broker.register_internal_handler(
         "runtime.execution_runner_stop",
-        lambda _args: stop_execution_runner(),
+        lambda _args: _stop_runner_capability(),
     )

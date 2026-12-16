@@ -47,7 +47,7 @@ def mime_matches(mime_type: str, allowed: list[str] | tuple[str, ...]) -> bool:
     return False
 
 
-def validate_artifact_content(path: Path, mime_type: str) -> None:
+def validate_artifact_content(path: Path, mime_type: str, *, complete_output: bool = False) -> None:
     """Validate lightweight signatures for formats PLA explicitly understands."""
     normalized = normalize_mime_type(mime_type)
     if normalized.startswith("text/"):
@@ -65,6 +65,10 @@ def validate_artifact_content(path: Path, mime_type: str) -> None:
                 raise ValueError(
                     "Artifact content does not match MIME type 'application/pdf'"
                 )
+            if complete_output:
+                handle.seek(max(0, path.stat().st_size - 8192))
+                if not handle.read().rstrip().endswith(b"%%EOF"):
+                    raise ValueError("Provider PDF output is incomplete (missing terminal EOF)")
         return
 
     office_members = {

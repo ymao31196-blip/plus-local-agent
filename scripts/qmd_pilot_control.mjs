@@ -5,14 +5,13 @@
  */
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { readFileSync, realpathSync, existsSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { validatePilotConfig, buildPilotArgs } from "./qmd_pilot_contract.mjs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 
-const dataRoot = process.env.PLA_DATA_ROOT || String.raw`C:\Users\26286\AppData\Local\io.pla.desktop`;
-const pilot = String.raw`C:\Users\26286\Desktop\PLA-QMD-pilot-20261028`;
-const pilotConfig = path.join(pilot, ".qmd", "index.yml");
+const dataRoot = process.env.PLA_DATA_ROOT || String.raw`${process.env.USERPROFILE}\AppData\Local\io.pla.desktop`;
+const pilot = String.raw`${process.env.USERPROFILE}\Desktop\PLA-QMD-pilot-20261028`;
 const approvedConfigHashes = new Set([
   "c77af58073b04fa8de203e19aae4e4200adfa97a92936a5754dab1b94799bd90",
   "445bbc8838322c7136d414f1a1ac0fe3dab693567a41a89391843c422e76b295",
@@ -33,25 +32,12 @@ const [{ McpServer }, { serveStdio }, { z }] = await Promise.all([
 
 function validatedPilot() {
   if (!existsSync(qmdCli)) throw new Error("QMD package is not installed");
-  const real = realpathSync.native(pilot);
-  if (path.normalize(real).toLowerCase() !== path.normalize(pilot).toLowerCase()) {
-    throw new Error("Pilot workspace was relocated or linked");
-  }
-  const content = readFileSync(pilotConfig);
-  if (content.byteLength > 65536 ||
-      !approvedConfigHashes.has(createHash("sha256").update(content).digest("hex"))) {
-    throw new Error("Pilot QMD config changed: refuse unreviewed hooks/paths");
-  }
+  validatePilotConfig(pilot, approvedConfigHashes);
 }
 
 async function runAction(action, query) {
   validatedPilot();
-  if (!["update", "status", "search"].includes(action)) throw new Error("Unsupported action");
-  if (action === "search" && (typeof query !== "string" || !query.trim() || query.length > 120)) {
-    throw new Error("Bounded search query required");
-  }
-  const args = [qmdCli, action];
-  if (action === "search") args.push(query, "--json", "-n", "10");
+  const args = buildPilotArgs(qmdCli, action, query);
 
   // Do not propagate Tunnel secrets or opt-in trust settings.
   const env = {};
@@ -78,13 +64,14 @@ async function runAction(action, query) {
       total += part.length;
       pieces[i].push(part);
     }));
-    child.on("error", reject);
+    child.on("error", error => { clearTimeout(timer); reject(error); });
     child.on("close", code => {
       clearTimeout(timer);
       const stdout = Buffer.concat(pieces[0]).toString("utf8");
       const stderr = Buffer.concat(pieces[1]).toString("utf8");
       resolve({ action, ok: !killed && code === 0, exit_code: code,
-        stdout, stderr, bounded: true });
+        stdout, stderr, bounded: true,
+        execution_complete: killed ? null : true, retry_safe: !killed && action !== "update" });
     });
   });
 }

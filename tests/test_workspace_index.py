@@ -91,6 +91,7 @@ def test_nonmd_and_ignored_dependency_files_not_indexed(root, monkeypatch):
     ignored.mkdir()
     (ignored / "secret.md").write_text("secret", encoding="utf-8")
     (directory / "image.png").write_bytes(b"x")
+    monkeypatch.setattr(index, "_engine", lambda: (Path("node"), Path("qmd")))
     monkeypatch.setattr(index, "_execute", lambda *a, **k: "ok")
     result = index.index_init(root="workspace", directory="research")
     assert result["indexed_files_preflight"] == 1
@@ -116,6 +117,7 @@ def test_existing_foreign_qmd_index_not_overwritten(root, monkeypatch):
     directory = _make(root)
     (directory / ".qmd").mkdir()
     (directory / ".qmd/index.yml").write_text("collections: {}\n", encoding="utf-8")
+    monkeypatch.setattr(index, "_engine", lambda: (Path("node"), Path("qmd")))
     monkeypatch.setattr(index, "_execute", lambda *a, **k: "ok")
     with pytest.raises(FileExistsError):
         index.index_init(root="workspace", directory="research")
@@ -192,6 +194,7 @@ def test_core_index_descriptors_and_confirmation_boundary(root, monkeypatch):
         _make(root)
         with pytest.raises(Exception, match="confirmation"):
             asyncio.run(broker.invoke("core.workspace_index_init",{"directory":"research"}))
+        monkeypatch.setattr(index,"_engine",lambda: (Path("node"), Path("qmd")))
         monkeypatch.setattr(index,"_execute",lambda *a,**kw:"updated")
         result=asyncio.run(broker.invoke("core.workspace_index_init",{"directory":"research"},confirmation="INVOKE"))
         assert result["data"]["operation"] == "init"

@@ -1,4 +1,4 @@
-"""Skill Library v0.5.0 installed through ChatGPT's Desktop Capability Broker.
+"""Skill Library v0.5.1 installed through ChatGPT's Desktop Capability Broker.
 
 Uses existing user-owned reviewed source, but installs only to fresh Temp data,
 without editing the source repository, the installed Desktop or its credentials.

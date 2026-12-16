@@ -43,9 +43,13 @@ def test_background_tools_keep_submitters_number_and_reset_reused_threads(tmp_pa
                 conversation_activity.CURRENT_CONVERSATION_NUMBER.reset(token)
             submitted.append((name, number, result["task_id"]))
         for name, number, task_id in submitted:
-            record = _wait_for_terminal(tasks, task_id)
+            token = conversation_activity.CURRENT_CONVERSATION_NUMBER.set(number)
+            try:
+                record = _wait_for_terminal(tasks, task_id)
+            finally:
+                conversation_activity.CURRENT_CONVERSATION_NUMBER.reset(token)
             assert record["status"] == "completed"
-            assert record["conversation_number"] == number
+            assert record["conversation_number"] == (number if number is not None else -1)
             assert record["result"]["result"]["seen_number"] == number
         assert sorted(calls) == sorted((name, number) for name, number, _ in submitted)
         rows = activity_runtime.recent_activity(tmp_path / "events.sqlite3")["activities"]
@@ -74,7 +78,7 @@ def test_upgrade_old_task_database_adds_nullable_conversation_number(tmp_path):
         assert "conversation_number" in cols
         result = tasks.submit({"tool": "not_known", "arguments": {}})
         record = _wait_for_terminal(tasks, result["task_id"])
-        assert record["conversation_number"] is None
+        assert record["conversation_number"] == -1
         assert record["status"] == "failed"
     finally:
         tasks.close()

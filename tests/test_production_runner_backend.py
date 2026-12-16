@@ -35,7 +35,7 @@ def test_default_prefers_production_runner_when_healthy(tmp_path, monkeypatch):
     try:
         result = local_tools.run_process(
             sys.executable,
-            ["-c", "print('PRODUCTION_DEFAULT_OK')"],
+            ["-c", "import sys; assert sys.argv[1:] == ['']; print('PRODUCTION_DEFAULT_OK')", ""],
             root="pla",
         )
         assert result["stdout"] == "PRODUCTION_DEFAULT_OK\n"
@@ -45,6 +45,28 @@ def test_default_prefers_production_runner_when_healthy(tmp_path, monkeypatch):
         assert result["runner"]["process_isolation"] == "separate_process"
         assert result["production"]["status"] == "runner"
         assert result["production"]["execution_request_id"] == result["execution_request_id"]
+    finally:
+        runner_runtime.stop_execution_runner()
+
+
+@pytest.mark.parametrize("timeout_mode", [False, True])
+def test_production_runner_keeps_truncated_output_length(tmp_path, monkeypatch, timeout_mode):
+    _redirect_runner_state(tmp_path, monkeypatch)
+    runner_runtime.start_execution_runner()
+    try:
+        code = "import sys,time; print('X'*25000,flush=True); sys.stderr.write('Y'*23000); sys.stderr.flush()"
+        if timeout_mode:
+            code += "; time.sleep(10)"
+        result = local_tools.run_process(
+            sys.executable, ["-c", code], root="pla", timeout=2 if timeout_mode else 10,
+        )
+        assert len(result["stdout"]) == 20000
+        assert result["stdout_original_length"] == 25001
+        assert result["stdout_truncated"] is True
+        assert len(result["stderr"]) == 20000
+        assert result["stderr_original_length"] == 23000
+        assert result["stderr_truncated"] is True
+        assert bool(result.get("timeout")) is timeout_mode
     finally:
         runner_runtime.stop_execution_runner()
 

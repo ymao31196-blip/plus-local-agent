@@ -25,9 +25,16 @@ def session_runtime_descriptors() -> tuple[CapabilityDescriptor, ...]:
             remote_name="process_session",
             title="Persistent Process Session",
             description=(
-                "Open, write, close stdin, read, resize, terminate, or close one "
-                "bounded persistent allow-listed local process session. The stable "
-                "default backend is pipe; native Windows ConPTY can be requested explicitly."
+                "Control an existing bounded process session or an already-approved Host Shell session. For a "
+                "Host Shell, first call runtime.host_shell_session_request, wait for "
+                "runtime.host_shell_session_status=status=running and its session_id, then use action=write to "
+                "send command text, action=read to receive output, action=resize for terminal dimensions, and "
+                "action=close or action=terminate to end it. Host Shell session IDs are owner-bound to the "
+                "proposing ChatGPT conversation and are returned only after PLA Desktop approval. action=open "
+                "continues to launch only the existing allow-listed local programs; it cannot launch arbitrary "
+                "Shells or bypass Desktop review. The stable default backend is pipe; native Windows ConPTY is "
+                "used for Host Shell sessions. Read with complete_events=true and max_output_bytes >=16384 to "
+                "page retained output without advancing past omitted bytes; follow next_cursor and has_more."
             ),
             input_schema={
                 "type": "object",
@@ -102,6 +109,7 @@ def session_runtime_descriptors() -> tuple[CapabilityDescriptor, ...]:
                         "maximum": MAX_READ_OUTPUT_BYTES,
                         "default": DEFAULT_READ_OUTPUT_BYTES,
                     },
+                    "complete_events": {"type": "boolean", "default": False},
                 },
                 "required": ["action"],
                 "additionalProperties": False,
@@ -110,7 +118,7 @@ def session_runtime_descriptors() -> tuple[CapabilityDescriptor, ...]:
             risk_level="write_local",
             requires_confirmation=False,
             requires_transaction=False,
-            tags=("runtime", "process", "session", "interactive"),
+            tags=("runtime", "process", "session", "interactive", "shell", "terminal", "powershell", "pwsh", "cmd", "git-bash", "wsl"),
         ),
         CapabilityDescriptor(
             id="runtime.confirmed_session_write",

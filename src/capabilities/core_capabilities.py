@@ -7,6 +7,7 @@ capability, create follow-up plans, or bypass target capability policy.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from artifacts.artifact_bridge import (
     artifact_gc as controlled_artifact_gc,
@@ -18,6 +19,14 @@ from artifacts.artifact_bridge import (
 from capabilities.capability_broker import CapabilityBroker
 from capabilities.capability_models import CapabilityDescriptor
 from capabilities.capability_registry import CapabilityRegistry
+from capabilities.batch_read_capabilities import batch_read_descriptor, register_batch_read_handler
+from capabilities.capability_batch import batch_descriptor, register_batch_handler
+from capabilities.component_index import ComponentIndex
+from capabilities.native_capabilities import (
+    local_receipt_contract, native_core_descriptors, register_native_core_handlers,
+    register_native_local_handlers,
+)
+from capabilities.skill_discovery import SkillDiscovery
 from routing.capability_steering import (
     route_generic_request,
     routing_catalog,
@@ -25,6 +34,7 @@ from routing.capability_steering import (
 )
 from routing.routing_audit import audit_routing
 from runtime.event_runtime import EventStore
+from runtime.sync_receipt import supports_local_receipt
 from hooks.observer_hook_runtime import ObserverHookRuntime
 from hooks.gate_hook_runtime import GateHookRuntime
 from tooling.internal_tool_executor import INTERNAL_TOOL_SCHEMAS
@@ -103,19 +113,22 @@ _CORE_LOCAL_TOOL_POLICIES = {
 }
 
 
-def core_local_tool_descriptors() -> tuple[CapabilityDescriptor, ...]:
+def core_local_tool_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
     """Mirror low-frequency local tools behind the dynamic core capability surface."""
 
     descriptors = []
     for tool_name, (risk_level, tags) in _CORE_LOCAL_TOOL_POLICIES.items():
         schema = _INTERNAL_SCHEMA_BY_NAME[tool_name]
+        description, input_schema = local_receipt_contract(
+            tool_name, risk_level, schema["description"], schema["input_schema"], receipts=receipts,
+        )
         descriptors.append(
             _descriptor(
                 f"core.{tool_name}",
                 tool_name,
                 tool_name.replace("_", " ").title(),
-                schema["description"],
-                schema["input_schema"],
+                description,
+                input_schema,
                 risk_level=risk_level,
                 tags=tags,
             )
@@ -324,6 +337,36 @@ def core_transaction_descriptors() -> tuple[CapabilityDescriptor, ...]:
 
 def core_routing_descriptors() -> tuple[CapabilityDescriptor, ...]:
     return (
+        _descriptor(
+            "core.component_search", "component_search", "Discover logical components",
+            "Find related logical components by task; return compact purpose summaries and matching enabled Skill metadata, not full tool manuals, schemas or Skill content. "
+            "Empty query browses components. Use the returned registry_revision (discovery generation including manifest changes) with next_offset for continuation. No execution or permission change.",
+            {"type": "object", "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 5},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "include_unavailable": {"type": "boolean", "default": False},
+                "expected_revision": {"type": ["integer", "null"], "minimum": 0, "default": None},
+                "expected_skill_revision": {"type": ["string", "null"], "default": None},
+                "include_skills": {"type":"boolean", "default":True}},
+             "required": ["query"], "additionalProperties": False},
+            risk_level="read", tags=("component", "discovery", "search"),
+        ),
+        _descriptor(
+            "core.component_expand", "component_expand", "Expand logical component",
+            "List compact tool summaries in a selected logical component. An optional query filters and ranks tools; an empty query preserves browse order. With include_schemas=true and limit<=8, return bounded exact contracts without extra describe calls. Use capability_describe for omitted contracts. "
+            "Use next_offset and the returned registry_revision (discovery generation including manifest changes) for continuation. An initial expansion (offset=0) may refresh a stale version for an exact available component; revision_rebased reports this. A stale continuation is rejected; restart at offset=0.",
+            {"type": "object", "properties": {
+                "component_id": {"type": "string"},
+                "query": {"type": "string", "default": ""},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100},
+                "include_unavailable": {"type": "boolean", "default": False},
+                "expected_revision": {"type": ["integer", "null"], "minimum": 0, "default": None},
+                "include_schemas": {"type":"boolean", "default":False}},
+             "required": ["component_id"], "additionalProperties": False},
+            risk_level="read", tags=("component", "discovery", "expand"),
+        ),
         _descriptor(
             "core.capability_route",
             "capability_route",
@@ -538,8 +581,8 @@ def core_gate_descriptors() -> tuple[CapabilityDescriptor, ...]:
     )
 
 
-def core_release_descriptors() -> tuple[CapabilityDescriptor, ...]:
-    return (
+def core_release_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
+    entries = (
         _descriptor(
             "core.git_refresh_index",
             "git_refresh_index",
@@ -625,9 +668,32 @@ def core_release_descriptors() -> tuple[CapabilityDescriptor, ...]:
             requires_confirmation=True,
         ),
     )
+    if not receipts:
+        return entries
+    return tuple(replace(d, description=d.description + (
+        " Confirmed index refresh retains durable phases; use runtime.task_result and core.maintenance_receipt_probe; never replay."
+        if d.remote_name == "git_refresh_index" else
+        " Confirmed calls retain a durable receipt. Provide receipt_id before dispatch; never replay. "
+        "Use runtime.task_result and core.git_release_probe to inspect uncertain outcomes."),
+        input_schema={**d.input_schema, "properties": {**d.input_schema["properties"],
+            "receipt_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$", "default": None}}})
+        if d.remote_name in {"git_tag", "git_push", "git_refresh_index"} else d for d in entries) + (
+        _descriptor("core.git_release_probe", "git_release_probe", "Inspect Release Receipt Refs",
+            "Read-only observation of exact refs for a prior confirmed release receipt; no mutations or replay. "
+            "Requires the same repository and configured push endpoint identity.",
+            {"type": "object", "properties": {"task_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}},
+             "required": ["task_id"], "additionalProperties": False},
+            risk_level="read", tags=("git", "receipt", "recovery", "verification")),
+        _descriptor("core.maintenance_receipt_probe", "maintenance_receipt_probe",
+            "Inspect Maintenance Receipt",
+            "Read current original Git index bytes or approved QMD config evidence. No rebuild, lock removal or replay.",
+            {"type":"object","properties":{"task_id":{"type":"string","pattern":"^[0-9a-f]{32}$"}},
+             "required":["task_id"],"additionalProperties":False},
+            risk_level="read",tags=("index","receipt","verification")),
+    )
 
 
-def core_artifact_descriptors() -> tuple[CapabilityDescriptor, ...]:
+def core_artifact_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
     """Artifact persistence capabilities exposed through the broker surface."""
 
     sha_schema = {
@@ -636,7 +702,7 @@ def core_artifact_descriptors() -> tuple[CapabilityDescriptor, ...]:
             {"type": "null"},
         ]
     }
-    return (
+    entries = (
         _descriptor(
             "core.artifact_materialize",
             "artifact_materialize",
@@ -698,7 +764,7 @@ def core_artifact_descriptors() -> tuple[CapabilityDescriptor, ...]:
             "core.artifact_gc_preview",
             "artifact_gc_preview",
             "Preview Artifact Cleanup",
-            "Inspect expired artifact cleanup candidates without deleting anything.",
+            "Inspect expired and interrupted artifact cleanup candidates without deleting anything.",
             {
                 "type": "object",
                 "properties": {},
@@ -711,10 +777,10 @@ def core_artifact_descriptors() -> tuple[CapabilityDescriptor, ...]:
             "core.artifact_gc",
             "artifact_gc",
             "Cleanup Expired Artifacts",
-            "Delete expired artifact candidates that are not protected by live descendants.",
+            "Delete expired artifact candidates not protected by live descendants. Optionally recover verified interrupted private artifacts.",
             {
                 "type": "object",
-                "properties": {},
+                "properties": {"recover_interrupted": {"type": "boolean", "default": False}},
                 "additionalProperties": False,
             },
             risk_level="destructive",
@@ -739,11 +805,37 @@ def core_artifact_descriptors() -> tuple[CapabilityDescriptor, ...]:
             requires_confirmation=True,
         ),
     )
+    if not receipts:
+        return entries
+    return tuple(replace(d, description=d.description + (
+        " Calls persist a publication receipt. Provide receipt_id; use runtime.task_result and core.file_publication_receipt_probe; never replay."
+        if d.remote_name == "artifact_materialize" else
+        " Confirmed calls persist a receipt and per-target evidence before deletion. Provide receipt_id; never replay. "
+        "Use runtime.task_result and core.artifact_mutation_receipt_probe for current evidence."),
+        input_schema={**d.input_schema, "properties": {**d.input_schema["properties"],
+            "receipt_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$", "default": None}}})
+        if d.remote_name in {"artifact_gc", "artifact_revoke", "artifact_materialize"} else d for d in entries) + (
+        _descriptor("core.artifact_mutation_receipt_probe", "artifact_mutation_receipt_probe",
+            "Inspect Artifact Deletion Receipt",
+            "Observe current presence of recorded targets in the original store. Read-only, paged, no replay or deletion.",
+            {"type": "object", "properties": {
+                "task_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                "target_offset": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807, "default": 0},
+                "target_limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}},
+             "required": ["task_id"], "additionalProperties": False},
+            risk_level="read", tags=("artifact", "receipt", "verification")),
+        _descriptor("core.file_publication_receipt_probe", "file_publication_receipt_probe",
+            "Inspect File Publication Receipt",
+            "Compare the original retained authorized destination to the staged and previous SHA-256/size. Read-only; no materialize, download or replay.",
+            {"type": "object", "properties": {"task_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}},
+             "required": ["task_id"], "additionalProperties": False},
+            risk_level="read", tags=("file", "receipt", "verification")),
+    )
 
 
-def core_network_descriptors() -> tuple[CapabilityDescriptor, ...]:
+def core_network_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
     """Explicit public-network capabilities; no generic process or batch route."""
-    return (
+    entries = (
         _descriptor(
             "core.http_probe", "http_probe", "Public HTTPS Status Probe",
             "检查公开HTTPS的HEAD/GET状态与少量响应头；不读取正文。可显式采用本机系统HTTP代理+受验证公网IP连接。",
@@ -795,13 +887,22 @@ def core_network_descriptors() -> tuple[CapabilityDescriptor, ...]:
     )
 
 
-def core_index_descriptors() -> tuple[CapabilityDescriptor, ...]:
+    if not receipts:
+        return entries
+    return tuple(replace(d, description=d.description +
+        " Confirmed calls retain a publication receipt. Provide receipt_id; use runtime.task_result and core.file_publication_receipt_probe; never replay.",
+        input_schema={**d.input_schema, "properties": {**d.input_schema["properties"],
+            "receipt_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$", "default": None}}})
+        if d.remote_name == "http_download" else d for d in entries)
+
+
+def core_index_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
     """Optional QMD project-local Markdown index; all paths are root-governed."""
     location = {
         "root": {"type": "string", "minLength": 1, "default": "workspace"},
         "directory": {"type": "string", "minLength": 1},
     }
-    return (
+    entries = (
         _descriptor(
             "core.workspace_index_init", "workspace_index_init", "Initialize Local Workspace Index",
             "为已授权工作区创建.qmd本地Markdown索引并执行首次增量扫描；仅使用受控QMD引擎。",
@@ -840,7 +941,16 @@ def core_index_descriptors() -> tuple[CapabilityDescriptor, ...]:
     )
 
 
-def core_workspace_descriptors() -> tuple[CapabilityDescriptor, ...]:
+    if not receipts:
+        return entries
+    return tuple(replace(d,description=d.description+
+        " Confirmed calls retain maintenance phases; use runtime.task_result and core.maintenance_receipt_probe; never replay.",
+        input_schema={**d.input_schema,"properties":{**d.input_schema["properties"],
+            "receipt_id":{"type":["string","null"],"pattern":"^[0-9a-f]{32}$","default":None}}})
+        if d.remote_name in {"workspace_index_init","workspace_index_refresh"} else d for d in entries)
+
+
+def core_workspace_descriptors(*, receipts=False) -> tuple[CapabilityDescriptor, ...]:
     """Machine-local workspace authorization controls."""
 
     sha_schema = {
@@ -849,7 +959,7 @@ def core_workspace_descriptors() -> tuple[CapabilityDescriptor, ...]:
             {"type": "null"},
         ]
     }
-    return (
+    entries = (
         _descriptor(
             "core.workspace_roots_get",
             "workspace_roots_get",
@@ -916,6 +1026,22 @@ def core_workspace_descriptors() -> tuple[CapabilityDescriptor, ...]:
             requires_confirmation=True,
         ),
     )
+    if not receipts:
+        return entries
+    return tuple(replace(d, description=d.description +
+        " Confirmed calls persist a receipt before dispatch. Provide receipt_id; never replay. "
+        "Use runtime.task_result and core.workspace_root_receipt_probe for current evidence.",
+        input_schema={**d.input_schema, "properties": {**d.input_schema["properties"],
+            "receipt_id": {"type": ["string", "null"], "pattern": "^[0-9a-f]{32}$", "default": None}}})
+        if d.remote_name in {"workspace_root_upsert", "workspace_root_remove"} else d for d in entries) + (
+        _descriptor("core.workspace_root_receipt_probe", "workspace_root_receipt_probe",
+            "Inspect Workspace Permission Receipt",
+            "Compare the current original registry's exact bytes and effective permissions with a confirmed prior receipt. "
+            "Read-only; does not grant, remove, restore or replay permissions.",
+            {"type": "object", "properties": {"task_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"}},
+             "required": ["task_id"], "additionalProperties": False},
+            risk_level="read", tags=("workspace-registry", "receipt", "verification")),
+    )
 
 
 def register_core_transaction_capabilities(
@@ -925,18 +1051,22 @@ def register_core_transaction_capabilities(
     event_store: EventStore | None = None,
     observer_hooks: ObserverHookRuntime | None = None,
     gate_hooks: GateHookRuntime | None = None,
+    task_store_getter=None,
 ) -> None:
     """Register stable core governance capabilities and in-process handlers."""
 
     descriptors = [
         *core_routing_descriptors(),
         *core_transaction_descriptors(),
-        *core_release_descriptors(),
-        *core_artifact_descriptors(),
-        *core_workspace_descriptors(),
-        *core_network_descriptors(),
-        *core_index_descriptors(),
-        *core_local_tool_descriptors(),
+        *core_release_descriptors(receipts=task_store_getter is not None),
+        *core_artifact_descriptors(receipts=task_store_getter is not None),
+        *core_workspace_descriptors(receipts=task_store_getter is not None),
+        *core_network_descriptors(receipts=task_store_getter is not None),
+        *core_index_descriptors(receipts=task_store_getter is not None),
+        *core_local_tool_descriptors(receipts=task_store_getter is not None),
+        *native_core_descriptors(receipts=task_store_getter is not None),
+        batch_read_descriptor(),
+        batch_descriptor(),
     ]
     if event_store is not None:
         descriptors.extend(core_event_descriptors())
@@ -950,6 +1080,20 @@ def register_core_transaction_capabilities(
         enabled=True,
     )
 
+    register_native_core_handlers(broker, task_store_getter)
+    register_batch_read_handler(broker)
+    register_batch_handler(registry, broker, task_store_getter)
+    component_index = ComponentIndex(registry)
+    discovery = SkillDiscovery(registry, broker, component_index)
+
+    async def component_search_handler(args):
+        return await discovery.search(**args)
+
+    async def component_expand_handler(args):
+        return await discovery.expand(**args)
+
+    broker.register_internal_handler("core.component_search", component_search_handler)
+    broker.register_internal_handler("core.component_expand", component_expand_handler)
     broker.register_internal_handler(
         "core.capability_route",
         lambda args: route_generic_request(
@@ -1031,46 +1175,75 @@ def register_core_transaction_capabilities(
         "core.transaction_complete_external",
         complete_external_handler,
     )
-    broker.register_internal_handler(
-        "core.git_refresh_index",
-        lambda args: controlled_git_refresh_index(
-            args["changes"],
-            args["expected_head"],
-            args.get("cwd", "."),
-            "pla",
-        ),
-    )
-    broker.register_internal_handler(
-        "core.git_tag",
-        lambda args: controlled_git_tag(
-            args["tag"],
-            args["expected_head"],
-            args.get("cwd", "."),
-            "pla",
-        ),
-    )
-    broker.register_internal_handler(
-        "core.git_push",
-        lambda args: controlled_git_push(
-            args["remote"],
-            args["branch"],
-            args["expected_head"],
-            args.get("tags", []),
-            "PUSH",
-            args.get("cwd", "."),
-            "pla",
-        ),
-    )
-    broker.register_internal_handler(
-        "core.artifact_materialize",
-        lambda args: controlled_materialize_artifact(
-            args["artifact_id"],
-            args["destination_path"],
-            args.get("root", "workspace"),
-            args.get("overwrite", False),
-            args.get("expected_sha256"),
-        ),
-    )
+    if task_store_getter is None:
+        broker.register_internal_handler(
+            "core.git_refresh_index",
+            lambda args: controlled_git_refresh_index(
+                args["changes"],args["expected_head"],args.get("cwd","."),"pla"),
+        )
+        broker.register_internal_handler(
+            "core.git_tag",
+            lambda args: controlled_git_tag(
+                args["tag"], args["expected_head"], args.get("cwd", "."), "pla"),
+        )
+        broker.register_internal_handler(
+            "core.git_push",
+            lambda args: controlled_git_push(
+                args["remote"], args["branch"], args["expected_head"], args.get("tags", []),
+                "PUSH", args.get("cwd", "."), "pla"),
+        )
+    else:
+        async def confirmed_git_refresh(args):
+            request={"tool":"git_refresh_index","arguments":{"changes":args["changes"],
+                "expected_head":args["expected_head"],"cwd":args.get("cwd","."),"root":"pla"}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_maintenance,request,args.get("receipt_id"))
+
+        async def maintenance_probe(args):
+            return await asyncio.to_thread(task_store_getter().probe_maintenance,args["task_id"])
+
+        broker.register_internal_handler("core.git_refresh_index",confirmed_git_refresh)
+        broker.register_internal_handler("core.maintenance_receipt_probe",maintenance_probe)
+        async def confirmed_tag(args):
+            request = {"tool": "git_tag", "arguments": {"tag": args["tag"],
+                "expected_head": args["expected_head"], "cwd": args.get("cwd", "."), "root": "pla"}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_release, request, args.get("receipt_id"))
+
+        async def confirmed_push(args):
+            request = {"tool": "git_push", "arguments": {"remote": args["remote"],
+                "branch": args["branch"], "tags": args.get("tags", []), "expected_head": args["expected_head"],
+                "confirmation": "PUSH", "cwd": args.get("cwd", "."), "root": "pla"}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_release, request, args.get("receipt_id"))
+
+        async def release_probe(args):
+            return await asyncio.to_thread(task_store_getter().probe_git_release, args["task_id"])
+
+        broker.register_internal_handler("core.git_tag", confirmed_tag)
+        broker.register_internal_handler("core.git_push", confirmed_push)
+        broker.register_internal_handler("core.git_release_probe", release_probe)
+    if task_store_getter is None:
+        broker.register_internal_handler(
+            "core.artifact_materialize",
+            lambda args: controlled_materialize_artifact(
+                args["artifact_id"],
+                args["destination_path"],
+                args.get("root", "workspace"),
+                args.get("overwrite", False),
+                args.get("expected_sha256"),
+            ),
+        )
+    else:
+        async def materialize(args):
+            request = {"tool": "artifact_materialize", "arguments": {
+                "artifact_id": args["artifact_id"], "destination_path": args["destination_path"],
+                "root": args.get("root", "workspace"), "overwrite": args.get("overwrite", False),
+                "expected_sha256": args.get("expected_sha256")}}
+            return await asyncio.to_thread(task_store_getter().execute_file_publication, request, args.get("receipt_id"))
+
+        async def publication_probe(args):
+            return await asyncio.to_thread(task_store_getter().probe_file_publication, args["task_id"])
+
+        broker.register_internal_handler("core.artifact_materialize", materialize)
+        broker.register_internal_handler("core.file_publication_receipt_probe", publication_probe)
     broker.register_internal_handler(
         "core.artifact_metadata",
         lambda args: controlled_artifact_metadata(args["artifact_id"]),
@@ -1086,43 +1259,78 @@ def register_core_transaction_capabilities(
         "core.artifact_gc_preview",
         lambda _args: controlled_artifact_gc(dry_run=True),
     )
-    broker.register_internal_handler(
-        "core.artifact_gc",
-        lambda _args: controlled_artifact_gc(dry_run=False),
-    )
-    broker.register_internal_handler(
-        "core.artifact_revoke",
-        lambda args: controlled_revoke_artifact(args["artifact_id"]),
-    )
+    if task_store_getter is None:
+        broker.register_internal_handler(
+            "core.artifact_gc",
+            lambda args: controlled_artifact_gc(dry_run=False, recover_interrupted=args.get("recover_interrupted", False)),
+        )
+        broker.register_internal_handler(
+            "core.artifact_revoke",
+            lambda args: controlled_revoke_artifact(args["artifact_id"]),
+        )
+    else:
+        async def confirmed_gc(args):
+            request = {"tool": "artifact_gc", "arguments": {"recover_interrupted": args.get("recover_interrupted", False)}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_artifact, request, args.get("receipt_id"))
+
+        async def confirmed_revoke(args):
+            request = {"tool": "artifact_revoke", "arguments": {"artifact_id": args["artifact_id"]}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_artifact, request, args.get("receipt_id"))
+
+        async def artifact_probe(args):
+            return await asyncio.to_thread(task_store_getter().probe_artifact_mutation,
+                args["task_id"], args.get("target_offset", 0), args.get("target_limit", 100))
+
+        broker.register_internal_handler("core.artifact_gc", confirmed_gc)
+        broker.register_internal_handler("core.artifact_revoke", confirmed_revoke)
+        broker.register_internal_handler("core.artifact_mutation_receipt_probe", artifact_probe)
     broker.register_internal_handler(
         "core.workspace_roots_get",
         lambda _args: controlled_workspace_roots_get(),
     )
-    broker.register_internal_handler(
-        "core.workspace_root_upsert",
-        lambda args: controlled_workspace_root_upsert(
-            args["name"],
-            args["path"],
-            args.get("read", True),
-            args.get("write", False),
-            args.get("execute", False),
-            args["expected_sha256"],
-        ),
-    )
-    broker.register_internal_handler(
-        "core.workspace_root_remove",
-        lambda args: controlled_workspace_root_remove(
-            args["name"],
-            args["expected_sha256"],
-        ),
-    )
+    if task_store_getter is None:
+        broker.register_internal_handler(
+            "core.workspace_root_upsert",
+            lambda args: controlled_workspace_root_upsert(
+                args["name"], args["path"], args.get("read", True), args.get("write", False),
+                args.get("execute", False), args["expected_sha256"]),
+        )
+        broker.register_internal_handler(
+            "core.workspace_root_remove",
+            lambda args: controlled_workspace_root_remove(args["name"], args["expected_sha256"]),
+        )
+    else:
+        async def confirmed_upsert(args):
+            request = {"tool": "workspace_root_upsert", "arguments": {"name": args["name"],
+                "path": args["path"], "read": args.get("read", True), "write": args.get("write", False),
+                "execute": args.get("execute", False), "expected_sha256": args["expected_sha256"]}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_workspace, request, args.get("receipt_id"))
+
+        async def confirmed_remove(args):
+            request = {"tool": "workspace_root_remove", "arguments": {"name": args["name"],
+                "expected_sha256": args["expected_sha256"]}}
+            return await asyncio.to_thread(task_store_getter().execute_confirmed_workspace, request, args.get("receipt_id"))
+
+        async def registry_probe(args):
+            return await asyncio.to_thread(task_store_getter().probe_workspace_registry, args["task_id"])
+
+        broker.register_internal_handler("core.workspace_root_upsert", confirmed_upsert)
+        broker.register_internal_handler("core.workspace_root_remove", confirmed_remove)
+        broker.register_internal_handler("core.workspace_root_receipt_probe", registry_probe)
     # HTTP and TCP operations block on sockets; offload to avoid freezing
     # the MCP event loop. asyncio.to_thread also carries cancellation context.
     async def _network_probe_handler(args: dict) -> dict:
         return await asyncio.to_thread(controlled_http_probe, **args)
 
     async def _network_download_handler(args: dict) -> dict:
-        return await asyncio.to_thread(controlled_http_download, **args)
+        if task_store_getter is None:
+            return await asyncio.to_thread(controlled_http_download, **args)
+        request = {"tool": "http_download", "arguments": {
+            "url": args["url"], "destination": args["destination"],
+            "root": args.get("root", "workspace"), "overwrite": args.get("overwrite", False),
+            "timeout": args.get("timeout", 20), "max_bytes": args.get("max_bytes", 52428800),
+            "max_redirects": args.get("max_redirects", 3), "transport": args.get("transport", "direct")}}
+        return await asyncio.to_thread(task_store_getter().execute_file_publication, request, args.get("receipt_id"))
 
     async def _network_diagnose_handler(args: dict) -> dict:
         return await asyncio.to_thread(controlled_network_diagnose, **args)
@@ -1137,10 +1345,18 @@ def register_core_transaction_capabilities(
         ("workspace_index_status", controlled_index_status),
         ("workspace_index_search", controlled_index_search),
     ):
-        async def _index_handler(args: dict, function=function) -> dict:
+        async def _index_handler(args: dict, function=function, name=name) -> dict:
+            if task_store_getter is not None and name in {"workspace_index_init","workspace_index_refresh"}:
+                request={"tool":name,"arguments":{"root":args.get("root","workspace"),"directory":args["directory"]}}
+                return await asyncio.to_thread(task_store_getter().execute_confirmed_maintenance,request,args.get("receipt_id"))
             return await asyncio.to_thread(function, **args)
         broker.register_internal_handler(f"core.{name}", _index_handler)
+    receipt_policies = {name: policy for name, policy in _CORE_LOCAL_TOOL_POLICIES.items()
+                        if task_store_getter is not None and supports_local_receipt(name, policy[0])}
+    register_native_local_handlers(broker, "core", receipt_policies, task_store_getter)
     for tool_name in _CORE_LOCAL_TOOL_POLICIES:
+        if tool_name in receipt_policies:
+            continue
         function = LOCAL_TOOL_FUNCTIONS[tool_name]
         broker.register_internal_handler(
             f"core.{tool_name}",

@@ -1,0 +1,90 @@
+{
+  "manifest_version": 3,
+  "name": "PLA Browser Companion",
+  "version": "2.1.56",
+  "description": "PLA runtime monitor and integrated mode engine.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApKQP62/XZPiJ3jyWLj+w7fxmlJoG/yOgiICehlqD1LkJds5twRWCMB91WRXi5W6FCQ/vQPGGuyAF9/ojHq313mrdlx0VnYqwYJd8IIF4Y7gMO6/Vwcu85uTKqUA+9VjRdMHAzJNs3toJi4rhv7WHa5GZ29oA24FlV4uxcelpxHh30c6bMdzcJp4oEsc+cQ7MpmdiroW+7OlUIQ3gcmZtZrcCyveGYTJ5GibL7DEO45jKlMtQjLzPluyd6nkldkeXgZZTec+0flxikUITPaEd3NLXdY3JtlOgOtUdl3rCX4zoTMg/BXaROScEqYT1KBs1cUMCBpXHSWdQpcLWtixFMwIDAQAB",
+  "minimum_chrome_version": "125",
+  "permissions": [
+    "nativeMessaging",
+    "sidePanel",
+    "storage",
+    "debugger",
+    "tabs",
+    "alarms",
+    "scripting",
+    "tabGroups"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "PLA local runtime",
+    "default_icon": {
+      "32": "icons/pla-32.png",
+      "128": "icons/pla-128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "i18n.js",
+        "chatgpt-dom.js",
+        "app-palette.js",
+        "session_identity.js",
+        "dom_adapter.js",
+        "pla-finish-evidence.js",
+        "pairing_adapter.js",
+        "pla-mode-port.js",
+        "mode_view.js",
+        "content.js",
+        "pla-view.js"
+      ],
+      "css": [
+        "overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "fiber.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "usage.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ],
+  "version_name": "PLA Browser Companion / Mode engine 2.1.56",
+  "default_locale": "en",
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "http://127.0.0.1:48765/*"
+  ],
+  "icons": {
+    "32": "icons/pla-32.png",
+    "128": "icons/pla-128.png"
+  }
+}

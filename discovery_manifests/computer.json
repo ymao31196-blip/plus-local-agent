@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "computer",
+  "components": [
+    {
+      "id": "desktop",
+      "title": "Desktop computer use",
+      "description": "Inspect and interact with desktop application UI.",
+      "aliases": [
+        "computer use",
+        "desktop",
+        "gui",
+        "桌面",
+        "窗口",
+        "鼠标",
+        "键盘",
+        "界面"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "查看桌面应用窗口",
+        "点击和操作桌面界面控件",
+        "执行需要图形界面交互的流程"
+      ],
+      "examples": [
+        "在桌面应用中点击保存按钮",
+        "检查当前活动窗口"
+      ],
+      "tags": [
+        "desktop",
+        "gui",
+        "computer-use"
+      ],
+      "default": true
+    }
+  ]
+}

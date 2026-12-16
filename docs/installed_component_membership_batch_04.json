@@ -1,0 +1,559 @@
+{
+  "captured_date": "2026-11-26",
+  "registry_revision": 16,
+  "batch": 4,
+  "groups": [
+    {
+      "component_id": "office.shared",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.office_enhancement_status",
+          "title": "Office Enhancement Status",
+          "description": "Check the Office补强 runtime: artifact-tool, PyMuPDF, lxml, pywin32, Node.js and PowerPoint/WPS COM registration.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.office_preview_image",
+          "title": "Preview Office Rendered Image",
+          "description": "Return a PNG or JPEG preview as MCP image content from an authorized workspace path; limited to 5 MB.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.office_status",
+          "title": "Office Unified Backend Status",
+          "description": "Report WPS and Office Enhancement backend discovery independently. Availability here does not imply action-level verification.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_cache_data",
+          "title": "Wps Cache Data",
+          "description": "缓存数据到MCP Server，用于跨应用数据传递。例如：从Excel读取数据后缓存，然后在PPT中使用。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_check_connection",
+          "title": "Check WPS Connection",
+          "description": "检查WPS Office连接状态",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_clear_cache",
+          "title": "Wps Clear Cache",
+          "description": "清除MCP Server中的缓存数据",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_get_app_info",
+          "title": "Read WPS App Info",
+          "description": "获取WPS应用的基本信息。\n\n使用场景：\n- \"WPS是什么版本\"\n- \"查看WPS信息\"\n- \"获取应用状态\"\n\n特点：\n- 返回WPS版本号、构建信息\n- 返回当前打开的文档信息\n- 返回运行平台信息",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_get_selected_text",
+          "title": "Wps Common Get Selected Text",
+          "description": "获取当前文档中选中的文本内容。\n\n使用场景：\n- \"读取我选中的内容\"\n- \"获取当前选区的文字\"\n- \"看看我选了什么\"\n\n特点：\n- 返回当前选区的纯文本内容\n- 适用于Word、Excel、PPT",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_ping",
+          "title": "Ping WPS Office",
+          "description": "检测WPS应用连接状态。\n\n使用场景：\n- \"WPS连上了吗\"\n- \"检查一下WPS是否在线\"\n- \"测试WPS连接\"\n\n特点：\n- 快速检测WPS加载项是否可达\n- 返回连接状态信息",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_save",
+          "title": "Save WPS Document",
+          "description": "保存当前文档。\n\n使用场景：\n- \"保存一下\"\n- \"Ctrl+S\"\n- \"把修改存起来\"\n\n特点：\n- 自动保存当前活动文档\n- 如果文档从未保存过，可能会提示选择保存路径",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_save_as",
+          "title": "Save WPS Document As",
+          "description": "将当前文档另存为指定路径和格式。\n\n使用场景：\n- \"另存为到桌面\"\n- \"换个名字保存\"\n- \"保存一份副本到指定位置\"\n\n特点：\n- 支持指定完整文件路径\n- 可选指定保存格式",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_set_selected_text",
+          "title": "Wps Common Set Selected Text",
+          "description": "替换当前文档中选中的文本内容。\n\n使用场景：\n- \"把选中的内容替换成xxx\"\n- \"修改选区的文字\"\n- \"用新内容替换选中部分\"\n\n特点：\n- 将当前选区的文本替换为指定内容\n- 适用于Word、Excel、PPT",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_common_wire_check",
+          "title": "Wps Common Wire Check",
+          "description": "检查与WPS加载项之间的通信线路状态。\n\n使用场景：\n- \"检查通信状态\"\n- \"诊断连接问题\"\n- \"通信线路是否正常\"\n\n特点：\n- 比ping更详细的通信诊断\n- 返回线路延迟、协议状态等信息",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_convert_format",
+          "title": "Wps Convert Format",
+          "description": "将当前文档转换为其他格式。\n\n使用场景：\n- \"把docx转成doc格式\"\n- \"保存为旧版Excel格式兼容老系统\"\n- \"把PPT转成pptx\"\n- \"导出为RTF格式\"\n- \"转换成HTML网页格式\"\n\n支持的格式：\n- Word: doc, docx, rtf, txt, html, xml\n- Excel: xls, xlsx, xlsm, xlsb, csv, html\n- PPT: ppt, pptx, pptm, html, png, jpg, gif, bmp\n\n注意：\n- 转换时会保留原文档，另存为新格式\n- 某些格式转换可能会丢失部分效果（如doc不支持的新特性）",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_convert_to_pdf",
+          "title": "Wps Convert To Pdf",
+          "description": "将当前文档转换为PDF格式。支持Word、Excel、PPT文档。\n\n使用场景：\n- \"把这个Word转成PDF\"\n- \"导出PDF给客户看\"\n- \"把表格保存成PDF格式\"\n- \"PPT转PDF方便打印\"\n\n特点：\n- 自动检测当前打开的文档类型\n- 可以指定输出路径，不指定则使用原文件名.pdf\n- 保持原文档格式和排版",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_execute_method",
+          "title": "Execute Raw WPS Method",
+          "description": "执行自定义WPS API方法",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_get_cached_data",
+          "title": "Wps Get Cached Data",
+          "description": "从MCP Server获取缓存的数据，用于跨应用数据传递。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_insert_text",
+          "title": "Wps Insert Text",
+          "description": "在当前文档中插入文本",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_list_cache",
+          "title": "Wps List Cache",
+          "description": "列出MCP Server中所有缓存的数据键名",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "office.word",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.wps_get_active_document",
+          "title": "Wps Get Active Document",
+          "description": "获取当前打开的WPS文字文档信息",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_apply_style",
+          "title": "Wps Word Apply Style",
+          "description": "应用Word样式到当前选中区域或指定范围。\n\n支持的常用样式：\n- 标题1、标题2、标题3...（或 Heading 1, Heading 2...）\n- 正文、正文首行缩进\n- 引用、强调\n- 列表段落\n\n使用场景：\n- \"把这段设成标题1\"\n- \"应用正文样式\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_enable_track_changes",
+          "title": "Wps Word Enable Track Changes",
+          "description": "开启或关闭Word文档的修订模式（Track Changes）。\n在执行校对修改前必须先开启修订模式，确保所有修改可追溯。\n\n使用场景：\n- \"开始校对，开启修订模式\"\n- \"关闭修订模式\"\n- \"开启修订，我要开始改文档了\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_find_in_document",
+          "title": "Wps Word Find In Document",
+          "description": "在Word文档中查找文本并返回位置信息，不执行替换操作。\n\n使用场景：\n- \"找一下'项目名称'在文档的哪个位置\"\n- \"看看文档里有哪些地方需要填写\"\n- 在使用smart_fill_field之前，先用此工具定位关键字\n\n返回信息包括：匹配文本、字符起止位置、所在段落索引、上下文（前后50字符）。\n与find_replace不同，此工具仅查找不替换，返回位置信息供后续操作使用。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_find_replace",
+          "title": "Wps Word Find Replace",
+          "description": "在Word文档中查找并替换文本。\n\n使用场景：\n- \"把所有的'公司'替换成'集团'\"\n- \"把文档里的错别字改过来\"\n- \"批量替换某个词\"\n\n支持选项：\n- 区分大小写\n- 全字匹配\n- 全部替换或仅替换一处",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_generate_doc_toc",
+          "title": "Wps Word Generate Doc Toc",
+          "description": "自动生成文档目录。根据文档中的标题样式自动生成目录。\n\n前提条件：文档中的标题必须使用\"标题1\"、\"标题2\"等样式。\n\n使用场景：\n- \"帮我生成目录\"\n- \"在文档开头插入目录\"\n- \"自动生成文档目录\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_generate_toc",
+          "title": "Wps Word Generate Toc",
+          "description": "根据文档中的标题样式自动生成目录。\n\n前提条件：文档中的标题必须使用\"标题1\"、\"标题2\"等样式。\n\n使用场景：\n- \"帮我生成目录\"\n- \"在文档开头插入目录\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_get_active_document",
+          "title": "Wps Word Get Active Document",
+          "description": "获取当前WPS Writer活动文档的基本信息",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_get_document_text",
+          "title": "Wps Word Get Document Text",
+          "description": "获取当前Word文档的文本内容。\n\n使用场景：\n- \"读取文档内容\"\n- \"获取文档的前100个字符\"\n- \"查看文档从第50到第200个字符的内容\"\n\n可指定起始和结束位置来获取部分文本。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_get_open_documents",
+          "title": "Wps Word Get Open Documents",
+          "description": "获取当前WPS Writer中所有已打开的文档列表。\n\n使用场景：\n- \"看看现在打开了哪些文档\"\n- \"列出所有打开的Word文件\"\n- \"查看当前文档列表\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_get_paragraphs",
+          "title": "Wps Word Get Paragraphs",
+          "description": "获取Word文档的段落结构信息，返回每段的文本、样式和字符位置。\n\n使用场景：\n- \"了解文档的结构\"\n- \"查看文档有哪些段落\"\n- \"帮我看看模板里有哪些需要填写的位置\"\n- 在填写模板前，先读取文档结构以识别填写位置\n\n返回信息包括：段落索引、文本内容、样式名称、字符起止位置。\n支持分页获取（startParagraph/endParagraph），默认返回前50段。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_get_track_changes_status",
+          "title": "Wps Word Get Track Changes Status",
+          "description": "获取当前文档的修订模式状态。\n\n使用场景：\n- \"看看修订模式开了没\"\n- \"当前文档有多少处修订\"\n- \"检查修订状态\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_bookmark",
+          "title": "Wps Word Insert Bookmark",
+          "description": "在当前光标位置或选中区域插入书签。\n\n书签可用于：\n- 交叉引用\n- 超链接跳转目标\n- 文档内快速导航\n\n使用场景：\n- \"在这里插入一个书签\"\n- \"标记这个位置为'章节开头'\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_comment",
+          "title": "Wps Word Insert Comment",
+          "description": "在Word文档选中内容处插入批注",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_footer",
+          "title": "Wps Word Insert Footer",
+          "description": "设置页脚内容。\n\n使用场景：\n- \"给文档加个页脚\"\n- \"设置页脚为页码\"\n- \"修改第1节的页脚\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_header",
+          "title": "Wps Word Insert Header",
+          "description": "设置页眉内容。\n\n使用场景：\n- \"给文档加个页眉\"\n- \"设置页眉为公司名称\"\n- \"修改第2节的页眉\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_image",
+          "title": "Wps Word Insert Image",
+          "description": "在Word文档中插入图片。\n\n使用场景：\n- \"在文档中插入一张图片\"\n- \"把这个截图放到文档里\"\n- \"在光标位置插入logo\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_page_break",
+          "title": "Wps Word Insert Page Break",
+          "description": "在文档光标位置插入分页符",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_section_break",
+          "title": "Wps Word Insert Section Break",
+          "description": "插入分节符，用于将文档分为不同的节，以便对各节应用不同的页面设置。\n\n使用场景：\n- \"插入一个分节符\"\n- \"从下一页开始新的一节\"\n- \"在这里分节\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_table",
+          "title": "Wps Word Insert Table",
+          "description": "在Word文档光标位置插入表格",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_insert_text",
+          "title": "Wps Word Insert Text",
+          "description": "在Word文档中插入文本。\n\n使用场景：\n- \"在文档开头加个标题\"\n- \"在光标位置插入这段话\"\n- \"在文档末尾添加备注\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_open_document",
+          "title": "Wps Word Open Document",
+          "description": "打开指定路径的Word文档。\n\n使用场景：\n- \"打开桌面上的报告.docx\"\n- \"帮我打开这个文件路径的文档\"\n- \"加载指定位置的Word文件\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_proofread_basic",
+          "title": "Wps Word Proofread Basic",
+          "description": "对中文文本进行基础校对，检测常见问题。\n使用正则规则快速检测，纯本地校验，无需 API 调用。\n\n检测范围：\n- 常见易混淆字（的/得/地、在/再 等）\n- 重复字符（如\"了了\"、\"的的\"）\n- 重复标点（如。。、，，、！！、？？）\n- 中英文标点混用\n- 常见错误搭配\n- 数字前后异常空格\n- 常见网络用语/拼写错误\n\n返回每个问题的位置、原文、建议修改和问题类型。\n\n使用场景：\n- 校对前先做基础检查\n- 批量处理段落文本\n- 快速定位文档中的常见错误\n注意：单次最多处理 50000 字符，超出请分批调用。建议每批约 20 段。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_replace_bookmark_content",
+          "title": "Wps Word Replace Bookmark Content",
+          "description": "替换Word文档中书签的内容。通过书签名定位，替换书签范围内的文本，保持原有格式。\n\n使用场景：\n- \"把书签'project_name'的内容改为'XX项目'\"\n- 模板文档使用书签标记填写位置时使用\n\n注意：替换后书签会自动重建，不会丢失。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_replace_range",
+          "title": "Wps Word Replace Range",
+          "description": "按字符范围精确替换Word文档中的文本。\n在修订模式下，此操作会自动产生修订标记。\n\n使用场景：\n- 校对时替换指定位置的错别字\n- 精确替换某一段落中的文本\n- 在已知字符起止位置时替换内容\n\n注意：请先调用 wps_word_enable_track_changes 开启修订模式。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_font",
+          "title": "Wps Word Set Font",
+          "description": "设置字体格式，包括字体名称、字号、加粗、斜体、颜色等。\n\n使用场景：\n- \"把标题改成微软雅黑24号加粗\"\n- \"把这段文字改成红色\"\n- \"全文字体改成宋体小四\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_font_style",
+          "title": "Wps Word Set Font Style",
+          "description": "设置选中文字的字体样式属性",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_line_spacing",
+          "title": "Wps Word Set Line Spacing",
+          "description": "设置段落行距。\n\n使用场景：\n- \"把行距设为1.5倍\"\n- \"设置第3段的行距为2倍\"\n- \"调整行距\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_page_setup",
+          "title": "Wps Word Set Page Setup",
+          "description": "设置文档页面布局，包括页面方向和边距。\n\n使用场景：\n- \"把页面改成横向\"\n- \"设置上下边距为2厘米\"\n- \"调整页面为A4横向，边距2cm\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_paragraph",
+          "title": "Wps Word Set Paragraph",
+          "description": "设置当前段落格式（对齐方式、行间距等）",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_set_text_color",
+          "title": "Wps Word Set Text Color",
+          "description": "设置Word文档中选中文字的颜色",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_smart_fill_field",
+          "title": "Wps Word Smart Fill Field",
+          "description": "智能填写Word模板中的字段。自动识别关键字附近的填写模式，在正确位置插入内容并保持原有格式。\n\n使用场景：\n- \"把项目名称填写为'XX信息化项目'\"\n- \"填写建设单位为'XX公司'\"\n- \"模板里的项目编号填上'2026-001'\"\n- 任何需要在模板文档中\"填写\"而非\"替换\"的场景\n\n支持的填写模式（fill_mode，默认auto自动判断）：\n- auto: 自动判断（推荐）\n- underline: 关键字后有下划线___，替换下划线为填写内容\n- afterColon: 关键字后有冒号（：或:），在冒号后插入\n- afterLabel: 关键字是标签，直接在关键字后插入\n- placeholder: 关键字被{}或【】包裹，替换整个占位符\n\n重要：模板填写场景应优先使用此工具，而非find_replace。find_replace会删除关键字本身并可能破坏格式。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_word_switch_document",
+          "title": "Wps Word Switch Document",
+          "description": "切换到指定名称的文档。\n\n使用场景：\n- \"切换到报告.docx\"\n- \"打开另一个文档窗口\"\n- \"切换到那个合同文档\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "pdf.documents",
+      "provider_id": "pdf",
+      "capabilities": [
+        {
+          "id": "pdf.add_text_watermark_direct",
+          "title": "Add Text Watermark to PDF Artifact",
+          "description": "Create a new watermarked PDF artifact from one PLA PDF artifact. PLA owns the output path and imports the generated PDF back into the Artifact Store.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "qmd-pilot-control.other",
+      "provider_id": "qmd-pilot-control",
+      "capabilities": [
+        {
+          "id": "qmd-pilot-control.pilot_run",
+          "title": "QMD Pilot Workspace Operation",
+          "description": "Restricted trial: update, status, or lexical search only inside PLA-QMD-pilot-20261028.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "qmd-pilot.other",
+      "provider_id": "qmd-pilot",
+      "capabilities": [
+        {
+          "id": "qmd-pilot.get",
+          "title": "Get Document",
+          "description": "Retrieve the full content of a document by its file path or docid. Use paths or docids (#abc123) from search results. Suggests similar files if not found.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "qmd-pilot.multi_get",
+          "title": "Multi-Get Documents",
+          "description": "Retrieve multiple documents by glob pattern (e.g., 'journals/2025-05*.md'), comma-separated list, or docids. Skips files larger than maxBytes.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "qmd-pilot.query",
+          "title": "Query",
+          "description": "Search the knowledge base using a query document — one or more typed sub-queries combined for best recall.\n\nEach result includes a `line` field with the absolute 1-indexed line of the best match in the source markdown. To read more context around a hit, call `get(file, fromLine = max(1, line - 20), maxLines = 80, lineNumbers = true)`.\n\n## Query Types\n\n**lex** — BM25 keyword search. Fast, exact, no LLM needed.\nFull lex syntax:\n- `term` — prefix match (\"perf\" matches \"performance\")\n- `\"exact phrase\"` — phrase must appear verbatim\n- `-term` or `-\"phrase\"` — exclude documents containing this\n\nGood lex examples:\n- `\"connection pool\" timeout -redis`\n- `\"machine learning\" -sports -athlete`\n- `handleError async typescript`\n\n**vec** — Semantic vector search. Write a natural language question. Finds documents by meaning, not exact words.\n- `how does the rate limiter handle burst traffic?`\n- `what is the tradeoff between consistency and availability?`\n\n**hyde** — Hypothetical document. Write 50-100 words that look like the answer. Often the most powerful for nuanced topics.\n- `The rate limiter uses a token bucket algorithm. When a client exceeds 100 req/min, subsequent requests return 429 until the window resets.`\n\n## Strategy\n\nCombine types for best results. First sub-query gets 2× weight — put your strongest signal first.\n\n| Goal | Approach |\n|------|----------|\n| General search (recommended) | Pass `query` — auto-expanded into typed variants, fused, reranked |\n| Know exact term/name | `lex` only |\n| Concept search | `vec` only |\n| Best recall | `lex` + `vec` |\n| Complex/nuanced | `lex` + `vec` + `hyde` |\n| Unknown vocabulary | Pass `query` with natural language so the server auto-expands it |\n\n## Examples\n\nSimple lookup:\n```json\n[{ \"type\": \"lex\", \"query\": \"CAP theorem\" }]\n```\n\nBest recall on a technical topic:\n```json\n[\n  { \"type\": \"lex\", \"query\": \"\\\"connection pool\\\" timeout -redis\" },\n  { \"type\": \"vec\", \"query\": \"why do database connections time out under load\" },\n  { \"type\": \"hyde\", \"query\": \"Connection pool exhaustion occurs when all connections are in use and new requests must wait. This typically happens under high concurrency when queries run longer than expected.\" }\n]\n```\n\nIntent-aware lex (C++ performance, not sports):\n```json\n[\n  { \"type\": \"lex\", \"query\": \"\\\"C++ performance\\\" optimization -sports -athlete\" },\n  { \"type\": \"vec\", \"query\": \"how to optimize C++ program performance\" }\n]\n```",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "qmd-pilot.status",
+          "title": "Index Status",
+          "description": "Show the status of the QMD index: collections, document counts, and health information.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    }
+  ]
+}

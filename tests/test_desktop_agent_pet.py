@@ -287,6 +287,7 @@ def test_pet_starts_when_runtime_ready_and_stops_on_runtime_stop(tmp_path, monke
     monkeypatch.setattr(manager, "_environment", lambda: {})
     monkeypatch.setattr(manager, "_spawn", fake_spawn)
     monkeypatch.setattr(manager, "_free_port", lambda port: None)
+    monkeypatch.setattr(manager, "_ensure_execution_runner", lambda _env: None)
     async def mock_probe(verify=False):
         return True
     monkeypatch.setattr(manager, "_probe", mock_probe)
@@ -331,6 +332,8 @@ def test_invalid_pet_preference_does_not_break_runtime_start(tmp_path, monkeypat
     monkeypatch.setattr(manager, "_free_port", lambda port: None)
     monkeypatch.setattr(manager, "_environment", lambda: {})
     monkeypatch.setattr(manager, "status", lambda: manager.pet.status(runtime_alive=True))
+    monkeypatch.setattr(manager, "_ensure_execution_runner", lambda _env: None)
+    monkeypatch.setattr(manager._lifecycle_supervisor, "start", lambda: None)
     result = manager.start()
     assert result["enabled"] is False
     assert result["error"]

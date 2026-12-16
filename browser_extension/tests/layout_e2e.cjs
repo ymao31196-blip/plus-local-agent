@@ -1,0 +1,78 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const {chromium}=require("../../.provider_envs/browser/node_modules/playwright");
+const ID="idkmjhpfmbbhkopfhijahbigpdbfacea", EXT=path.resolve(__dirname,"../dist/extension");
+const browser=process.env.PLA_E2E_CHROME || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const report={};
+(async()=>{
+ const profile=fs.mkdtempSync(path.join(os.tmpdir(),"pla-layout-"));let ctx;
+ try{
+  ctx=await chromium.launchPersistentContext(profile,{executablePath:browser,headless:true,ignoreDefaultArgs:["--disable-extensions"],args:["--enable-unsafe-extension-debugging","--disable-default-apps"]});
+  const cdp=await ctx.browser().newBrowserCDPSession();
+  assert.equal((await cdp.send("Extensions.loadUnpacked",{path:EXT})).id,ID);
+  const panel=await ctx.newPage();
+  await panel.goto("chrome-extension://"+ID+"/panel.html");
+  await panel.locator("#connection[data-state=connected]").waitFor({timeout:15000});
+  report.nativeConnected=true;
+  const chat=await ctx.newPage();
+  await chat.setViewportSize({width:1100,height:750});
+  // Browser DOM fixture only: no login or real messages.
+  const html='<html><body><button id="unrelated" style="position:fixed;top:10px;left:10px">Native</button><div style="position:fixed;bottom:25px;left:220px;right:220px;display:flex;flex-direction:column"><form style="height:100px"><div id="prompt-textarea" contenteditable="true" style="height:56px;border:1px solid black">Test composer</div><button id="send" type="button">Send</button></form></div></body></html>';
+  await chat.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html",body:html}));
+  await chat.goto("https://chatgpt.com/c/fixture-one");
+  await chat.bringToFront();
+  const entry=chat.locator("#pla-companion-entry"),composer=chat.locator("#prompt-textarea");
+  await entry.waitFor();
+  await composer.focus();
+  const noOverlap=()=>chat.evaluate(()=>{
+    const a=document.getElementById("pla-companion-entry").getBoundingClientRect();
+    const b=document.querySelector("form").getBoundingClientRect();
+    return (a.right<=b.left || a.left>=b.right || a.bottom<=b.top || a.top>=b.bottom) && document.activeElement?.id==="prompt-textarea";
+  });
+  assert.equal(await noOverlap(),true);
+  await chat.evaluate(()=>{history.pushState({},"","/c/fixture-two");document.getElementById("pla-companion-entry").remove();});
+  await entry.waitFor();assert.equal(await entry.count(),1);assert.equal(await noOverlap(),true);
+  report.spaRemountFocusAndNoComposerOverlap=true;
+  await chat.evaluate(()=>{const f=document.querySelector("form");const next=f.cloneNode(true);f.replaceWith(next);document.querySelector("#prompt-textarea").focus();});
+  await entry.waitFor();assert.equal(await entry.count(),1);assert.equal(await noOverlap(),true);
+  report.composerReplacement=true;
+  await chat.evaluate(()=>{const m=document.createElement("div");m.id="test-modal";m.setAttribute("aria-modal","true");m.style="position:fixed;inset:0;background:white";document.body.append(m);});
+  await entry.waitFor({state:"hidden"});
+  await chat.evaluate(()=>document.getElementById("test-modal").remove());
+  await entry.waitFor();
+  report.modalAvoidance=true;
+  await chat.evaluate(()=>document.querySelector("form").remove());
+  await entry.waitFor({state:"hidden"});
+  await chat.reload();await entry.waitFor();assert.equal(await entry.count(),1);
+  report.missingComposerAndRefresh=true;
+  await panel.bringToFront();
+  await panel.locator("#theme").selectOption("dark");
+  await chat.bringToFront();await chat.locator("#pla-companion-entry[data-theme=dark]").waitFor();
+  await panel.bringToFront();
+  await panel.locator("#show-entry").uncheck();
+  await chat.bringToFront();await entry.waitFor({state:"detached"});
+  await panel.bringToFront();
+  await panel.locator("#show-entry").check();
+  await chat.bringToFront();await entry.waitFor();assert.equal(await entry.count(),1);
+  report.settingsLifecycle=true;
+  const box=await entry.boundingBox();await chat.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  await chat.waitForFunction(()=>document.getElementById("pla-companion-entry")?.dataset.panelRequest);
+  report.sidePanelOpenRequest=await entry.getAttribute("data-panel-request");
+  // Use Chrome's own extension-management UI to disable/re-enable in the test profile.
+  const management=await ctx.newPage();
+  await management.goto(browser.toLowerCase().includes("msedge")?"edge://extensions/":"chrome://extensions/");
+  const item=management.locator("extensions-item").first();
+  await item.waitFor({timeout:8000});
+  const toggle=item.locator("#enableToggle");await toggle.click();
+  await chat.bringToFront();await chat.reload();
+  assert.equal(await entry.count(),0);await composer.fill("ordinary native input");assert.equal(await composer.textContent(),"ordinary native input");
+  report.browserDisabledNativeInput=true;
+  await management.bringToFront();await toggle.click();
+  await chat.bringToFront();await chat.reload();await entry.waitFor();
+  report.browserReenabled=true;
+  await cdp.send("Extensions.uninstall",{id:ID});
+  await chat.reload();assert.equal(await entry.count(),0);await composer.fill("still independent");
+  assert.equal(await composer.textContent(),"still independent");
+  report.uninstallNativeInput=true;
+ }finally{if(ctx)await ctx.close();fs.rmSync(profile,{recursive:true,force:true,maxRetries:8,retryDelay:300});console.log(JSON.stringify(report,null,2));}
+})().catch(e=>{console.error(e.message);process.exitCode=1});

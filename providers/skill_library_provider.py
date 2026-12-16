@@ -93,14 +93,48 @@ os.environ["SKILL_LIBRARY_TRANSPORT"] = str(config.get("transport", "git"))
 os.environ["SKILL_LIBRARY_DATA_DIR"] = str(data_dir)
 
 try:
-    from skill_library.server import main  # noqa: E402
+    from skill_library.server import main, mcp, manager  # noqa: E402
 except ModuleNotFoundError as exc:
     if exc.name == "skill_library":
         raise RuntimeError(
-            "Skill Library is not installed. Install chatgpt-skill-library>=0.5.0 "
+            "Skill Library is not installed. Install chatgpt-skill-library>=0.5.1 "
             "in the provider environment or supply a checkout under workspace/skill-library."
         ) from exc
     raise
+
+
+def _windows_managed_cache_path(path: Path) -> Path:
+    """Win32 extended path for Python-only managed snapshots, not Git mirrors."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(os.fspath(path))
+    if absolute.startswith("\\\\?\\"):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
+if os.name == "nt":
+    # The reviewed Skill Library pin creates, reads and removes its managed
+    # snapshots through _cache_dir. Adapt that instance only: the data root,
+    # source permission checks and Git CLI mirror paths must stay unchanged.
+    _original_cache_dir = manager._cache_dir
+
+    def _managed_cache_dir(source_id: str) -> Path:
+        return _windows_managed_cache_path(_original_cache_dir(source_id))
+
+    manager._cache_dir = _managed_cache_dir
+
+
+from skill_metadata import skill_metadata_catalog
+
+
+@mcp.tool
+def skill_metadata(query: str = "", limit: int = 12, offset: int = 0,
+                   expected_revision: str | None = None) -> dict:
+    """Read bounded enabled Skill descriptions without loading any SKILL.md."""
+    return skill_metadata_catalog(manager, query, limit, offset, expected_revision)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ def test_search_text_returns_structured_matches(workspace):
     (workspace / "one.py").write_text("first\n# TODO here\n", encoding="utf-8")
     (workspace / "two.txt").write_text("TODO ignored by glob\n", encoding="utf-8")
 
-    result = local_tools.search_text("todo", glob="*.py")
+    result = local_tools.search_text("todo", glob="*.py", include_generated=True)
 
     assert result == {
         "status": "completed",

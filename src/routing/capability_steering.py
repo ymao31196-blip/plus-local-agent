@@ -106,13 +106,13 @@ class CapabilitySteeringRegistry:
 
 _GIT_SUGGESTIONS = (
     {
-        "name": "git_status",
-        "surface": "mcp_tool",
+        "name": "core.git_status",
+        "surface": "capability",
         "purpose": "Read structured repository status.",
     },
     {
-        "name": "git_diff",
-        "surface": "mcp_tool",
+        "name": "core.git_diff",
+        "surface": "capability",
         "purpose": "Read a bounded repository diff.",
     },
     {
@@ -143,8 +143,8 @@ _GIT_SUGGESTIONS = (
 )
 
 _GIT_PREFERRED = {
-    "status": "git_status",
-    "diff": "git_diff",
+    "status": "core.git_status",
+    "diff": "core.git_diff",
     "add": "core.git_stage",
     "stage": "core.git_stage",
     "rm": "core.git_remove",

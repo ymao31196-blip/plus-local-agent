@@ -143,6 +143,7 @@ def live_route_advice(
     *,
     data_root: Path | None = None,
     default_path: Path | None = None,
+    component_only: bool = False,
 ) -> dict[str, Any] | None:
     """Resolve editable task hints against real live registry availability.
 
@@ -172,14 +173,16 @@ def live_route_advice(
     if matched is None:
         return None
     rule, keyword = matched
-    snapshot = registry.snapshot(include_unavailable=True)
+    snapshot = {} if component_only else registry.snapshot(include_unavailable=True)
     states = registry.provider_status()
     providers = []
     for provider_id in rule["providers"]:
-        capabilities = _top_capabilities(provider_id, snapshot, query)
-        available = bool(states.get(provider_id, False) and any(
-            item.get("provider_id") == provider_id and item.get("available") is True
-            for item in snapshot.get("capabilities", [])
+        capabilities = [] if component_only else _top_capabilities(provider_id, snapshot, query)
+        available = bool(states.get(provider_id, False) and (
+            registry.has_available_provider(provider_id) if component_only else any(
+                item.get("provider_id") == provider_id and item.get("available") is True
+                for item in snapshot.get("capabilities", [])
+            )
         ))
         providers.append({
             "provider_id": provider_id,
@@ -195,9 +198,10 @@ def live_route_advice(
         "preferred_provider": preferred,
         "providers": providers,
         "guidance": (
-            "If applicable, describe a suggested capability and invoke it through "
-            "the existing governed capability interface. Follow the user's explicit "
-            "tool choice. Fall back to generic tools when specialized capabilities "
+            ("Consider ranked components and capability_fit first; the configured provider is a preference, "
+             "not proof of a matching operation. If a different component better fits the task, expand it. "
+             if component_only else "If applicable, describe and invoke a suggested capability. ")
+            + "Follow the user's explicit tool choice. Fall back to generic tools when specialized capabilities "
             "do not meet the task; never bypass existing permissions or confirmations."
         ),
     }

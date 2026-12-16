@@ -127,8 +127,8 @@ def _broker_snapshot() -> dict[str, Any]:
     if isinstance(updated_at, str):
         try:
             age = (_now_dt() - datetime.fromisoformat(updated_at)).total_seconds()
-            stale = age > BROKER_STALE_SECONDS
-        except ValueError:
+            stale = not 0 <= age <= BROKER_STALE_SECONDS
+        except (ValueError, TypeError, OverflowError):
             stale = True
 
     pid = status.get("pid")

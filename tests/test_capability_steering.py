@@ -69,7 +69,8 @@ def test_pla_git_status_is_specialized_enforced():
     assert result["routing_mode"] == "specialized_enforced"
     assert result["steering_rule_id"] == "pla_source_git"
     assert result["attempted_route"]["subcommand"] == "status"
-    assert result["suggested_capabilities"][0]["name"] == "git_status"
+    assert result["suggested_capabilities"][0]["name"] == "core.git_status"
+    assert result["suggested_capabilities"][0]["surface"] == "capability"
 
 
 def test_pla_git_push_prefers_release_push_capability():
@@ -93,8 +94,8 @@ def test_pla_git_read_subcommand_keeps_governed_surface_and_semantics():
     assert result["command_semantic"]["risk_level"] == "read"
     assert result["command_semantic"]["effect_class"] == "read_only"
     assert {item["name"] for item in result["suggested_capabilities"]} == {
-        "git_status",
-        "git_diff",
+        "core.git_status",
+        "core.git_diff",
         "core.git_stage",
         "core.git_remove",
         "core.git_commit",

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "qmd",
+  "components": [
+    {
+      "id": "search",
+      "title": "QMD search",
+      "description": "Search indexed documents.",
+      "aliases": [
+        "qmd",
+        "文档检索",
+        "知识库",
+        "全文检索"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "搜索本地索引文档",
+        "在知识库中检索关键词和片段"
+      ],
+      "examples": [
+        "检索本地知识库中的指定主题",
+        "搜索索引文档中的关键词"
+      ],
+      "tags": [
+        "qmd",
+        "search",
+        "knowledge-base"
+      ],
+      "default": true
+    }
+  ]
+}

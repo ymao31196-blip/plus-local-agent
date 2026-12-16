@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
-import os
 from pathlib import Path
 import re
 from typing import Any
@@ -13,10 +11,12 @@ import yaml
 
 from project import acceptance_contract as ac
 from project import project_state as ps
+from project import verification_promotion as promotion
 from project.verification_spec import normalize_verification_spec
+from runtime.runtime_context import CURRENT, checkpoint
 
 
-VERIFICATIONS_DIR = "VERIFICATIONS"
+VERIFICATIONS_DIR = promotion.DIRECTORY
 EVALUATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -138,6 +138,10 @@ def _verify_pytest(
         timeout=spec["timeout"],
         root=root,
     )
+    from tooling.internal_tool_executor import classify_process_outcome
+    confirmed = (type(outcome.get("returncode")) is int and outcome["returncode"] == 0
+                 and outcome.get("execution_state") in {None, "completed"}
+                 and classify_process_outcome("run_process", outcome).ok)
     result = {
         "evidence_id": record["evidence_id"],
         "verification_type": "pytest",
@@ -151,10 +155,13 @@ def _verify_pytest(
         "stderr": outcome.get("stderr", ""),
         "stdout_truncated": bool(outcome.get("stdout_truncated", False)),
         "stderr_truncated": bool(outcome.get("stderr_truncated", False)),
-        "status": "verified" if outcome.get("returncode") == 0 else "failed",
+        "status": "verified" if confirmed else "failed",
     }
     if result["status"] != "verified":
-        result["reason"] = "pytest_failed_or_timed_out"
+        result["reason"] = ("pytest_result_unconfirmed" if outcome.get("returncode") == 0
+                            else "pytest_failed_or_timed_out")
+        if "execution_state" in outcome:
+            result["execution_state"] = outcome["execution_state"]
     return result
 
 
@@ -234,15 +241,28 @@ def verify_acceptance(
     if state["lifecycle"] != "frozen":
         raise ValueError("Project state must be frozen before independent verification")
 
+    # Fail before nested execution if the project cannot publish its result.
+    with local.WORKSPACE_MUTATION_LOCK:
+        checkpoint()
+        local.root_policy(root).resolve(root, str(state_path), "write")
+        promotion.directory_for(state_path, root, "write")
+        if (local._file_sha256(state_path) != state_sha
+                or local._file_sha256(acceptance_path) != contract_sha
+                or local._file_sha256(evaluation_path) != evaluation_sha):
+            raise ValueError("Project or evaluation changed before independent verification")
+        promotion.reconcile(state_path, root)
+
     evidence_by_id = {
         item["evidence_id"]: item for item in ac._load_evidence(evidence_path)
     }
     check_results: list[dict[str, Any]] = []
     for check in evaluation["results"]:
+        checkpoint()
         if check.get("status") != "pass":
             raise ValueError("Pass acceptance evaluation contains a non-pass check")
         attempts: list[dict[str, Any]] = []
         for evidence_id in check.get("matching_evidence_ids", []):
+            checkpoint()
             record = evidence_by_id.get(evidence_id)
             if record is None:
                 raise ValueError(f"Acceptance evidence is missing: {evidence_id}")
@@ -272,9 +292,11 @@ def verify_acceptance(
         else "incomplete"
     )
 
+    context = CURRENT.get()
+    task_id = context.task_id if context and isinstance(context.task_id, str) and re.fullmatch(r"[0-9a-f]{32}", context.task_id) else None
     verification_id = (
         f"v-r{state['revision']:06d}-c{contract['contract_revision']:04d}-"
-        f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:8]}"
+        f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{task_id or uuid4().hex[:8]}"
     )
     source_revision = state["revision"]
     payload = {
@@ -290,9 +312,11 @@ def verify_acceptance(
         "verification_status": verification_status,
         "promoted_state_revision": None,
         "checks": check_results,
+        "task_id": task_id,
     }
 
     with local.WORKSPACE_MUTATION_LOCK:
+        checkpoint()
         current_state = ps._load_state(state_path)
         ps._assert_expected_revision(current_state, expected_state_revision)
         if local._file_sha256(state_path) != state_sha:
@@ -308,55 +332,22 @@ def verify_acceptance(
         if current_state["lifecycle"] != "frozen":
             raise ValueError("Project state is no longer frozen")
 
-        state_dir = state_path.parent
-        verifications_dir = (state_dir / VERIFICATIONS_DIR).resolve()
-        local.root_policy().resolve(root, str(verifications_dir), "write")
-        verifications_dir.mkdir(exist_ok=True)
-        target = (verifications_dir / f"{verification_id}.yaml").resolve()
-        local.root_policy().resolve(root, str(target), "write")
-
+        promotion.reconcile(state_path, root)
+        promoted = None
         if verification_status == "verified":
             promoted = dict(current_state)
             promoted["lifecycle"] = "verified"
             promoted["revision"] += 1
             promoted["updated_at"] = ps._now()
             ps._validate_state(promoted)
-            payload["promoted_state_revision"] = promoted["revision"]
-            rendered = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
-            with target.open("x", encoding="utf-8", newline="\n") as handle:
-                handle.write(rendered)
-                handle.flush()
-                os.fsync(handle.fileno())
-            try:
-                local._atomic_write_text(
-                    state_path,
-                    yaml.safe_dump(promoted, allow_unicode=True, sort_keys=False),
-                )
-            except Exception:
-                target.unlink(missing_ok=True)
-                raise
-            return {
-                "status": "completed",
-                "verification_status": "verified",
-                "project_path": local._relative_path(project, root),
-                "verification_path": local._relative_path(target, root),
-                "verification": payload,
-                "state": promoted,
-                "state_sha256": local._file_sha256(state_path),
-            }
-
-        rendered = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
-        with target.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(rendered)
-            handle.flush()
-            os.fsync(handle.fileno())
+        target, payload = promotion.publish_attempt(state_path, root, payload, promoted)
         return {
             "status": "completed",
             "verification_status": verification_status,
             "project_path": local._relative_path(project, root),
             "verification_path": local._relative_path(target, root),
             "verification": payload,
-            "state": current_state,
+            "state": promoted if promoted is not None else current_state,
             "state_sha256": local._file_sha256(state_path),
         }
 
@@ -369,52 +360,31 @@ def get_verifications(
     local = _local()
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100")
-    project, state_dir, state_path, _, _, _ = ps._paths(project_path, root, "read")
-    state = ps._load_state(state_path)
-    directory = (state_dir / VERIFICATIONS_DIR).resolve()
-    local.root_policy().resolve(root, str(directory), "read")
-    if not directory.is_dir():
-        return {
-            "status": "completed",
-            "project_path": local._relative_path(project, root),
-            "state_revision": state["revision"],
-            "total_count": 0,
-            "verifications": [],
-            "truncated": False,
-        }
-    files = sorted(
-        (
-            item for item in directory.iterdir()
-            if item.is_file() and item.suffix.casefold() in {".yaml", ".yml"}
-        ),
-        key=lambda item: item.name,
-        reverse=True,
-    )
-    selected = files[:limit]
-    records = []
-    for path in selected:
-        try:
-            payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise ValueError(f"Could not read verification {path.name}: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise ValueError(f"Invalid verification record: {path.name}")
-        records.append({
-            "path": local._relative_path(path, root),
-            "verification_id": payload.get("verification_id"),
-            "created_at": payload.get("created_at"),
-            "source_state_revision": payload.get("source_state_revision"),
-            "promoted_state_revision": payload.get("promoted_state_revision"),
-            "contract_revision": payload.get("contract_revision"),
-            "evaluation_id": payload.get("evaluation_id"),
-            "verification_status": payload.get("verification_status"),
-            "sha256": local._file_sha256(path),
-        })
-    return {
-        "status": "completed",
-        "project_path": local._relative_path(project, root),
-        "state_revision": state["revision"],
-        "total_count": len(files),
-        "verifications": records,
-        "truncated": len(files) > len(selected),
-    }
+    with local.WORKSPACE_MUTATION_LOCK:
+        project, _, state_path, _, _, _ = ps._paths(project_path, root, "read")
+        state, digest = promotion.state_snapshot(state_path)
+        directory = promotion.directory_for(state_path, root, "read")
+        files = []
+        pending = None
+        if directory.is_dir():
+            files = [(item.name, item.name, False) for item in directory.iterdir()
+                     if item.is_file() and item.suffix.casefold() in {".yaml", ".yml"}]
+            pending = promotion.pending_record(directory, root)
+            if pending:
+                final_name = pending["verification_id"] + ".yaml"
+                if any(name == final_name for name, _, _ in files):
+                    target = promotion.checked_path(directory, final_name, root, "read")
+                    if not promotion._published_matches(pending, promotion.read_record(target)):
+                        raise ValueError("Pending promotion conflicts with published verification")
+                else:
+                    files.append((final_name, promotion.PENDING, True))
+        files.sort(reverse=True)
+        records = []
+        for _, name, is_pending in files[:limit]:
+            path = promotion.checked_path(directory, name, root, "read")
+            payload = pending if is_pending else promotion.read_record(path)
+            records.append({**promotion.summarize(payload, state, digest, pending=is_pending),
+                            "path": local._relative_path(path, root), "sha256": local._file_sha256(path)})
+        return {"status": "completed", "project_path": local._relative_path(project, root),
+                "state_revision": state["revision"], "total_count": len(files),
+                "verifications": records, "truncated": len(files) > limit}

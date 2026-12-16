@@ -1,0 +1,10 @@
+const {chromium}=require('../../.provider_envs/browser/node_modules/playwright');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+(async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pla-chrome-probe-'));let c;
+try {c=await chromium.launchPersistentContext(dir,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--enable-unsafe-extension-debugging','--disable-default-apps']});
+const page=c.pages()[0],cdp=await c.browser().newBrowserCDPSession();
+const result=await cdp.send('Extensions.loadUnpacked',{path:path.resolve(__dirname,'../dist/extension')});
+console.log('load',result.id);
+const listing=await cdp.send('Extensions.getExtensions');console.log('status',JSON.stringify(listing.extensions.map(e=>({id:e.id,enabled:e.enabled}))));
+const p=await c.newPage(); await p.goto('chrome-extension://'+result.id+'/panel.html',{timeout:10000});await p.locator('#connection[data-state=connected]').waitFor({timeout:12000}); console.log('CHROME_NATIVE_CONNECTED',await p.locator('#activities .item').count());
+} finally {if(c)await c.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:300});}})().catch(e=>{console.error(e.message);process.exitCode=1;});

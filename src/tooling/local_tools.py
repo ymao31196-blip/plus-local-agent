@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,14 +20,15 @@ from threading import Timer, RLock
 from functools import wraps
 from xml.etree import ElementTree as ET
 
-from runtime.runtime_context import CURRENT, checkpoint, current_trace
-from execution.process_controller import controlled_run
+from runtime.runtime_context import CURRENT, checkpoint, current_trace, observe
+from execution.process_controller import controlled_run, output_capture_info
 from execution.execution_backend import (
     execution_result_canary_metadata,
     execution_result_production_metadata,
     execution_result_runner_metadata,
     execution_result_shadow_metadata,
     runner_metadata,
+    runner_output_text,
 )
 from execution.execution_runtime import ExecutionPermissionEnvelope, ExecutionRequest, run_oneshot
 from runtime.session_runtime import SESSION_MANAGER
@@ -73,6 +75,14 @@ DOCUMENT_TEXT_EXTENSIONS = {
     ".yaml", ".yml", ".toml", ".ini", ".cfg", ".tex", ".rst", ".log",
 }
 MAX_SEARCH_RESULTS = 1_000
+SEARCH_TIMEOUT_SECONDS = 30
+MAX_SEARCH_FILES = 10_000
+MAX_SEARCH_TOTAL_BYTES = 128 * 1024 * 1024
+MAX_SEARCH_FILE_BYTES = 16 * 1024 * 1024
+MAX_SEARCH_LINE_BYTES = 1024 * 1024
+MAX_SEARCH_MATCH_TEXT = 2_000
+MAX_SEARCH_OUTPUT_CHARS = 100_000
+_SEARCH_GENERATED_DIRS = frozenset({"node_modules", "__pycache__", "site-packages"})
 MAX_PATCH_CHARACTERS = 1_000_000
 SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 HUNK_HEADER_PATTERN = re.compile(
@@ -87,6 +97,16 @@ class FileChangedSinceRead(RuntimeError):
 class PatchApplyError(ValueError):
     """Raised when a text patch cannot be applied exactly and safely."""
 
+
+class TextMatchError(ValueError):
+    """Raised when exact text replacement cannot satisfy its match contract."""
+
+    def __init__(self, message: str, *, matches_found: int | None = None,
+                 expected_matches: int | None = None, edit_index: int | None = None):
+        super().__init__(message)
+        self.matches_found = matches_found
+        self.expected_matches = expected_matches
+        self.edit_index = edit_index
 
 class PowerShellValidationError(ValueError):
     """Raised when a structured PowerShell request violates its policy."""
@@ -103,7 +123,7 @@ class SearchToolUnavailable(RuntimeError):
 def truncate_text(value: str, limit: int = MAX_TEXT_CHARACTERS) -> dict[str, Any]:
     """Return bounded text without hiding whether content was discarded."""
     original_length = getattr(value, "original_length", len(value))
-    truncated = original_length > limit
+    truncated = original_length > min(len(value), limit)
     return {
         "content": str(value[-limit:] if truncated else value),
         "truncated": truncated,
@@ -128,7 +148,22 @@ def safe_path(path: str, root: str = "workspace", access: str = "read") -> Path:
 
 
 def _relative_path(target: Path, root: str = "workspace") -> str:
-    return root_policy(root).resolve(root, str(target)).relative
+    policy = root_policy(root)
+    # Windows can preserve the local extended-length drive prefix on an
+    # internally resolved Path (notably on the packaged Desktop root).
+    # Resolve only its contained relative path, never accept a caller-supplied
+    # device/UNC path or strip a prefix before the public root-policy check.
+    if os.name == "nt" and re.fullmatch(r"\\\\\?\\[A-Za-z]:", target.drive):
+        base = policy.resolve(root, ".").target
+        try:
+            relative = target.relative_to(base).as_posix()
+        except ValueError:
+            raise ValueError(f"Internal target outside root {root!r}") from None
+        checked = policy.resolve(root, relative)
+        if checked.target != target:
+            raise ValueError("Internal target changed during path validation")
+        return checked.relative
+    return policy.resolve(root, str(target)).relative
 
 
 def _file_sha256(target: Path) -> str:
@@ -161,6 +196,18 @@ def _decode_process_output(value: str | bytes | None) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     return value
+
+
+def _process_capture_fields(stdout, stderr, *, failed: bool = False) -> dict[str, Any]:
+    info = output_capture_info(stdout, stderr)
+    incomplete = info["status"] == "incomplete"
+    return {
+        "output_capture": info,
+        **({"retry_safe": False} if failed or incomplete else {}),
+        **({"status": "partial", "error": {"type": "ProcessOutputIncomplete",
+            "message": "Process output capture incomplete; inspect partial output before retry"}}
+           if incomplete else {}),
+    }
 
 
 def _decode_powershell_output(value: str | bytes | None) -> str:
@@ -214,11 +261,15 @@ def _remove_cached_bytecode(target: Path) -> None:
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
+    _atomic_write_bytes(target, content.encode("utf-8"))
+
+
+def _atomic_write_bytes(target: Path, content: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="", delete=False,
+            mode="wb", delete=False,
             dir=target.parent, prefix=f".{target.name}.", suffix=".tmp",
         ) as temporary:
             temporary.write(content)
@@ -240,26 +291,37 @@ def list_directory(path: str = ".", root: str = "workspace") -> list[str]:
 
 def read_text(
     path: str, start_line: int = 1, end_line: int = 400,
-    root: str = "workspace",
+    root: str = "workspace", line_numbers: bool = True, encoding: str = "auto",
 ) -> dict[str, Any]:
+    if type(line_numbers) is not bool:
+        raise ValueError("line_numbers must be a boolean")
     target = safe_path(path, root)
     if not target.exists():
         raise ValueError(f"File does not exist: {path}")
     if not target.is_file():
         raise ValueError(f"Not a file: {path}")
     raw = target.read_bytes()
-    text = raw.decode("utf-8")
-    lines = text.splitlines()
+    from tooling.text_encoding import decode_source
+    text, detected, bom = decode_source(raw, encoding)
+    lines = text.splitlines(keepends=not line_numbers)
     start = max(start_line - 1, 0)
     end = min(end_line, len(lines))
-    rendered = "\n".join(
-        f"{line_number}: {line}"
-        for line_number, line in enumerate(lines[start:end], start=start + 1)
-    )
+    if line_numbers:
+        rendered = "\n".join(
+            f"{line_number}: {line}"
+            for line_number, line in enumerate(lines[start:end], start=start + 1)
+        )
+    else:
+        # Patch inputs need the actual source, not display line prefixes or
+        # normalized newline characters. Truncation remains explicitly marked.
+        rendered = "".join(lines[start:end])
     stat = target.stat()
     return {
         "path": _relative_path(target, root),
         **truncate_text(rendered),
+        "line_numbers": line_numbers,
+        "encoding": detected,
+        "bom": bom,
         "sha256": hashlib.sha256(raw).hexdigest(),
         "mtime": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
         "size": stat.st_size,
@@ -483,17 +545,110 @@ def workspace_root_remove(
 @workspace_mutation
 def write_text(
     path: str, content: str, expected_sha256: str | None = None,
-    root: str = "workspace",
+    root: str = "workspace", encoding: str = "auto",
 ) -> dict[str, Any]:
     target = safe_path(path, root, "write")
     _validate_expected_sha256(target, expected_sha256, root)
-    _atomic_write_text(target, content)
+    from tooling.text_encoding import decode_source, encode_source
+    if target.exists():
+        _, detected, bom = decode_source(target.read_bytes(), encoding)
+        if detected != "utf-8" and expected_sha256 is None:
+            raise ValueError("expected_sha256 is required for non-UTF-8 edits")
+    else:
+        detected, bom = encoding, False
+    raw = encode_source(content, detected, bom)
+    _validate_expected_sha256(target, expected_sha256, root)
+    _atomic_write_bytes(target, raw)
     _remove_cached_bytecode(target)
     return {
         "path": _relative_path(target, root),
         "characters_written": len(content),
         "sha256": _file_sha256(target),
     }
+
+
+_NEWLINE_PATTERN = re.compile(r"\r\n|\r|\n")
+MAX_STRUCTURED_EDITS = 128
+MAX_EDIT_OUTPUT_CHARACTERS = 16_000_000
+
+
+def _exact_replace(text: str, old: str, new: str, count: int = 1,
+                   *, expected_matches: int | None = None) -> tuple[str, int, int]:
+    """Match logical newlines while preserving the original bytes outside edits."""
+    if not isinstance(old, str) or not old or not isinstance(new, str):
+        raise ValueError("old must be a non-empty string and new must be a string")
+    if type(count) is not int:
+        raise ValueError("count must be an integer")
+    pattern = re.compile(r"(?:\r\n|\r|\n)".join(
+        re.escape(part) for part in _NEWLINE_PATTERN.split(old)
+    ))
+    matches = sum(1 for _ in pattern.finditer(text))
+    if not matches:
+        raise TextMatchError("Target text not found", matches_found=0,
+                             expected_matches=expected_matches)
+    if expected_matches is not None and matches != expected_matches:
+        raise TextMatchError(
+            f"Expected {expected_matches} exact matches, found {matches}",
+            matches_found=matches, expected_matches=expected_matches,
+        )
+    replacements = matches if count < 0 else min(matches, count)
+    if not replacements:
+        return text, matches, 0
+    default_newline = _NEWLINE_PATTERN.search(text)
+    fallback = default_newline.group() if default_newline else "\n"
+
+    def replacement(match):
+        endings = iter(m.group() for m in _NEWLINE_PATTERN.finditer(match.group()))
+        # Reuse the matched region's line endings, then its first style.
+        first = _NEWLINE_PATTERN.search(match.group())
+        local_newline = first.group() if first else fallback
+        return _NEWLINE_PATTERN.sub(lambda _: next(endings, local_newline), new)
+
+    updated = pattern.sub(replacement, text, count=replacements)
+    return updated, matches, replacements
+
+
+def _structured_edit_size(edits: list[dict[str, Any]]) -> int:
+    if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_STRUCTURED_EDITS:
+        raise ValueError("edits must contain 1–128 replacements")
+    size = 0
+    for edit in edits:
+        if not isinstance(edit, dict) or not {"old", "new"} <= set(edit) or set(edit) - {"old", "new", "expected_matches"}:
+            raise ValueError("Each edit requires old, new and optional expected_matches")
+        old, new = edit["old"], edit["new"]
+        expected = edit.get("expected_matches", 1)
+        if not isinstance(old, str) or not old or not isinstance(new, str):
+            raise ValueError("old must be a non-empty string and new must be a string")
+        if type(expected) is not int or not 1 <= expected <= MAX_STRUCTURED_EDITS:
+            raise ValueError("expected_matches must be an integer from 1 to 128")
+        if "\x00" in old or "\x00" in new:
+            raise ValueError("Binary edits are not supported")
+        size += len(old) + len(new)
+        if size > MAX_PATCH_CHARACTERS:
+            raise ValueError("Total edit size exceeds 1,000,000 characters")
+    return size
+
+
+def _apply_structured_edits(original: str, edits: list[dict[str, Any]]) -> str:
+    _structured_edit_size(edits)
+    if "\x00" in original:
+        raise ValueError("Binary edits are not supported")
+    updated = original
+    for index, edit in enumerate(edits, 1):
+        expected = edit.get("expected_matches", 1)
+        # Conservative expansion bound before allocating the changed text.
+        if len(updated) + 2 * expected * len(edit["new"]) > MAX_EDIT_OUTPUT_CHARACTERS:
+            raise ValueError("Edited file exceeds size limit")
+        try:
+            updated, _, _ = _exact_replace(
+                updated, edit["old"], edit["new"], expected, expected_matches=expected,
+            )
+        except TextMatchError as exc:
+            raise TextMatchError(
+                f"Edit {index}: {exc}", matches_found=exc.matches_found,
+                expected_matches=expected, edit_index=index,
+            ) from exc
+    return updated
 
 
 @workspace_mutation
@@ -504,6 +659,7 @@ def replace_text(
     count: int = 1,
     expected_sha256: str | None = None,
     root: str = "workspace",
+    encoding: str = "auto",
 ) -> dict[str, Any]:
     target = safe_path(path, root, "write")
     if not target.exists():
@@ -511,19 +667,34 @@ def replace_text(
     if not target.is_file():
         raise ValueError(f"Not a file: {path}")
     _validate_expected_sha256(target, expected_sha256, root)
-    text = target.read_text(encoding="utf-8")
-    matches = text.count(old)
-    if matches == 0:
-        raise ValueError("Target text not found")
-    updated = text.replace(old, new, count)
-    _atomic_write_text(target, updated)
-    _remove_cached_bytecode(target)
+    from tooling.text_encoding import decode_source, encode_source
+    original, detected, bom = decode_source(target.read_bytes(), encoding)
+    if detected != "utf-8" and expected_sha256 is None:
+        raise ValueError("expected_sha256 is required for non-UTF-8 edits")
+    updated, matches, replacements = _exact_replace(original, old, new, count)
+    _validate_expected_sha256(target, expected_sha256, root)
+    if updated != original:
+        _atomic_write_bytes(target, encode_source(updated, detected, bom))
+        _remove_cached_bytecode(target)
     return {
         "path": _relative_path(target, root),
         "matches_found": matches,
-        "replacements": min(matches, count),
+        "replacements": replacements,
         "sha256": _file_sha256(target),
     }
+
+
+def _search_match(path: str, line_number: int, line: str, needle: str,
+                  case_sensitive: bool) -> dict[str, Any]:
+    text = line.rstrip("\r\n")
+    row = {"path": path, "line": line_number, "text": text}
+    if len(text) > MAX_SEARCH_MATCH_TEXT:
+        offset = (text if case_sensitive else text.casefold()).find(needle)
+        start = max(0, min(max(0, offset - MAX_SEARCH_MATCH_TEXT // 4),
+                           len(text) - MAX_SEARCH_MATCH_TEXT))
+        row["text"] = text[start:start + MAX_SEARCH_MATCH_TEXT]
+        row["text_truncated"] = True
+    return row
 
 
 def search_text(
@@ -533,60 +704,172 @@ def search_text(
     case_sensitive: bool = False,
     max_results: int = 100,
     root: str = "workspace",
+    include_generated: bool = False,
 ) -> dict[str, Any]:
-    """Search workspace text through ripgrep and return bounded line matches."""
+    """Bounded literal text search, with explicit incomplete results."""
     if not isinstance(query, str) or not query:
         raise ValueError("query must be a non-empty string")
-    target = safe_path(path, root)
-    if not target.exists():
-        raise ValueError(f"Path does not exist: {path}")
-    if not isinstance(max_results, int) or isinstance(max_results, bool):
+    if type(max_results) is not int:
         raise TypeError("max_results must be an integer")
     if not 1 <= max_results <= MAX_SEARCH_RESULTS:
         raise ValueError(f"max_results must be between 1 and {MAX_SEARCH_RESULTS}")
     if glob is not None and (not isinstance(glob, str) or not glob):
         raise ValueError("glob must be a non-empty string when provided")
-    if not isinstance(case_sensitive, bool):
-        raise TypeError("case_sensitive must be a boolean")
+    if not isinstance(case_sensitive, bool) or not isinstance(include_generated, bool):
+        raise TypeError("case_sensitive and include_generated must be booleans")
+
+    # One immutable policy snapshot per read-only operation; every returned
+    # file still undergoes resolved-path containment and protected-path checks.
+    policy = root_policy(root)
+    selected = policy.resolve(root, path)
+    target = selected.target
+    if not target.exists():
+        raise ValueError(f"Path does not exist: {path}")
+    if not target.is_file() and not target.is_dir():
+        raise ValueError(f"Not a file or directory: {path}")
+    deadline = time.monotonic() + SEARCH_TIMEOUT_SECONDS
+    needle = query if case_sensitive else query.casefold()
+    matches: list[dict[str, Any]] = []
+    truncated = False
+    incomplete = None
+    skipped_count = 0
+    skipped_examples: list[dict[str, str]] = []
+    excluded_dirs = 0
+    excluded = set() if include_generated else _SEARCH_GENERATED_DIRS - {
+        part.casefold() for part in target.parts
+    }
+    output_chars = 0
+
+    def expired() -> bool:
+        checkpoint()
+        return time.monotonic() >= deadline
+
+    def skip(relative: str, reason: str) -> None:
+        nonlocal skipped_count
+        skipped_count += 1
+        if len(skipped_examples) < 10:
+            skipped_examples.append({"path": relative, "reason": reason})
+
+    def add_matches(rows: list[dict[str, Any]]) -> None:
+        nonlocal truncated, output_chars
+        for row in rows:
+            size = len(row["text"]) + len(row["path"])
+            if len(matches) >= max_results or output_chars + size > MAX_SEARCH_OUTPUT_CHARS:
+                truncated = True
+                break
+            matches.append(row)
+            output_chars += size
+
+    def finish() -> dict[str, Any]:
+        result = {
+            "status": "partial" if incomplete else "completed",
+            "query": query, "path": selected.relative, "matches": matches,
+            "match_count": len(matches), "truncated": truncated or bool(incomplete),
+        }
+        if incomplete:
+            result.update(incomplete_reason=incomplete,
+                          suggestion="Narrow path/glob or search a smaller file set.")
+            if incomplete == "deadline":
+                result["timeout"] = True
+        if skipped_count:
+            result["skipped_files"] = {"count": skipped_count, "examples": skipped_examples}
+        if excluded_dirs:
+            result["excluded_generated_directories"] = excluded_dirs
+        return result
+
     executable = shutil.which("rg")
     if executable is None:
-        needle = query if case_sensitive else query.casefold()
-        matches: list[dict[str, Any]] = []
-        truncated = False
-        skipped_count = 0
-        skipped_examples: list[dict[str, str]] = []
-        deadline = datetime.now(timezone.utc).timestamp() + 30
+        files_scanned = 0
+        bytes_scanned = 0
+
+        def walk_error(exc):
+            nonlocal incomplete
+            incomplete = incomplete or "unreadable_scope"
 
         def fallback_files():
+            nonlocal excluded_dirs, incomplete
             if target.is_file():
                 yield target
                 return
-            for directory, dirnames, filenames in os.walk(target, followlinks=False):
-                dirnames[:] = [name for name in dirnames if not name.startswith(".")]
+            for directory, dirnames, filenames in os.walk(
+                    target, followlinks=False, onerror=walk_error):
+                if expired():
+                    incomplete = "deadline"
+                    return
+                kept = []
+                for name in dirnames:
+                    if expired():
+                        incomplete = "deadline"
+                        return
+                    if name.startswith("."):
+                        continue
+                    if name.casefold() in excluded:
+                        excluded_dirs += 1
+                        continue
+                    child = Path(directory) / name
+                    if child.is_symlink():
+                        continue
+                    try:
+                        policy.resolve(root, str(child))
+                    except (ValueError, OSError, RuntimeError):
+                        continue
+                    kept.append(name)
+                dirnames[:] = kept
                 for filename in filenames:
+                    if expired():
+                        incomplete = "deadline"
+                        return
                     if not filename.startswith("."):
                         yield Path(directory) / filename
 
         for candidate in fallback_files():
-            if datetime.now(timezone.utc).timestamp() > deadline:
-                raise TimeoutError("search_text exceeded its 30 second timeout")
+            if expired():
+                incomplete = "deadline"
+                break
             if candidate.is_symlink():
                 continue
-            resolved = candidate.resolve()
             try:
-                root_policy(root).resolve(root, str(resolved))
-            except ValueError:
+                resolved = policy.resolve(root, str(candidate))
+            except (ValueError, OSError, RuntimeError):
                 continue
-            relative = _relative_path(resolved, root)
+            relative = resolved.relative
             if glob is not None and not Path(relative).match(glob):
                 continue
-            # Stage matches per file so a later decoding error cannot leak
-            # partial results from a binary or otherwise unreadable file.
-            pending_matches: list[dict[str, Any]] = []
-            skip_reason: str | None = None
+            if files_scanned >= MAX_SEARCH_FILES or bytes_scanned >= MAX_SEARCH_TOTAL_BYTES:
+                incomplete = "scan_budget"
+                break
+            files_scanned += 1
+            pending_matches = []
+            skip_reason = None
+            file_bytes = 0
+            pending_overflow = False
+            pending_chars = 0
             try:
-                with resolved.open("rb") as handle:
-                    for line_number, raw_line in enumerate(handle, start=1):
+                with resolved.target.open("rb") as handle:
+                    line_number = 0
+                    while True:
+                        if expired():
+                            incomplete = "deadline"
+                            skip_reason = "deadline"
+                            break
+                        raw_line = handle.readline(MAX_SEARCH_LINE_BYTES + 1)
+                        if not raw_line:
+                            break
+                        line_number += 1
+                        file_bytes += len(raw_line)
+                        bytes_scanned += len(raw_line)
+                        if bytes_scanned > MAX_SEARCH_TOTAL_BYTES:
+                            incomplete = "scan_budget"
+                            skip_reason = "scan_budget"
+                            break
+                        if len(raw_line) > MAX_SEARCH_LINE_BYTES:
+                            skip_reason = "line_size_limit"
+                            incomplete = incomplete or "file_limit"
+                            break
+                        if file_bytes > MAX_SEARCH_FILE_BYTES:
+                            skip_reason = "file_size_limit"
+                            incomplete = incomplete or "file_limit"
+                            break
                         if b"\x00" in raw_line:
                             skip_reason = "binary_content"
                             break
@@ -598,113 +881,129 @@ def search_text(
                         haystack = line if case_sensitive else line.casefold()
                         if needle not in haystack:
                             continue
-                        if len(matches) + len(pending_matches) == max_results:
-                            truncated = True
-                            break
-                        pending_matches.append({
-                            "path": relative,
-                            "line": line_number,
-                            "text": line.rstrip("\r\n"),
-                        })
+                        # Validate the entire bounded file before exposing any
+                        # matches, including when the result cap is reached.
+                        if len(matches) + len(pending_matches) >= max_results:
+                            pending_overflow = True
+                            continue
+                        row = _search_match(relative, line_number, line, needle, case_sensitive)
+                        size = len(row["text"]) + len(row["path"])
+                        if output_chars + pending_chars + size > MAX_SEARCH_OUTPUT_CHARS:
+                            pending_overflow = True
+                            continue
+                        pending_matches.append(row)
+                        pending_chars += size
             except OSError:
                 skip_reason = "unreadable"
-            if skip_reason is not None:
-                skipped_count += 1
-                if len(skipped_examples) < 10:
-                    skipped_examples.append({"path": relative, "reason": skip_reason})
+                incomplete = incomplete or "unreadable_scope"
+            if skip_reason:
+                skip(relative, skip_reason)
+                if incomplete in {"deadline", "scan_budget"}:
+                    break
                 continue
-            matches.extend(pending_matches)
+            add_matches(pending_matches)
+            truncated = truncated or pending_overflow
             if truncated:
                 break
-        result = {
-            "status": "completed",
-            "query": query,
-            "path": _relative_path(target, root),
-            "matches": matches,
-            "match_count": len(matches),
-            "truncated": truncated,
-        }
-        if skipped_count:
-            result["skipped_files"] = {
-                "count": skipped_count,
-                "examples": skipped_examples,
-            }
-        return result
+        return finish()
 
     command = [executable, "--json", "--color", "never", "--fixed-strings"]
     if not case_sensitive:
         command.append("--ignore-case")
     if glob is not None:
         command.extend(["--glob", glob])
+    if target.is_dir():
+        for name in sorted(excluded):
+            command.extend(["--glob", f"!**/{name}/**"])
     command.extend(["--", query, str(target)])
 
-    process = subprocess.Popen(
-        command, cwd=root_policy(root).resolve(root, ".").target,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", errors="replace", shell=False,
-    )
-    context = CURRENT.get()
-    if context:
-        context.register(process)
-    timed_out = [False]
-
-    def kill_on_timeout() -> None:
-        timed_out[0] = True
-        process.kill()
-
-    timer = Timer(30, kill_on_timeout)
-    timer.start()
-    matches: list[dict[str, Any]] = []
-    truncated = False
-    stderr = ""
-    try:
-        assert process.stdout is not None
-        for line in process.stdout:
-            event = json.loads(line)
-            if event.get("type") != "match":
-                continue
-            data = event["data"]
-            raw_path = data["path"].get("text")
-            if raw_path is None:
-                continue
-            matched_path = Path(raw_path).resolve()
-            try:
-                root_policy(root).resolve(root, str(matched_path))
-            except ValueError:
-                process.kill()
-                raise ValueError(f"ripgrep returned a path outside root {root!r}")
-            if len(matches) == max_results:
-                truncated = True
-                process.kill()
-                break
-            matches.append({
-                "path": _relative_path(matched_path, root),
-                "line": data["line_number"],
-                "text": data["lines"].get("text", "").rstrip("\r\n"),
-            })
-        process.wait(timeout=5)
-        assert process.stderr is not None
-        stderr = process.stderr.read()
-    finally:
-        timer.cancel()
+    # Drain stderr into a temporary file rather than leaving an unread PIPE
+    # that can block ripgrep before it closes stdout.
+    with tempfile.TemporaryFile() as error_log:
+        process = subprocess.Popen(
+            command, cwd=policy.resolve(root, ".").target,
+            stdout=subprocess.PIPE, stderr=error_log,
+            text=True, encoding="utf-8", errors="replace", shell=False,
+        )
+        context = CURRENT.get()
         if context:
-            context.unregister(process)
-        if process.poll() is None:
-            process.kill()
+            context.register(process)
+        timed_out = [False]
+
+        def kill_process() -> None:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+
+        def kill_on_timeout() -> None:
+            timed_out[0] = True
+            kill_process()
+
+        timer = Timer(max(0, deadline - time.monotonic()), kill_on_timeout)
+        timer.start()
+        try:
+            assert process.stdout is not None
+            while True:
+                if expired():
+                    incomplete = "deadline"
+                    kill_process()
+                    break
+                line = process.stdout.readline(4 * MAX_SEARCH_LINE_BYTES + 1)
+                if not line:
+                    break
+                if len(line) > 4 * MAX_SEARCH_LINE_BYTES:
+                    incomplete = "backend_output_limit"
+                    kill_process()
+                    break
+                try:
+                    event = json.loads(line)
+                    if not isinstance(event, dict):
+                        raise ValueError("invalid ripgrep event")
+                    if event.get("type") != "match":
+                        continue
+                    data = event["data"]
+                    raw_path = data["path"].get("text")
+                    line_number = data["line_number"]
+                    line_text = data["lines"].get("text")
+                    if raw_path is None or line_text is None:
+                        incomplete = incomplete or "backend_error"
+                        continue
+                    if not isinstance(raw_path, str) or type(line_number) is not int or not isinstance(line_text, str):
+                        raise ValueError("invalid ripgrep match")
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    incomplete = "deadline" if timed_out[0] else "backend_error"
+                    kill_process()
+                    break
+                try:
+                    matched = policy.resolve(root, str(Path(raw_path).resolve()))
+                except ValueError:
+                    kill_process()
+                    raise ValueError(f"ripgrep returned a path outside root {root!r}")
+                add_matches([_search_match(matched.relative, line_number,
+                                            line_text, needle, case_sensitive)])
+                if truncated:
+                    kill_process()
+                    break
             process.wait(timeout=5)
-    if timed_out[0]:
-        raise TimeoutError("search_text exceeded its 30 second timeout")
-    if not truncated and process.returncode not in {0, 1}:
-        error = truncate_text(stderr)["content"].strip()
-        raise RuntimeError(f"ripgrep failed: {error or process.returncode}")
-    return {
-        "status": "completed",
-        "query": query,
-        "path": _relative_path(target, root),
-        "matches": matches,
-        "match_count": len(matches),
-        "truncated": truncated,
-    }
+        finally:
+            timer.cancel()
+            if context:
+                context.unregister(process)
+            kill_process()
+            process.wait(timeout=5)
+            if process.stdout is not None:
+                process.stdout.close()
+        if timed_out[0]:
+            incomplete = "deadline"
+        if not truncated and not incomplete and process.returncode not in {0, 1}:
+            # Retain verified matches, but explicitly signal incomplete coverage.
+            incomplete = "backend_error"
+        result = finish()
+        if target.is_dir() and excluded:
+            result["generated_scope_exclusions"] = sorted(excluded)
+        return result
 
 
 def _validate_process_env(env: dict[str, str] | None) -> dict[str, str]:
@@ -765,8 +1064,11 @@ def run_process(
         raise ValueError(f"Not a directory: {cwd}")
     timeout = max(1, min(timeout, 300))
     command = [program, *args]
-    if program_name in {"pytest", "pytest.exe"}:
-        command = [sys.executable, "-m", "pytest", *args]
+    if program_name in {"pytest", "pytest.exe"} and Path(program).name == program:
+        # A frozen Desktop's sys.executable is pla-runtime.exe, not Python.
+        # Explicit pytest executable paths are respected rather than rewritten.
+        interpreter = "python" if getattr(sys, "frozen", False) else sys.executable
+        command = [interpreter, "-m", "pytest", *args]
     relative_cwd = _relative_path(working_directory, root)
     resolved_backend = (
         "production_runner"
@@ -804,6 +1106,7 @@ def run_process(
         stdout = truncate_text(result.stdout)
         stderr = truncate_text(result.stderr)
         response = {
+            "output_capture": output_capture_info(result.stdout, result.stderr),
             "program": program,
             "args": args,
             "cwd": relative_cwd,
@@ -830,11 +1133,15 @@ def run_process(
         production = execution_result_production_metadata(result)
         if production is not None:
             response["production"] = production
+        if result.returncode != 0 or response["output_capture"]["status"] == "incomplete":
+            response["retry_safe"] = False
         return response
     except subprocess.TimeoutExpired as exc:
         stdout = truncate_text(_decode_process_output(exc.stdout))
         stderr = truncate_text(_decode_process_output(exc.stderr))
         response = {
+            "output_capture": output_capture_info(exc.stdout, exc.stderr),
+            "retry_safe": False,
             "program": program,
             "args": args,
             "cwd": _relative_path(working_directory, root),
@@ -897,13 +1204,12 @@ def recover_run_process_result(
     runner = runner_response.get("runner")
     if not isinstance(runner, dict):
         raise ValueError("recovered Runner response omitted runner metadata")
-    stdout_record = runner_response.get("stdout") or {}
-    stderr_record = runner_response.get("stderr") or {}
-    raw_stdout = stdout_record.get("content", "") if isinstance(stdout_record, dict) else ""
-    raw_stderr = stderr_record.get("content", "") if isinstance(stderr_record, dict) else ""
-    stdout = truncate_text(_decode_process_output(raw_stdout))
-    stderr = truncate_text(_decode_process_output(raw_stderr))
+    raw_stdout = runner_output_text(runner_response.get("stdout"))
+    raw_stderr = runner_output_text(runner_response.get("stderr"))
+    stdout = truncate_text(raw_stdout)
+    stderr = truncate_text(raw_stderr)
     response: dict[str, Any] = {
+        "output_capture": output_capture_info(raw_stdout, raw_stderr),
         "program": program,
         "args": args,
         "cwd": relative_cwd,
@@ -932,6 +1238,8 @@ def recover_run_process_result(
         if isinstance(returncode, bool) or not isinstance(returncode, int):
             raise ValueError("recovered Runner response omitted returncode")
         response["returncode"] = returncode
+    if response.get("timeout") or response.get("returncode", 0) != 0 or response["output_capture"]["status"] == "incomplete":
+        response["retry_safe"] = False
     return response
 
 
@@ -994,6 +1302,7 @@ def run_confirmed_external_process(
         stdout = truncate_text(result.stdout)
         stderr = truncate_text(result.stderr)
         return {
+            **_process_capture_fields(result.stdout, result.stderr, failed=result.returncode != 0),
             "program": program,
             "args": args,
             "cwd": relative_cwd,
@@ -1015,6 +1324,7 @@ def run_confirmed_external_process(
         stdout = truncate_text(_decode_process_output(exc.stdout))
         stderr = truncate_text(_decode_process_output(exc.stderr))
         return {
+            **_process_capture_fields(exc.stdout, exc.stderr, failed=True),
             "program": program,
             "args": args,
             "cwd": relative_cwd,
@@ -1104,6 +1414,7 @@ def _run_confirmed_local_semantic_process(
         stdout = truncate_text(result.stdout)
         stderr = truncate_text(result.stderr)
         return {
+            **_process_capture_fields(result.stdout, result.stderr, failed=result.returncode != 0),
             "program": program,
             "args": args,
             "cwd": relative_cwd,
@@ -1126,6 +1437,7 @@ def _run_confirmed_local_semantic_process(
         stdout = truncate_text(_decode_process_output(exc.stdout))
         stderr = truncate_text(_decode_process_output(exc.stderr))
         return {
+            **_process_capture_fields(exc.stdout, exc.stderr, failed=True),
             "program": program,
             "args": args,
             "cwd": relative_cwd,
@@ -1253,6 +1565,7 @@ def _git_run(
     timeout: int = 30,
     allow_failure: bool = False,
     env: dict[str, str] | None = None,
+    private_output: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     executable = shutil.which("git")
     if executable is None:
@@ -1272,6 +1585,8 @@ def _git_run(
         "env": env,
     }
     if CURRENT.get():
+        if private_output:
+            common["observe_output"] = False
         result = controlled_run(command, **common)
     else:
         result = subprocess.run(
@@ -2305,12 +2620,116 @@ def _git_release_preflight(
     return current_head, branch
 
 
+def _release_phase(phase, **data):
+    # A durable TaskStore observer must commit before the mutation proceeds.
+    checkpoint()
+    observe("git_release_checkpoint", phase=phase, **data)
+
+
+def _release_repo_identity(repo_root):
+    git_dir = Path(_git_run(repo_root, ["rev-parse", "--absolute-git-dir"]).stdout.strip()).resolve()
+    st = git_dir.stat()
+    identity = [os.path.normcase(str(repo_root.resolve())), os.path.normcase(str(git_dir)),
+                st.st_dev, st.st_ino]
+    return hashlib.sha256(json.dumps(identity).encode("utf8")).hexdigest()
+
+
+def _release_ref_oid(directory, ref):
+    result = _git_run(directory, ["show-ref", "--verify", "--hash", ref], allow_failure=True)
+    if result.returncode or output_capture_info(result.stdout, result.stderr)["status"] != "complete":
+        return None
+    oid = result.stdout.strip().lower()
+    return oid if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid) else None
+
+
+def _release_push_endpoint(directory, remote):
+    # Resolve the push URL, not the fetch URL. Reject fan-out: Git atomicity
+    # is per remote endpoint, not a transaction across multiple servers.
+    result = _git_run(directory, ["remote", "get-url", "--push", "--all", remote],
+                      allow_failure=True, private_output=True)
+    urls = result.stdout.splitlines()
+    if (result.returncode or output_capture_info(result.stdout, result.stderr)["status"] != "complete"
+            or getattr(result.stdout, "original_length", len(result.stdout)) != len(result.stdout)
+            or len(urls) != 1 or not urls[0] or urls[0].startswith("-")):
+        raise ValueError("Release push requires exactly one configured push endpoint")
+    endpoint = urls[0]
+    mirror = _git_run(directory, ["config", "--bool", "--get", f"remote.{remote}.mirror"],
+                      allow_failure=True, private_output=True)
+    if mirror.returncode not in (0, 1) or (mirror.returncode == 0 and mirror.stdout.strip() != "false"):
+        raise ValueError("Release push refuses mirror remotes")
+    # ls-remote with a URL may itself apply insteadOf rewriting. Refuse
+    # ambiguous targets instead of verifying a potentially different server.
+    try:
+        resolved = _git_run(directory, ["ls-remote", "--get-url", "--", endpoint],
+                            allow_failure=True, private_output=True)
+    except Exception:
+        raise RuntimeError("Push endpoint identity could not be checked") from None
+    if (resolved.returncode or resolved.stdout.strip() != endpoint
+            or output_capture_info(resolved.stdout, resolved.stderr)["status"] != "complete"
+            or getattr(resolved.stdout, "original_length", len(resolved.stdout)) != len(resolved.stdout)):
+        raise ValueError("Push endpoint cannot be verified without URL rewriting")
+    return endpoint
+
+
+def _release_endpoint_identity(endpoint):
+    return hashlib.sha256(endpoint.encode("utf8")).hexdigest()
+
+
+def _release_remote_refs(directory, endpoint, refs, env):
+    try:
+        result = _git_run(directory, ["ls-remote", "--refs", "--", endpoint, *refs],
+                          timeout=60, env=env, private_output=True, allow_failure=True)
+    except Exception:
+        raise RuntimeError("Remote reference observation interrupted; no replay") from None
+    if (result.returncode != 0 or
+            output_capture_info(result.stdout, result.stderr)["status"] != "complete" or
+            getattr(result.stdout, "original_length", len(result.stdout)) != len(result.stdout)):
+        raise RuntimeError("Remote reference observation unavailable; no replay")
+    observed = {}
+    for line in result.stdout.splitlines():
+        oid, sep, ref = line.partition("\t")
+        if sep and ref in refs and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", oid):
+            if ref in observed:
+                raise RuntimeError("Duplicate remote ref observation")
+            observed[ref] = oid.lower()
+    return {ref: observed.get(ref) for ref in refs}
+
+
+def inspect_git_release(request, preflight):
+    """Observe only the recorded target; matching refs prove current state, not authorship."""
+    try:
+        args = request["arguments"]
+        directory, repo_root = _git_repo_context(args["cwd"], "pla")
+        if _release_repo_identity(repo_root) != preflight["repo_identity"]:
+            raise ValueError("Repository identity changed")
+        refs = preflight["refs"]
+        expected = preflight["expected_head"]
+        if request["tool"] == "git_tag":
+            observed = {ref: _release_ref_oid(directory, ref) for ref in refs}
+        elif request["tool"] == "git_push":
+            endpoint = _release_push_endpoint(directory, args["remote"])
+            if _release_endpoint_identity(endpoint) != preflight["endpoint_sha256"]:
+                raise ValueError("Configured push endpoint identity changed")
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+            observed = _release_remote_refs(directory, endpoint, refs, env)
+        else:
+            raise ValueError("Unsupported release operation")
+        return {"status": "completed", "expected_head": expected, "observed_refs": observed,
+                "matches_expected": all(oid == expected for oid in observed.values()),
+                "retry_safe": False, "message": "Current ref observation only; no claim about who changed refs or whether replay is safe."}
+    except Exception:
+        return {"status": "blocked", "reason": "release_target_unavailable_or_changed",
+                "retry_safe": False, "message": "Could not observe original target safely; no replay."}
+
+
 @workspace_mutation
 def git_refresh_index(
     changes: list[GitStageRequest],
     expected_head: str,
     cwd: str = ".",
     root: str = "pla",
+    *,
+    _receipt: bool = False,
 ) -> dict[str, Any]:
     """Clear stale Git index metadata without accepting any content changes.
 
@@ -2325,6 +2744,7 @@ def git_refresh_index(
     ):
         raise ValueError("expected_head must be a full commit id")
 
+    read_env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
     working_directory, repo_root = _git_repo_context(cwd, root)
     if _git_resolve_commit(working_directory, "HEAD") != expected_head.lower():
         raise ValueError("HEAD changed before index refresh")
@@ -2356,7 +2776,7 @@ def git_refresh_index(
         if repo_path in names:
             raise ValueError("Duplicate refresh path")
         _validate_expected_sha256(target, change["expected_sha256"], root)
-        stage = _git_run(working_directory, ["ls-files", "--stage", "--", repo_path]).stdout
+        stage = _git_run(working_directory, ["ls-files", "--stage", "--", repo_path], env=read_env).stdout
         entries = [line for line in stage.splitlines() if line.strip()]
         if len(entries) != 1 or not entries[0].startswith(("100644 ", "100755 ")):
             raise ValueError("Refresh requires an unconflicted tracked regular file")
@@ -2364,10 +2784,11 @@ def git_refresh_index(
             working_directory,
             ["diff", "--no-ext-diff", "--no-textconv", "--quiet", "--", repo_path],
             allow_failure=True,
+            env=read_env,
         ).returncode != 0:
             raise ValueError("Refresh refuses actual worktree content changes")
         attr = _git_run(
-            working_directory, ["check-attr", "filter", "--", repo_path]
+            working_directory, ["check-attr", "filter", "--", repo_path], env=read_env
         ).stdout.strip()
         if not attr.endswith(": unspecified"):
             raise ValueError("Refresh refuses files with custom Git clean filters")
@@ -2375,21 +2796,38 @@ def git_refresh_index(
         fingerprints.append((target, change["expected_sha256"]))
 
     staged = _git_run(
-        working_directory, ["diff", "--cached", "--name-only", "-z", expected_head]
+        working_directory, ["diff", "--cached", "--name-only", "-z", expected_head], env=read_env
     ).stdout
     if staged:
         raise ValueError("Refresh requires a clean index")
-    original_tree = _git_run(working_directory, ["write-tree"]).stdout.strip()
+    # Never run write-tree on the live index: Git may persist cache-tree
+    # metadata before the guarded replacement. Compute the tree in the shadow.
+    from runtime import maintenance_checkpoints as maintenance
+    from runtime.file_publication_checkpoints import file_evidence
+    original_index = file_evidence(index_path)
+    if original_index is None:
+        raise ValueError("Git index is missing")
+    repository_identity = _release_repo_identity(repo_root)
+    if _receipt:
+        relative = root_policy(root).resolve(root, str(repo_root), "read").relative
+        maintenance.phase("preflight", operation="git_refresh_index", relative=relative,
+                          identity=repository_identity, expected_head=expected_head.lower(),
+                          original_index=original_index)
     lock_path = git_dir / "index.lock"
     try:
         lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
         raise ValueError("Git index is locked") from exc
     lock_open = True
+    lock_st = os.fstat(lock_fd)
+    lock_identity = (lock_st.st_dev, lock_st.st_ino)
+    published = False
     candidate_path: Path | None = None
     try:
         snapshot = index_path.read_bytes()
         snapshot_sha = hashlib.sha256(snapshot).hexdigest()
+        if {"sha256": snapshot_sha, "size": len(snapshot)} != original_index:
+            raise ValueError("Git index changed before refresh lock acquired")
         with tempfile.NamedTemporaryFile(
             dir=git_dir, prefix=".pla-index-refresh-", suffix=".tmp", delete=False
         ) as candidate:
@@ -2398,8 +2836,16 @@ def git_refresh_index(
             os.fsync(candidate.fileno())
             candidate_path = Path(candidate.name)
 
-        shadow_env = os.environ.copy()
+        shadow_env = read_env.copy()
         shadow_env["GIT_INDEX_FILE"] = str(candidate_path)
+        if _git_run(working_directory, ["diff", "--cached", "--name-only", "-z", expected_head],
+                    env=shadow_env).stdout:
+            raise ValueError("Refresh requires a clean shadow index")
+        original_tree = _git_run(working_directory, ["write-tree"], env=shadow_env).stdout.strip()
+        head_tree = _git_run(working_directory, ["rev-parse", expected_head.lower()+"^{tree}"],
+                             env=read_env).stdout.strip()
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", original_tree) or original_tree != head_tree:
+            raise ValueError("Shadow index tree does not match HEAD")
         # Git add refreshes stat metadata in the shadow index. A changed blob
         # is rejected by the exact tree equality check below.
         _git_run(working_directory, ["add", "--", *names], env=shadow_env)
@@ -2420,17 +2866,43 @@ def git_refresh_index(
             raise ValueError("Git index changed during index refresh")
 
         updated = candidate_path.read_bytes()
+        expected_index = {"sha256": hashlib.sha256(updated).hexdigest(), "size": len(updated)}
         with os.fdopen(lock_fd, "wb", closefd=False) as handle:
             handle.write(updated)
             handle.flush()
             os.fsync(handle.fileno())
         os.close(lock_fd)
         lock_open = False
+        if _receipt:
+            maintenance.phase("staged", index=expected_index, tree=original_tree)
+            maintenance.phase("dispatch")
+        if (file_evidence(index_path) != original_index or file_evidence(lock_path) != expected_index
+                or _release_repo_identity(repo_root) != repository_identity
+                or _git_resolve_commit(working_directory, "HEAD") != expected_head.lower()):
+            raise ValueError("Git index refresh target changed before replacement")
+        for path, digest in fingerprints:
+            _validate_expected_sha256(path, digest, root)
         os.replace(lock_path, index_path)
+        published = True
+        if _receipt:
+            maintenance.phase("returned")
+        if (file_evidence(index_path) != expected_index or _release_repo_identity(repo_root) != repository_identity
+                or _git_resolve_commit(working_directory, "HEAD") != expected_head.lower()):
+            raise RuntimeError("Git index postcondition not confirmed")
+        if _receipt:
+            maintenance.phase("verified", index=expected_index, tree=original_tree)
     finally:
         if lock_open:
             os.close(lock_fd)
-        lock_path.unlink(missing_ok=True)
+        # A different Git writer may acquire index.lock immediately after
+        # our atomic swap. Never remove that subsequent owner's lock.
+        if not published:
+            try:
+                current_lock = lock_path.lstat()
+                if (current_lock.st_dev, current_lock.st_ino) == lock_identity:
+                    lock_path.unlink()
+            except FileNotFoundError:
+                pass
         if candidate_path is not None:
             candidate_path.unlink(missing_ok=True)
 
@@ -2474,21 +2946,28 @@ def git_tag(
     if exists.returncode == 0:
         raise ValueError(f"Git tag already exists: {tag}")
 
+    _release_phase("preflight", operation="git_tag", repo_identity=_release_repo_identity(repo_root),
+                   expected_head=current_head, refs=[tag_ref])
+    if _git_release_preflight(working_directory, expected_head) != (current_head, branch):
+        raise ValueError("Release branch changed before tag dispatch")
     zero_oid = "0" * len(current_head)
+    _release_phase("dispatch")
     update = _git_run(
         working_directory,
         ["update-ref", "-m", "PLA controlled release tag", tag_ref, current_head, zero_oid],
         allow_failure=True,
     )
+    _release_phase("command_returned", returncode=update.returncode)
     if update.returncode != 0:
         message = (update.stderr or update.stdout).strip()
         raise ValueError(
             (message or f"Failed to create Git tag: {tag}")[:MAX_TEXT_CHARACTERS]
         )
 
-    resolved = _git_resolve_commit(working_directory, tag_ref)
+    resolved = _release_ref_oid(working_directory, tag_ref)
     if resolved != current_head:
         raise RuntimeError("Controlled Git tag verification failed")
+    _release_phase("verified", refs={tag_ref: resolved})
 
     return {
         "status": "completed",
@@ -2556,13 +3035,7 @@ def git_push(
     if branch_check.returncode != 0:
         raise ValueError(f"Invalid Git branch name: {branch}")
 
-    remote_check = _git_run(
-        working_directory,
-        ["remote", "get-url", "--all", remote],
-        allow_failure=True,
-    )
-    if remote_check.returncode != 0 or not remote_check.stdout.strip():
-        raise ValueError(f"Unknown or unconfigured Git remote: {remote}")
+    endpoint = _release_push_endpoint(working_directory, remote)
 
     tag_refs: list[str] = []
     for tag in tags:
@@ -2574,47 +3047,44 @@ def git_push(
         )
         if check.returncode != 0:
             raise ValueError(f"Invalid Git tag name: {tag}")
-        resolved = _git_resolve_commit(working_directory, tag_ref)
+        resolved = _release_ref_oid(working_directory, tag_ref)
         if resolved != current_head:
             raise ValueError(
                 f"Release tag {tag} does not point to expected HEAD {current_head}"
             )
         tag_refs.append(tag_ref)
 
-    refspecs = [f"{branch_ref}:{branch_ref}"] + [
-        f"{tag_ref}:{tag_ref}" for tag_ref in tag_refs
-    ]
+    verify_refs = [branch_ref, *tag_refs]
+    # Push the immutable checked commit ID, not mutable local ref sources.
+    refspecs = [f"{current_head}:{ref}" for ref in verify_refs]
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "Never"
-    push = _git_run(
-        working_directory,
-        ["push", "--porcelain", "--atomic", "--no-verify", remote, *refspecs],
-        timeout=60,
-        allow_failure=True,
-        env=env,
-    )
-    if push.returncode != 0:
-        message = (push.stderr or push.stdout).strip()
-        raise ValueError(
-            (message or f"Git push failed with code {push.returncode}")[
-                :MAX_TEXT_CHARACTERS
-            ]
+    _release_phase("preflight", operation="git_push", repo_identity=_release_repo_identity(repo_root),
+                   expected_head=current_head, remote=remote, refs=verify_refs,
+                   endpoint_sha256=_release_endpoint_identity(endpoint))
+    if _git_release_preflight(working_directory, expected_head) != (current_head, current_branch):
+        raise ValueError("Release branch changed before dispatch")
+    if any(_release_ref_oid(working_directory, ref) != current_head for ref in verify_refs):
+        raise ValueError("Release refs changed before dispatch")
+    if _release_push_endpoint(working_directory, remote) != endpoint:
+        raise ValueError("Configured push endpoint changed before dispatch")
+    _release_phase("dispatch")
+    try:
+        push = _git_run(
+            working_directory,
+            ["push", "--porcelain", "--atomic", "--no-verify", "--no-follow-tags",
+             "--no-force", "--no-force-with-lease", "--no-force-if-includes",
+             "--recurse-submodules=no", remote, *refspecs],
+            timeout=60, allow_failure=True, env=env, private_output=True,
         )
+    except Exception:
+        raise RuntimeError("Git push interrupted; remote effect is uncertain; no replay") from None
+    _release_phase("command_returned", returncode=push.returncode)
+    if push.returncode != 0:
+        raise ValueError(f"Git push returned code {push.returncode}; inspect remote refs before any new attempt")
 
-    verify_refs = [branch_ref, *tag_refs]
-    verification = _git_run(
-        working_directory,
-        ["ls-remote", remote, *verify_refs],
-        timeout=60,
-        env=env,
-    )
-    remote_refs: dict[str, str] = {}
-    for line in verification.stdout.splitlines():
-        if "\t" not in line:
-            continue
-        oid, ref = line.split("\t", 1)
-        remote_refs[ref] = oid.lower()
+    remote_refs = _release_remote_refs(working_directory, endpoint, verify_refs, env)
 
     missing_or_wrong = [
         ref for ref in verify_refs
@@ -2626,8 +3096,11 @@ def git_push(
             + ", ".join(missing_or_wrong)
         )
 
-    stdout = truncate_text(push.stdout)
-    stderr = truncate_text(push.stderr)
+    _release_phase("verified", refs=remote_refs)
+    # Don't retain arbitrary remote output or credentials in durable receipts.
+    private = CURRENT.get() is not None
+    stdout = truncate_text("[remote output withheld]" if private and push.stdout else push.stdout.replace(endpoint, "[configured-push-endpoint]"))
+    stderr = truncate_text("[remote output withheld]" if private and push.stderr else push.stderr.replace(endpoint, "[configured-push-endpoint]"))
     return {
         "status": "completed",
         "repo_root": _relative_path(repo_root, root),
@@ -2639,6 +3112,7 @@ def git_push(
         "verified_remote_refs": {
             ref: remote_refs[ref] for ref in verify_refs
         },
+        "remote_output_withheld": private,
         "stdout": stdout["content"],
         "stderr": stderr["content"],
         "stdout_truncated": stdout["truncated"],
@@ -3136,8 +3610,19 @@ def run_powershell(
             _decode_powershell_output(completed.stderr)
         )
         data = None
+        decode_error = None
         data_truncated = False
-        if completed.returncode == 0:
+        capture_truncated = getattr(raw_stdout, "original_length", len(raw_stdout)) > len(raw_stdout)
+        capture = _process_capture_fields(completed.stdout, completed.stderr, failed=completed.returncode != 0)
+        if capture["output_capture"]["status"] == "incomplete":
+            # A truncated/missing stream is not a valid complete structured result.
+            data_truncated = True
+            decode_error = capture["error"]
+        elif completed.returncode == 0 and capture_truncated:
+            # Bounded capture returned a tail, not a complete JSON document.
+            # A successful process is not a decoder failure in this case.
+            data_truncated = True
+        elif completed.returncode == 0:
             try:
                 parsed = json.loads(raw_stdout) if raw_stdout.strip() else []
                 encoded = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
@@ -3146,13 +3631,17 @@ def run_powershell(
                 else:
                     data_truncated = True
             except json.JSONDecodeError as exc:
+                decode_error = {"type": "PowerShellOutputDecodeError",
+                                "message": "Structured PowerShell output is not valid JSON"}
                 raw_stderr = (raw_stderr + "\n" if raw_stderr else "") + (
                     f"Structured PowerShell output decode failed: {exc}"
                 )
         stdout = truncate_text(raw_stdout)
         stderr = truncate_text(raw_stderr)
         return {
-            "status": "completed" if completed.returncode == 0 else "error",
+            **capture,
+            "status": "completed" if completed.returncode == 0 and decode_error is None else "error",
+            **({"error": decode_error, "retry_safe": False} if decode_error else {}),
             "command": command,
             "returncode": completed.returncode,
             "data": data,
@@ -3170,6 +3659,7 @@ def run_powershell(
             _decode_powershell_output(exc.stderr)
         ))
         return {
+            **_process_capture_fields(exc.stdout, exc.stderr, failed=True),
             "status": "error", "command": command, "timeout": True,
             "stdout": stdout["content"], "stderr": stderr["content"],
             "stdout_truncated": stdout["truncated"],
@@ -3269,20 +3759,32 @@ def _apply_unified_hunks(original: str, patch: str, expected_path: str) -> str:
 
 @workspace_mutation
 def apply_patch(
-    path: str, patch: str, expected_sha256: str | None = None,
-    root: str = "workspace",
+    path: str, patch: str | None = None, expected_sha256: str | None = None,
+    root: str = "workspace", edits: list[dict[str, Any]] | None = None, encoding: str = "auto",
 ) -> dict[str, Any]:
-    """Atomically apply a single-file unified text diff inside the workspace."""
+    """Atomically apply one unified diff or a sequence of exact replacements."""
+    if (patch is None) == (edits is None):
+        raise ValueError("Provide exactly one of patch or edits")
+    if edits is not None and expected_sha256 is None:
+        raise ValueError("expected_sha256 is required for structured edits")
     target = safe_path(path, root, "write")
     if not target.exists():
         raise ValueError(f"File does not exist: {path}")
     if not target.is_file():
         raise ValueError(f"Not a file: {path}")
     _validate_expected_sha256(target, expected_sha256, root)
-    original = target.read_bytes().decode("utf-8")
-    updated = _apply_unified_hunks(original, patch, _relative_path(target, root))
-    _atomic_write_text(target, updated)
-    _remove_cached_bytecode(target)
+    from tooling.text_encoding import decode_source, encode_source
+    original, detected, bom = decode_source(target.read_bytes(), encoding)
+    if detected != "utf-8" and expected_sha256 is None:
+        raise ValueError("expected_sha256 is required for non-UTF-8 edits")
+    updated = (
+        _apply_structured_edits(original, edits) if edits is not None
+        else _apply_unified_hunks(original, patch, _relative_path(target, root))
+    )
+    _validate_expected_sha256(target, expected_sha256, root)
+    if updated != original:
+        _atomic_write_bytes(target, encode_source(updated, detected, bom))
+        _remove_cached_bytecode(target)
     return {
         "status": "completed",
         "path": _relative_path(target, root),
@@ -3294,7 +3796,7 @@ def apply_patch(
 
 
 def apply_changeset(
-    changes: list[dict[str, str]], root: str = "workspace",
+    changes: list[dict[str, Any]], root: str = "workspace",
 ) -> dict[str, Any]:
     from project.changeset_manager import apply_changeset as execute
     return execute(changes, root)

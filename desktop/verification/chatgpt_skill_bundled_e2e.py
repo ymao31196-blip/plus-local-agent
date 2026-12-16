@@ -1,4 +1,4 @@
-"""Skill Library v0.5.0 installed through ChatGPT's Desktop Capability Broker.
+"""Skill Library v0.5.1 installed through ChatGPT's Desktop Capability Broker.
 
 Uses existing user-owned reviewed source, but installs only to fresh Temp data,
 without editing the source repository, the installed Desktop or its credentials.
@@ -34,7 +34,7 @@ def main():
     def invoke(name, params=None, confirmed=False):
         return manager._invoke_management_capability(name, params or {}, confirmed)["data"]
     try:
-        package = str((args.resources.resolve() / "provider-assets/packages/chatgpt_skill_library-0.5.0-py3-none-any.whl").resolve(strict=True))
+        package = str((args.resources.resolve() / "provider-assets/packages/chatgpt_skill_library-0.5.1-py3-none-any.whl").resolve(strict=True))
         sources = data / "workspace" / "skill-tests"
         skill = sources / "skills" / "rc7-skill-proof" / "SKILL.md"
         skill.parent.mkdir(parents=True)

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "markitdown",
+  "components": [
+    {
+      "id": "conversion",
+      "title": "Document text conversion",
+      "description": "Convert documents to Markdown or text.",
+      "aliases": [
+        "markitdown",
+        "markdown",
+        "文档转文本",
+        "转markdown",
+        "提取文本"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "将文档转换为Markdown或纯文本",
+        "提取Office和PDF文档正文"
+      ],
+      "examples": [
+        "将DOCX转换为Markdown",
+        "提取PDF指定页面的正文文本"
+      ],
+      "tags": [
+        "markitdown",
+        "markdown",
+        "conversion",
+        "extraction"
+      ],
+      "default": true
+    }
+  ]
+}

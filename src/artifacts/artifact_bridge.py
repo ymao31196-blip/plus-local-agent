@@ -11,13 +11,19 @@ import mimetypes
 import os
 import secrets
 import shutil
+import stat
 import tempfile
 from datetime import datetime, timedelta, timezone
+from functools import wraps
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from tooling import local_tools
 from artifacts.artifact_policy import normalize_mime_type
+from artifacts.recovery_journal import InvocationJournal, inspect_recovery, ordinary, store_mutation_lease
+from runtime.runtime_context import CURRENT
+from runtime.file_publication_checkpoints import FilePublicationReceipt
 
 
 DEFAULT_TTL_SECONDS = 600
@@ -27,6 +33,14 @@ MAX_CHUNK_BYTES = 6_500_000
 STORE_DIRNAME = ".artifact_bridge"
 
 
+def _serialized_mutation(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with store_mutation_lease(local_tools.WORKSPACE):
+            return fn(*args, **kwargs)
+    return wrapped
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -34,6 +48,8 @@ def _utcnow() -> datetime:
 def _store_root() -> Path:
     root = local_tools.WORKSPACE / STORE_DIRNAME
     root.mkdir(parents=True, exist_ok=True)
+    if not ordinary(root, directory=True):
+        raise ValueError("Unsafe artifact store root")
     return root
 
 
@@ -45,6 +61,124 @@ def _artifact_dir(artifact_id: str) -> Path:
     ):
         raise ValueError("Invalid artifact_id")
     return _store_root() / artifact_id
+
+
+def _entry_identity(path: Path) -> str | None:
+    """Absent is distinct from inaccessible, symlink, junction or non-directory."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISDIR(st.st_mode) or path.is_symlink()
+            or getattr(st, "st_file_attributes", 0) & 0x400):
+        raise ValueError("Unsafe artifact directory")
+    return sha256(f"{st.st_dev}:{st.st_ino}".encode("ascii")).hexdigest()
+
+
+def _store_identity(store: Path) -> str:
+    identity = _entry_identity(store)
+    if identity is None:
+        raise ValueError("Artifact store unavailable")
+    path = os.path.normcase(str(store.resolve(strict=True)))
+    return sha256(json.dumps([path, identity], ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+class _ArtifactMutationReceipt:
+    """Only enabled by the confirmed broker adapter; not provider rollback."""
+
+    def __init__(self, store, operation, targets, *, recover_interrupted=False):
+        self.context = CURRENT.get()
+        if self.context is None:
+            raise RuntimeError("Artifact mutation receipt context missing")
+        self.store = store
+        self.identity = _store_identity(store)
+        self.targets = {artifact_id: self._target(store / artifact_id, kind)
+                        for artifact_id, kind in targets}
+        self.phase("preflight", operation=operation, store_identity=self.identity,
+                   recover_interrupted=recover_interrupted, targets=list(self.targets.values()))
+
+    def phase(self, phase, **data):
+        try:
+            self.context.observer("artifact_mutation_checkpoint", {"phase": phase, **data})
+        except Exception as exc:
+            # Recovery's per-directory OSError handling is for physical deletion
+            # failures, not missing durable evidence. Stop the whole scan.
+            raise RuntimeError("Artifact mutation checkpoint could not be retained") from exc
+
+    def _target(self, path, kind):
+        identity = _entry_identity(path)
+        if kind != "revoke" and identity is None:
+            raise RuntimeError("Artifact candidate disappeared before dispatch")
+        return {"artifact_id": path.name, "kind": kind, "initial_identity": identity}
+
+    def _check_store(self):
+        if _store_identity(self.store) != self.identity:
+            raise RuntimeError("Artifact store identity changed")
+
+    def delete(self, path):
+        self.context.check()
+        self._check_store()
+        target = self.targets[path.name]
+        identity = target["initial_identity"]
+        if _entry_identity(path) != identity:
+            raise RuntimeError("Artifact target identity changed before dispatch")
+        if identity is None:
+            self.phase("already_absent", artifact_id=path.name)
+            return False
+        self.phase("dispatch", artifact_id=path.name)
+        self.context.check()
+        self._check_store()
+        if _entry_identity(path) != identity:
+            raise RuntimeError("Artifact target identity changed after dispatch checkpoint")
+        shutil.rmtree(path, ignore_errors=False)
+        self.phase("returned", artifact_id=path.name)
+        self._check_store()
+        if _entry_identity(path) is not None:
+            raise RuntimeError("Artifact deletion absence not confirmed; do not replay")
+        self.phase("verified", artifact_id=path.name)
+        return True
+
+    def delete_interrupted(self, path):
+        # Called only while inspect_recovery holds the verified invocation lease
+        # and has checked marker ownership and protected descendants.
+        self.context.check()
+        self._check_store()
+        target = self._target(path, "interrupted")
+        self.phase("recovery_target", target=target)
+        self.targets[path.name] = target
+        self.delete(path)
+
+
+def inspect_artifact_mutation(preflight, targets):
+    """Observe only recorded IDs, using an existing store lease without creating anything."""
+    workspace = local_tools.WORKSPACE
+    store = workspace / STORE_DIRNAME
+    try:
+        with store_mutation_lease(workspace, create=False):
+            if _store_identity(store) != preflight["store_identity"]:
+                raise ValueError("Artifact store changed")
+            observations = []
+            for target in targets:
+                artifact_id = target["artifact_id"]
+                try:
+                    if not artifact_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in artifact_id):
+                        raise ValueError("Invalid retained artifact ID")
+                    identity = _entry_identity(store / artifact_id)
+                    initial = target["initial_identity"]
+                    state = ("absent" if identity is None else
+                             "present_same_directory" if identity == initial else
+                             "present_other_directory")
+                except (OSError, ValueError):
+                    state = "unsafe_or_unavailable"
+                observations.append({"artifact_id": artifact_id, "kind": target["kind"],
+                                     "historical_stage": target["stage"], "observed_state": state})
+            if _store_identity(store) != preflight["store_identity"]:
+                raise ValueError("Artifact store changed during observation")
+            return {"status": "completed", "observations": observations, "retry_safe": False,
+                    "message": "Current directory presence only, not proof of deletion attribution or remaining contents."}
+    except Exception:
+        return {"status": "blocked", "reason": "artifact_store_unavailable_or_changed",
+                "retry_safe": False, "message": "Could not safely observe the original store; no replay."}
 
 
 def _metadata_path(artifact_id: str) -> Path:
@@ -79,7 +213,13 @@ def _require_live(metadata: dict[str, Any]) -> None:
         raise ValueError("Artifact has expired")
 
 
-def _atomic_copy(source: Path, destination: Path) -> None:
+class ArtifactRollbackError(RuntimeError):
+    def __init__(self, artifact_id: str):
+        self.artifact_id = artifact_id
+        super().__init__("Artifact storage cleanup failed")
+
+
+def _atomic_copy(source: Path, destination: Path, max_bytes: int | None = None) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_name: str | None = None
     try:
@@ -90,10 +230,15 @@ def _atomic_copy(source: Path, destination: Path) -> None:
             prefix=f".{destination.name}.",
             suffix=".tmp",
         ) as tmp:
-            shutil.copyfileobj(src, tmp, length=1024 * 1024)
+            temporary_name = tmp.name
+            total = 0
+            while chunk := src.read(1024 * 1024):
+                total += len(chunk)
+                if max_bytes is not None and total > max_bytes:
+                    raise ValueError("Artifact copy exceeds byte budget")
+                tmp.write(chunk)
             tmp.flush()
             os.fsync(tmp.fileno())
-            temporary_name = tmp.name
         os.replace(temporary_name, destination)
     finally:
         if temporary_name is not None:
@@ -118,6 +263,13 @@ def export_artifact(
     mime_type: str | None = None,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
 ) -> dict[str, Any]:
+    return _export_artifact(path, root, mime_type, ttl_seconds)
+
+
+@_serialized_mutation
+def _export_artifact(path: str, root: str, mime_type: str | None, ttl_seconds: int,
+                     *, extra: dict[str, Any] | None = None, max_bytes: int | None = None,
+                     journal: InvocationJournal | None = None) -> dict[str, Any]:
     if (
         type(ttl_seconds) is not int
         or not 1 <= ttl_seconds <= MAX_TTL_SECONDS
@@ -133,12 +285,16 @@ def export_artifact(
         raise ValueError(f"Not a file: {path}")
 
     artifact_id = secrets.token_urlsafe(24)
+    if journal is not None:
+        journal.reserve(artifact_id)
     artifact_dir = _artifact_dir(artifact_id)
     artifact_dir.mkdir(parents=False, exist_ok=False)
     snapshot = artifact_dir / "payload"
 
     try:
-        _atomic_copy(source, snapshot)
+        if journal is not None:
+            journal.claim(artifact_dir, artifact_id)
+        _atomic_copy(source, snapshot, max_bytes)
         sha256 = local_tools._file_sha256(snapshot)
         stat = snapshot.stat()
         detected_mime = normalize_mime_type(
@@ -161,10 +317,15 @@ def export_artifact(
             "created_at": created_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
+        if extra:
+            metadata.update(extra)
         _write_metadata(metadata)
         return metadata
-    except Exception:
-        shutil.rmtree(artifact_dir, ignore_errors=True)
+    except BaseException as exc:
+        try:
+            shutil.rmtree(artifact_dir)
+        except OSError:
+            raise ArtifactRollbackError(artifact_id) from exc
         raise
 
 
@@ -247,6 +408,8 @@ def materialize_artifact(
     root: str = "workspace",
     overwrite: bool = False,
     expected_sha256: str | None = None,
+    *,
+    _receipt: bool = False,
 ) -> dict[str, Any]:
     """Persist one live artifact into a writable PLA root.
 
@@ -289,6 +452,10 @@ def materialize_artifact(
             target, expected_sha256, root,
         )
 
+    receipt = FilePublicationReceipt("artifact_materialize", root, destination_path, target) if _receipt else None
+    if receipt is not None and ((receipt.original is not None) != existed or
+            (existed and receipt.original["sha256"] != previous_sha256)):
+        raise RuntimeError("Materialization destination changed during preflight")
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary_name: str | None = None
     try:
@@ -299,10 +466,10 @@ def materialize_artifact(
             prefix=f".{target.name}.",
             suffix=".tmp",
         ) as tmp:
+            temporary_name = tmp.name
             shutil.copyfileobj(src, tmp, length=1024 * 1024)
             tmp.flush()
             os.fsync(tmp.fileno())
-            temporary_name = tmp.name
 
         temporary_path = Path(temporary_name)
         if temporary_path.stat().st_size != metadata["size"]:
@@ -310,15 +477,33 @@ def materialize_artifact(
         temporary_sha256 = local_tools._file_sha256(temporary_path)
         if temporary_sha256 != metadata["sha256"]:
             raise IOError("Materialized artifact SHA-256 verification failed")
-        os.replace(temporary_path, target)
+        if receipt is not None:
+            receipt.staged(temporary_path, temporary_sha256, metadata["size"])
+            receipt.dispatch()
+        else:
+            if local_tools.safe_path(destination_path, root, "write") != target:
+                raise PermissionError("Materialization destination changed")
+            if existed:
+                local_tools._validate_expected_sha256(target, expected_sha256, root)
+        if existed:
+            os.replace(temporary_path, target)
+        else:
+            # Fail-if-exists publication: an intervening file is never clobbered.
+            os.link(temporary_path, target)
+        if receipt is not None:
+            receipt.published()
+        temporary_path.unlink(missing_ok=True)
         temporary_name = None
     finally:
         if temporary_name is not None:
             Path(temporary_name).unlink(missing_ok=True)
 
-    relative = local_tools.root_policy().resolve(
-        root, str(target), "read",
-    ).relative
+    # The path was already admitted for writing; rendering its relative
+    # locator must not fail after publication on an authorized write-only root.
+    resolved = local_tools.root_policy(root).resolve(root, destination_path, "write")
+    if resolved.target != target:
+        raise RuntimeError("Materialization destination changed after publication")
+    relative = resolved.relative
     return {
         "artifact_id": metadata["artifact_id"],
         "artifact_name": metadata["name"],
@@ -332,6 +517,7 @@ def materialize_artifact(
     }
 
 
+@_serialized_mutation
 def import_internal_artifact(
     source: Path,
     *,
@@ -341,6 +527,8 @@ def import_internal_artifact(
     source_provider: str | None = None,
     source_capability: str | None = None,
     parent_artifacts: list[str] | None = None,
+    max_bytes: int | None = None,
+    journal: InvocationJournal | None = None,
 ) -> dict[str, Any]:
     source = source.resolve()
     workspace = local_tools.WORKSPACE.resolve()
@@ -369,30 +557,24 @@ def import_internal_artifact(
             "mime_type": parent_metadata["mime_type"],
         })
 
-    metadata = export_artifact(
-        relative,
-        "workspace",
-        mime_type,
-        ttl_seconds,
+    safe_name = Path(name).name if name is not None else source.name
+    if not safe_name or safe_name in (".", ".."):
+        raise ValueError("Artifact name must be a valid file name")
+    return _export_artifact(
+        relative, "workspace", mime_type, ttl_seconds,
+        max_bytes=max_bytes, journal=journal,
+        extra={
+            "name": safe_name,
+            "source_provider": source_provider,
+            "source_capability": source_capability,
+            "parent_artifacts": normalized_parents,
+            "provenance": {
+                "source_provider": source_provider,
+                "source_capability": source_capability,
+                "parents": provenance_parents,
+            },
+        },
     )
-    metadata = dict(metadata)
-    if name is not None:
-        safe_name = Path(name).name
-        if not safe_name:
-            raise ValueError(
-                "Artifact name must be a valid file name"
-            )
-        metadata["name"] = safe_name
-    metadata["source_provider"] = source_provider
-    metadata["source_capability"] = source_capability
-    metadata["parent_artifacts"] = normalized_parents
-    metadata["provenance"] = {
-        "source_provider": source_provider,
-        "source_capability": source_capability,
-        "parents": provenance_parents,
-    }
-    _write_metadata(metadata)
-    return metadata
 
 
 def prepare_chunked_artifact(
@@ -575,9 +757,12 @@ def verify_artifact_provenance(
     }
 
 
+@_serialized_mutation
 def artifact_gc(
     *,
     dry_run: bool = True,
+    recover_interrupted: bool = False,
+    _receipt: bool = False,
 ) -> dict[str, Any]:
     store = _store_root()
     now = _utcnow()
@@ -626,10 +811,12 @@ def artifact_gc(
             parents[artifact_id] = []
 
     protected = set(live)
+    live_ancestors = set()
     stack = list(live)
     while stack:
         current = stack.pop()
         for parent_id in parents.get(current, []):
+            live_ancestors.add(parent_id)
             if parent_id in protected:
                 continue
             if parent_id in metadata_by_id:
@@ -637,6 +824,10 @@ def artifact_gc(
                 stack.append(parent_id)
 
     candidates = sorted(expired - protected)
+    if _receipt and dry_run:
+        raise ValueError("Cleanup receipt requires a confirmed non-preview call")
+    receipt = (_ArtifactMutationReceipt(store, "artifact_gc", [(i, "expired") for i in candidates],
+                                       recover_interrupted=recover_interrupted) if _receipt else None)
     reclaimed_bytes = 0
     removed = 0
     for artifact_id in candidates:
@@ -644,14 +835,34 @@ def artifact_gc(
         if payload.is_file():
             reclaimed_bytes += payload.stat().st_size
         if not dry_run:
-            shutil.rmtree(
-                _artifact_dir(artifact_id),
-                ignore_errors=False,
-            )
+            if receipt is not None:
+                receipt.delete(store / artifact_id)
+            else:
+                shutil.rmtree(
+                    _artifact_dir(artifact_id),
+                    ignore_errors=False,
+                )
             removed += 1
 
     preserved_ancestors = protected - live
+    if receipt is not None and recover_interrupted:
+        receipt.phase("recovery_scan_started")
+    recovery = inspect_recovery(local_tools.WORKSPACE, store, dry_run=dry_run,
+                                recover_interrupted=recover_interrupted, protected=live_ancestors,
+                                delete_target=receipt.delete_interrupted if receipt is not None else None)
+    incomplete = False
+    if receipt is not None:
+        if recover_interrupted:
+            cleanup_failures = sum(entry["status"] == "cleanup_failed"
+                                   for row in recovery["records"] for entry in row["artifacts"])
+            receipt.phase("recovery_scan_returned", truncated=recovery["truncated"],
+                          cleanup_failures=cleanup_failures)
+            incomplete = recovery["truncated"] or cleanup_failures > 0
+        receipt.phase("finished")
     return {
+        **({"status": "partial", "retry_safe": False,
+            "message": "Cleanup scan incomplete; inspect retained target evidence, do not replay."}
+           if incomplete else {}),
         "dry_run": dry_run,
         "artifact_count": len(metadata_by_id),
         "live_count": len(live),
@@ -666,13 +877,22 @@ def artifact_gc(
         "candidates_truncated": len(candidates) > 100,
         "invalid_entries": invalid[:100],
         "invalid_entries_truncated": len(invalid) > 100,
+        "interrupted_recovery": recovery,
     }
 
 
+@_serialized_mutation
 def revoke_artifact(
     artifact_id: str,
+    *,
+    _receipt: bool = False,
 ) -> dict[str, Any]:
     artifact_dir = _artifact_dir(artifact_id)
+    if _receipt:
+        receipt = _ArtifactMutationReceipt(artifact_dir.parent, "artifact_revoke", [(artifact_id, "revoke")])
+        existed = receipt.delete(artifact_dir)
+        receipt.phase("finished")
+        return {"artifact_id": artifact_id, "revoked": existed}
     existed = artifact_dir.is_dir()
     if existed:
         shutil.rmtree(artifact_dir)

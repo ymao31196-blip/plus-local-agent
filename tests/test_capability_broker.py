@@ -141,7 +141,8 @@ def test_semantic_provider_failure_receives_category(tmp_path, monkeypatch):
         result = asyncio.run(broker.invoke(
             "fixture.echo_text", {"text": "SECRET_ARGUMENT"}, confirmation="INVOKE",
         ))
-        assert result["status"] == "completed"
+        assert result["status"] == "failed"
+        assert result["is_error"] is True
         events = store.query(capability_id="fixture.echo_text")["events"]
         assert [e["event_type"] for e in events] == [
             "capability.before_invoke", "capability.failed",
@@ -273,8 +274,11 @@ def test_artifact_output_must_stay_inside_invocation_workspace():
             confirmation="INVOKE",
         )
 
-    with pytest.raises(ValueError, match="escapes invocation workspace"):
-        asyncio.run(scenario())
+    result = asyncio.run(scenario())
+    assert result["status"] == "failed"
+    assert result["data"]["error"]["type"] == "ArtifactPublicationError"
+    assert result["data"]["retry_safe"] is False
+    assert result["artifacts"] == []
 
 
 def test_managed_output_path_is_injected_and_imported(tmp_path, monkeypatch):
@@ -552,7 +556,7 @@ def test_capability_broker_records_failed_event_on_provider_exception(
     assert "provider exploded" not in str(events)
 
 
-def test_capability_validation_failure_emits_no_runtime_event(tmp_path):
+def test_capability_validation_failure_emits_only_preflight_event(tmp_path):
     registry, manager, _broker = build_runtime()
     store = EventStore(tmp_path / "events.sqlite3")
     broker = CapabilityBroker(registry, manager, store)
@@ -565,7 +569,10 @@ def test_capability_validation_failure_emits_no_runtime_event(tmp_path):
                     confirmation="INVOKE",
                 )
             )
-        assert store.query()["events"] == []
+        events = store.query()["events"]
+        assert [e["event_type"] for e in events] == ["capability.failed"]
+        assert events[0]["payload"]["failure_class"] == "validation_error"
+        assert events[0]["payload"]["failure_stage"] == "preflight"
     finally:
         store.close()
 
@@ -647,7 +654,7 @@ def _browser_click_descriptor() -> CapabilityDescriptor:
     )
 
 
-def test_browser_download_recovers_completed_pdf_without_second_click(
+def test_browser_download_loss_preserves_unattributed_completed_pdf_without_second_click(
     tmp_path,
     monkeypatch,
 ):
@@ -656,16 +663,6 @@ def test_browser_download_recovers_completed_pdf_without_second_click(
     output_dir = tmp_path / "state" / "browser"
     monkeypatch.setattr(local_tools, "WORKSPACE", workspace)
     monkeypatch.setattr(broker_module, "PROJECT_ROOT", tmp_path.resolve())
-    monkeypatch.setattr(
-        broker_module,
-        "_BROWSER_DOWNLOAD_RECOVERY_TIMEOUT_SECONDS",
-        0.2,
-    )
-    monkeypatch.setattr(
-        broker_module,
-        "_BROWSER_DOWNLOAD_RECOVERY_POLL_SECONDS",
-        0.01,
-    )
 
     runtime_starts = {"count": 0}
 
@@ -721,24 +718,16 @@ def test_browser_download_recovers_completed_pdf_without_second_click(
         )
     )
 
-    assert result["status"] == "completed"
-    assert result["is_error"] is False
-    assert result["data"] == {
-        "download_recovered": True,
-        "provider_recovered": True,
-        "artifact_count": 1,
-    }
-    assert result["meta"]["download_recovered"] is True
-    assert result["meta"]["provider_recovered"] is True
+    assert result["status"] == "failed" and result["is_error"] is True
+    assert result["data"]["status"] == "indeterminate"
+    assert result["data"]["retry_safe"] is False
+    assert result["data"]["artifact_attribution_verified"] is False
+    assert result["data"]["provider_recovery"]["ok"] is True
+    assert not result["artifacts"]
     assert manager.call_count == 1
     assert manager.discovery_count == 1
     assert runtime_starts["count"] == 1
-    assert not (output_dir / "paper.pdf").exists()
-
-    artifact_id = result["artifact_outputs"]["result_1"]
-    payload = artifact_bridge.read_artifact_bytes(artifact_id)
-    assert payload.startswith(b"%PDF-")
-    assert b"%%EOF" in payload
+    assert (output_dir / "paper.pdf").read_bytes().endswith(b"%%EOF\n")
 
 
 def test_browser_download_does_not_recover_incomplete_pdf(
@@ -750,16 +739,6 @@ def test_browser_download_does_not_recover_incomplete_pdf(
     output_dir = tmp_path / "state" / "browser"
     monkeypatch.setattr(local_tools, "WORKSPACE", workspace)
     monkeypatch.setattr(broker_module, "PROJECT_ROOT", tmp_path.resolve())
-    monkeypatch.setattr(
-        broker_module,
-        "_BROWSER_DOWNLOAD_RECOVERY_TIMEOUT_SECONDS",
-        0.05,
-    )
-    monkeypatch.setattr(
-        broker_module,
-        "_BROWSER_DOWNLOAD_RECOVERY_POLL_SECONDS",
-        0.01,
-    )
 
     runtime_starts = {"count": 0}
 
@@ -802,17 +781,9 @@ def test_browser_download_does_not_recover_incomplete_pdf(
     manager = IncompleteBrowserManager()
     broker = CapabilityBroker(registry, manager)
 
-    with pytest.raises(
-        RuntimeError,
-        match="SSE stream ended without a response",
-    ):
-        asyncio.run(
-            broker.invoke(
-                "browser.click",
-                {"target": "download"},
-            )
-        )
-
+    result = asyncio.run(broker.invoke("browser.click", {"target": "download"}))
+    assert result["status"] == "failed" and result["data"]["status"] == "indeterminate"
+    assert not result["artifacts"]
     assert manager.call_count == 1
     assert manager.discovery_count == 1
     assert runtime_starts["count"] == 1

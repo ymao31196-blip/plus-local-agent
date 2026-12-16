@@ -243,6 +243,10 @@ def update_project_state(
         state["revision"] += 1
         state["updated_at"] = _now()
         _validate_state(state)
+        # Settle any prior promotion before replacing the exact STATE bytes
+        # that prove (or disprove) its commit. Never rerun verification.
+        from project.verification_promotion import reconcile
+        reconcile(state_path, root)
         local._atomic_write_text(state_path, _dump_yaml(state))
         return {
             "status": "completed",

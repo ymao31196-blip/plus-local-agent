@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
+from uuid import uuid4
+
+from mcp import ClientSession
 
 from reasoning.decision_parser import DecisionParseError
 from reasoning.model_backend import ModelInputRequired
@@ -116,6 +119,11 @@ async def run_agent(
     if tools is None:
         tools = normalize_mcp_tools(await session.list_tools())
     state = state or AgentState()
+    # The embedded CLI is itself a trusted MCP client. Give each invocation a
+    # distinct opaque host-owned principal, never expose it to the model or
+    # accept it from a decision. Other clients retain their own transport API.
+    client_meta = ({"openai/session": "pla-local-agent-" + uuid4().hex}
+                   if isinstance(session, ClientSession) else None)
     for step in range(state.next_step, max_steps + 1):
         try:
             decision = await reasoner.decide(task=task, observations=state.history, tools=tools)
@@ -134,7 +142,10 @@ async def run_agent(
                                state.sampling_calls, error)
         if action == "finish":
             return AgentResult("completed", step, decision, state.history, state.sampling_calls)
-        result = await session.call_tool(action, arguments)
+        if client_meta is not None:
+            result = await session.call_tool(action, arguments, meta=client_meta)
+        else:
+            result = await session.call_tool(action, arguments)
         state.history.append({"step": step, "action": action, "arguments": arguments,
                               "result": normalize_tool_result(result)})
         state.next_step = step + 1

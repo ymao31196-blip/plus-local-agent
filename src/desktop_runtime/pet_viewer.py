@@ -151,6 +151,8 @@ class ToolCall:
 def describe_call(call: ToolCall) -> tuple[str, str]:
     """Prefix every tool with its verified local conversation attribution."""
     prefix = format_conversation_label(call.conversation_number)
+    if call.name == "runtime.run_process":
+        return f"{prefix} · 程序 · {call.program or '未知程序'}", "run_process · 组件调用"
     if call.source == "capability":
         provider = call.provider or "组件能力"
         label = PROVIDER_NAMES.get(provider, provider)
@@ -207,7 +209,7 @@ def build_snapshot(rows: list[tuple], now: float, max_rows: int = MAX_ROWS) -> S
             entry["conversation_number"] = conversation_number
         if event_type.endswith((".started", ".before_invoke")):
             entry["first"], entry["sequence"] = at, int(seq)
-            if entry["name"] == "run_process" and isinstance(metadata, dict):
+            if entry["name"] in {"run_process", "runtime.run_process"} and isinstance(metadata, dict):
                 entry["program"] = _program_label(metadata.get("program"))
         elif event_type.endswith((".succeeded",)):
             entry["status"] = "succeeded"
@@ -260,7 +262,9 @@ def fetch_rows(db: Path, limit: int = 250) -> list[tuple]:
                  AND event_type IN ('local_action.started','local_action.succeeded','local_action.failed'))
                 OR
                 (source = 'capability_broker'
-                 AND subject NOT LIKE 'runtime.%'
+                 AND (subject NOT LIKE 'runtime.%' OR subject IN (
+                    'runtime.run_process','runtime.run_powershell','runtime.execute_actions',
+                    'runtime.submit_task','runtime.cancel_task','runtime.task_result'))
                  AND subject NOT LIKE 'core.event_%'
                  AND subject NOT LIKE 'core.hook_%'
                  AND subject NOT LIKE 'core.gate_%'

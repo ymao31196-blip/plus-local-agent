@@ -7,6 +7,9 @@ make agent decisions.
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
+import hashlib
+import json
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +19,7 @@ from typing import Any
 
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from jsonschema import Draft202012Validator
 
 from artifacts.artifact_policy import normalize_artifact_policy, normalize_mime_type
 from capabilities.capability_models import CapabilityDescriptor, PROVIDER_ID_RE
@@ -58,6 +62,59 @@ class MCPProviderState:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+class ProviderBusyError(TimeoutError):
+    """Invocation timed out in the local queue, before submitting a tool call."""
+
+
+class ProviderContractChanged(ValueError):
+    """The reviewed capability changed before the remote request was sent."""
+
+    def __init__(self):
+        super().__init__(
+            "Capability contract changed before dispatch; no provider request was submitted. "
+            "Describe the capability and review its current contract before retrying."
+        )
+
+
+def contract_fingerprint(descriptor: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(
+        descriptor, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+
+
+# Inherited by wait_for's dispatch task and the browser download metadata call.
+# Nested broker invocations restore the previous context.
+APPROVED_CONTRACT: ContextVar[tuple[CapabilityRegistry, str, str, str] | None] = (
+    ContextVar("approved_provider_contract", default=None)
+)
+
+
+def check_approved_contract(provider_id: str | None = None) -> None:
+    approved = APPROVED_CONTRACT.get()
+    if approved is None:
+        return
+    registry, capability_id, approved_provider, fingerprint = approved
+    if provider_id is not None and provider_id != approved_provider:
+        return
+    try:
+        current = registry.describe(capability_id)
+    except ValueError as exc:
+        raise ProviderContractChanged() from exc
+    if contract_fingerprint(current) != fingerprint:
+        raise ProviderContractChanged()
+
+
+class ProviderInvocationIndeterminate(RuntimeError):
+    """No terminal response; a remote action may already have taken effect."""
+
+    def __init__(self, cause: Exception):
+        self.remote_error_type = type(cause).__name__
+        self.timed_out = isinstance(cause, TimeoutError)
+        super().__init__(
+            "Provider invocation outcome is indeterminate; inspect the target "
+            "before retrying. No automatic replay was attempted."
+        )
 
 
 class MCPClientManager:
@@ -155,9 +212,9 @@ class MCPClientManager:
                 self._sources[provider_id],
                 self._modes[provider_id],
             )
-        async with self._persistent_locks[provider_id]:
-            client = await self._ensure_persistent_client(provider_id)
-            return list(await client.list_tools())
+        # Discovery owns the same provider lock as tool invocation.
+        client = await self._ensure_persistent_client(provider_id)
+        return list(await client.list_tools())
 
     async def _call_tool_for_provider(
         self,
@@ -172,9 +229,10 @@ class MCPClientManager:
                 arguments,
                 self._modes[provider_id],
             )
-        async with self._persistent_locks[provider_id]:
-            client = await self._ensure_persistent_client(provider_id)
-            return await client.call_tool(remote_name, arguments)
+        # The caller owns the session lock through invocation and cleanup.
+        client = await self._ensure_persistent_client(provider_id)
+        check_approved_contract(provider_id)
+        return await client.call_tool(remote_name, arguments, raise_on_error=False)
 
     def add_capability_extension(
         self,
@@ -234,8 +292,6 @@ class MCPClientManager:
             raise RuntimeError(
                 f"Close persistent provider session before reconfiguration: {provider_id}"
             )
-        if provider_id in self._sources:
-            self._set_registry_available(provider_id, False)
         if tool_allowlist is not None:
             if not isinstance(tool_allowlist, (list, tuple, set)):
                 raise TypeError("tool_allowlist must be an array of tool names")
@@ -244,6 +300,10 @@ class MCPClientManager:
             normalized_allowlist = set(tool_allowlist)
         else:
             normalized_allowlist = None
+        if provider_id in self._sources:
+            if self._persistent_locks[provider_id].locked():
+                raise ProviderBusyError("Provider busy; reconfiguration was not started")
+            self._set_registry_available(provider_id, False)
         self._sources[provider_id] = source
         self._enabled[provider_id] = bool(enabled)
         self._modes[provider_id] = mode
@@ -281,6 +341,8 @@ class MCPClientManager:
             raise RuntimeError(
                 f"Close persistent provider session before removal: {provider_id}"
             )
+        if self._persistent_locks[provider_id].locked():
+            raise ProviderBusyError("Provider busy; removal was not started")
         self._set_registry_available(provider_id, False)
         try:
             self._registry.remove_provider(provider_id)
@@ -348,6 +410,20 @@ class MCPClientManager:
         if provider_id not in self._sources:
             raise ValueError(f"Unknown MCP provider: {provider_id}")
 
+        lock = self._persistent_locks[provider_id]
+        try:
+            await asyncio.wait_for(lock.acquire(), min(self._discovery_timeouts[provider_id], 15.0))
+        except TimeoutError as exc:
+            # Never tear down the transport of an active tool call.
+            raise ProviderBusyError("Provider busy; discovery was not submitted") from exc
+        try:
+            if self._persistent_locks.get(provider_id) is not lock:
+                raise ProviderBusyError("Provider changed; discovery was not submitted")
+            return await self._discover_locked(provider_id, force=force)
+        finally:
+            lock.release()
+
+    async def _discover_locked(self, provider_id: str, *, force: bool) -> dict[str, Any]:
         previous = self._states[provider_id]
         if not force and self._retry_blocked(previous):
             raise RuntimeError(
@@ -481,6 +557,39 @@ class MCPClientManager:
         remote_name: str,
         arguments: dict[str, Any],
     ) -> Any:
+        check_approved_contract(provider_id)
+        lock = self._persistent_locks.get(provider_id)
+        if lock is None:
+            return await self._call_ready_tool(provider_id, remote_name, arguments)
+        # All calls and discovery for one provider share a lock; shared stdio
+        # transports and stateful backends must not race each other.
+        # Bound queue waiting independently of remote execution.
+        try:
+            await asyncio.wait_for(lock.acquire(), min(self._invoke_timeouts[provider_id], 15.0))
+        except TimeoutError as exc:
+            # A changed contract requires rediscovery, not an ordinary busy retry.
+            check_approved_contract(provider_id)
+            if self._persistent_locks.get(provider_id) is not lock and APPROVED_CONTRACT.get() is not None:
+                raise ProviderContractChanged() from exc
+            raise ProviderBusyError("Provider busy; this request was not submitted") from exc
+        try:
+            # Re-check readiness and registration after waiting.
+            if self._persistent_locks.get(provider_id) is not lock:
+                if APPROVED_CONTRACT.get() is not None:
+                    raise ProviderContractChanged()
+                raise ProviderBusyError("Provider changed; this request was not submitted")
+            check_approved_contract(provider_id)
+            # Hold the lock through cleanup/state update.
+            return await self._call_ready_tool(provider_id, remote_name, arguments)
+        finally:
+            lock.release()
+
+    async def _call_ready_tool(
+        self,
+        provider_id: str,
+        remote_name: str,
+        arguments: dict[str, Any],
+    ) -> Any:
         if provider_id not in self._sources:
             raise ValueError(f"Unknown MCP provider: {provider_id}")
         if not self._enabled.get(provider_id, False):
@@ -503,10 +612,10 @@ class MCPClientManager:
                 ),
                 timeout=self._invoke_timeouts[provider_id],
             )
-        except ToolError:
-            # Remote tool/business errors do not imply provider transport failure.
+        except (ToolError, ProviderContractChanged):
+            # Remote business errors and pre-dispatch conflicts do not imply transport failure.
             raise
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
             if self._persistent_session_enabled.get(provider_id, False):
                 await self._drop_persistent_client(provider_id)
             previous = self._states[provider_id]
@@ -530,7 +639,9 @@ class MCPClientManager:
                 error_message=str(exc),
             )
             self._set_registry_available(provider_id, False)
-            raise
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise ProviderInvocationIndeterminate(exc) from exc
 
         previous = self._states[provider_id]
         now = _utcnow_iso()
@@ -559,7 +670,8 @@ class MCPClientManager:
         mode: str,
     ) -> Any:
         async with Client(source, mode=mode) as client:
-            return await client.call_tool(remote_name, arguments)
+            check_approved_contract()
+            return await client.call_tool(remote_name, arguments, raise_on_error=False)
 
     @staticmethod
     async def _list_tools(source: Any, mode: str) -> list[Any]:
@@ -764,6 +876,25 @@ class MCPClientManager:
             input_schema = override.get("input_schema")
             if input_schema is not None and not isinstance(input_schema, dict):
                 raise ValueError(f"Invalid input_schema override for {remote_name}")
+            materialize_defaults = override.get("materialize_defaults", [])
+            if not isinstance(materialize_defaults, list) or any(
+                not isinstance(name, str) or not name for name in materialize_defaults
+            ):
+                raise ValueError(f"Invalid materialize_defaults for {remote_name}")
+            if materialize_defaults:
+                if input_schema is None:
+                    raise ValueError(f"Materialized defaults require an override schema: {remote_name}")
+                remote_properties = (tool.input_schema or {}).get("properties", {})
+                for name in materialize_defaults:
+                    public_prop = input_schema.get("properties", {}).get(name, {})
+                    remote_prop = remote_properties.get(name)
+                    if (
+                        not isinstance(public_prop, dict)
+                        or "default" not in public_prop
+                        or not isinstance(remote_prop, dict)
+                        or not Draft202012Validator(remote_prop).is_valid(public_prop["default"])
+                    ):
+                        raise ValueError(f"Default incompatible with remote field: {remote_name}.{name}")
             output_schema = override.get("output_schema")
             if output_schema is not None and not isinstance(output_schema, dict):
                 raise ValueError(f"Invalid output_schema override for {remote_name}")
@@ -811,5 +942,6 @@ class MCPClientManager:
                 tags=tuple(dict.fromkeys(tags)),
                 routing_authority=routing_authority,
                 routing=dict(routing),
+                materialize_defaults=tuple(materialize_defaults),
             ))
         return descriptors

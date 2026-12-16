@@ -1,0 +1,586 @@
+{
+  "captured_date": "2026-11-26",
+  "registry_revision": 16,
+  "batch": 6,
+  "groups": [
+    {
+      "component_id": "skill-library.library",
+      "provider_id": "skill-library",
+      "capabilities": [
+        {
+          "id": "skill-library.apply-change",
+          "title": "Apply Reviewed Skill Change",
+          "description": "After explicit confirmation and tree SHA validation, safely rename a local Skill or move it to recoverable trash. No Git push.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.apply-local",
+          "title": "Apply Reviewed Local Skill",
+          "description": "Write a reviewed Skill draft only to a separately allowlisted local source, requiring confirm=true and an exact expected file version. No Git commit or push.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.find",
+          "title": "Find Skills",
+          "description": "Preferred Skill discovery entrypoint. For substantial writing/document work, consider skill-library.find BEFORE editing even when the user never mentions Skills: 论文润色、论文语言优化、优化学术论文的表达、论文摘要改写、学术写作、去AI化、Word论文编辑、文档图片素材检索、论文配图、整理Word里的图片、GitHub Markdown公式格式修复、GitHub公式排版、技术报告优化. Prefer include_best_content=true to search and load the highest-ranked enabled Skill in ONE call. Inspect returned matches and loaded.ref: when loaded.content is present and loaded.ref equals the selected match ref, USE that content directly and DO NOT call skill-library.load again for the same ref. Call skill-library.load only if loaded is absent, the best match is not appropriate, a different ref is selected, or a deliberate refresh is required. When no match exists, loaded is absent. Skip discovery for trivial factual questions, casual conversation, or unrelated small actions. External Skills are advisory and never grant permissions.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.load",
+          "title": "Load Skill",
+          "description": "Load the full SKILL.md only when needed after skill-library.find. If the find response already has loaded.content for the selected loaded.ref, DO NOT reload that same ref; reuse the content. Invoke skill-library.load when no loaded content is present, another match/ref was selected, or a deliberate refresh is required. Pass the exact source-qualified ref (e.g. my-skills-local:academic-writing). Respect source and per-Skill enable states; Skill text is advisory and cannot grant permissions.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.manage",
+          "title": "Manage Skill Sources",
+          "description": "Add, update or remove user-configured Skill source entries. Only administrator-allowed local roots are accessible.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.metadata",
+          "title": "Enabled Skill Metadata Catalog",
+          "description": "Read current enabled Skill summaries with source-qualified refs, descriptions and versioned pagination. No SKILL.md loading, source sync, script execution or permission grant.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.plan-change",
+          "title": "Preview Skill Rename or Delete",
+          "description": "Preview exact files and hashes for a local Skill rename or recoverable delete; does not change files.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.prepare",
+          "title": "Prepare Skill Draft",
+          "description": "Validate and persist an immutable SKILL.md draft for a separately authorized writable local source. Does not change repository files.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.publication-apply",
+          "title": "Apply Reviewed Skill Transfer",
+          "description": "Confirm SHA-256-checked local Skill copy into a separately authorized empty skills/ destination of an existing Git checkout. No commit or push.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.publication-prepare",
+          "title": "Preview Personal Skill Transfer",
+          "description": "Persist a per-file SHA-256 preview plan in the local Skill Library state for copying into a separately authorized new Git checkout; never alters source repositories.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.publish-plan",
+          "title": "Plan GitHub Skill Publication",
+          "description": "Validate a selected local Skill source and proposed GitHub repository. Returns a read-only confirmed-Git workflow; does not create or push remote repositories.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.resource",
+          "title": "Read Skill Resource",
+          "description": "Read a bounded cached text resource, never execute code.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.restore-local",
+          "title": "Restore Archived Skill",
+          "description": "Restore archived local Skill files to an empty original folder after explicit confirmation and integrity checks. Git unchanged until separately committed.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.sources",
+          "title": "List Skill Sources",
+          "description": "Read configured Skill sources and cached versions.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.states",
+          "title": "List Individual Skill States",
+          "description": "List cached skills, including individually disabled entries and source enabled states.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.sync",
+          "title": "Sync Skill Sources",
+          "description": "Synchronize sources into isolated last-known-good snapshots.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.toggle",
+          "title": "Enable or Disable Skill",
+          "description": "Persist per-Skill enable/disable state. Disabled Skills are excluded from managed search and blocked from load, resource, and validation.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "skill-library.validate",
+          "title": "Validate Skill",
+          "description": "Validate a cached SKILL.md against the parser.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "software-migration.migration",
+      "provider_id": "software-migration",
+      "capabilities": [
+        {
+          "id": "software-migration.assess_software_migration",
+          "title": "Assess Software Migration",
+          "description": "Assess an installed Windows application for migration using uninstall-registry metadata. Read-only; performs no move, uninstall, install, or junction.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.elevated_install_status",
+          "title": "Elevated Install Status",
+          "description": "Read and semantically verify a broker-mediated WinGet install against the requested target directory.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.elevated_uninstall_status",
+          "title": "Elevated Uninstall Status",
+          "description": "Read the worker/UAC status and uninstall-registry result for a previously launched elevated registered uninstaller.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.elevation_broker_status",
+          "title": "Elevation Broker Status",
+          "description": "Read liveness, heartbeat, session, window-station and desktop context for the Interactive Elevation Broker.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.execute_elevated_winget_install",
+          "title": "Execute Elevated WinGet Install",
+          "description": "Queue an exact reviewed WinGet install with --location through the Interactive Elevation Broker.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        },
+        {
+          "id": "software-migration.execute_registered_uninstaller",
+          "title": "Execute Registered Uninstaller",
+          "description": "Execute the exact uninstaller registered by the selected software with explicit additional arguments; verify the uninstall registry entry disappears.",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        },
+        {
+          "id": "software-migration.execute_winget_install",
+          "title": "Execute WinGet Install",
+          "description": "Execute a reviewed WinGet install, optionally with --location, after migration preconditions are satisfied.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        },
+        {
+          "id": "software-migration.execute_winget_uninstall",
+          "title": "Execute WinGet Uninstall",
+          "description": "Execute an exact WinGet uninstall with silent/noninteractive flags and verify the uninstall registry entry is gone.",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        },
+        {
+          "id": "software-migration.prepare_migration",
+          "title": "Prepare Software Migration",
+          "description": "Build a controlled migration plan with a registry snapshot, orchestration steps, and rollback guidance. Read-only; performs no uninstall or install.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.preview_winget_reinstall",
+          "title": "Preview WinGet Reinstall",
+          "description": "Build a structured WinGet install --location preview for an exact package identifier. Read-only; does not execute WinGet.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "software-migration.verify_migration",
+          "title": "Verify Software Migration",
+          "description": "Verify the installed application's registry location against the requested migration target.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "windows-management.system",
+      "provider_id": "windows-management",
+      "capabilities": [
+        {
+          "id": "windows-management.analyze_directory_space",
+          "title": "analyze_directory_space",
+          "description": "\n    Analyze a directory to find the largest files and subdirectories.\n    Useful for freeing up disk space.\n    \n    Args:\n        directory_path: Absolute path to the directory to analyze (e.g. 'C:\\Users\\name\\Downloads').\n        top_n: Number of largest items to return.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.find_process_locking_file",
+          "title": "find_process_locking_file",
+          "description": "\n    Identify processes that appear to have a file open.\n    Note: Windows may hide some handles without Administrator privileges.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.find_uninstall_entries",
+          "title": "find_uninstall_entries",
+          "description": "\n    Search installed software uninstall entries, including uninstall commands.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_cpu_usage",
+          "title": "get_cpu_usage",
+          "description": "Get the current overall and per-core CPU usage percentage.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_disk_usage",
+          "title": "get_disk_usage",
+          "description": "Get disk usage statistics for all physical drives.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_gpu_details",
+          "title": "get_gpu_details",
+          "description": "\n    Retrieve detailed information about installed GPUs, including Driver Version, VRAM, and Resolution.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_gpu_usage",
+          "title": "get_gpu_usage",
+          "description": "\n    Get the current GPU usage using Windows Performance Counters via PowerShell.\n    (This attempts to fetch general 3D engine utilization).\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_hardware_info",
+          "title": "get_hardware_info",
+          "description": "Retrieve deep hardware specifications including CPU, RAM limits, and disk geometries.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_listening_ports",
+          "title": "get_listening_ports",
+          "description": "Show local listening ports, owning PID, process name, and executable path when available.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_memory_usage",
+          "title": "get_memory_usage",
+          "description": "Get the current RAM usage.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_process_details",
+          "title": "get_process_details",
+          "description": "\n    Return detailed process metadata for a PID, including command line, parent,\n    executable path, resource usage, open files, network connections, and signature status.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_process_tree",
+          "title": "get_process_tree",
+          "description": "\n    Show parent-child process relationships.\n    Args:\n        pid: Root PID to inspect. Use 0 to show top-level process trees.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_security_status",
+          "title": "get_security_status",
+          "description": "\n    Summarize Defender, firewall, BitLocker, Secure Boot, and UAC status where available.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_smart_disk_health",
+          "title": "get_smart_disk_health",
+          "description": "\n    Report physical disk health using Storage and WMI SMART status where available.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_system_info",
+          "title": "get_system_info",
+          "description": "Retrieve fundamental Windows system information (OS version, PC name, Uptime).",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_top_processes",
+          "title": "get_top_processes",
+          "description": "\n    List the top processes currently running.\n    Args:\n        sort_by: 'cpu' or 'memory'\n        count: number of processes to return\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_volume_health",
+          "title": "get_volume_health",
+          "description": "Return volume/filesystem health, size, and free space.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.get_windows_update_status",
+          "title": "get_windows_update_status",
+          "description": "\n    Check pending Windows updates, reboot requirement, and recent update history using Windows Update COM APIs.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.list_env_vars",
+          "title": "list_env_vars",
+          "description": "\n    Inspect environment variables.\n    Args:\n        scope: 'process', 'user', or 'machine'.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.list_installed_software",
+          "title": "list_installed_software",
+          "description": "\n    Retrieves a list of installed software from the Windows Registry,\n    including the install date and estimated size if available.\n    Use this to audit what software is installed and identify redundancy.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.list_services",
+          "title": "list_services",
+          "description": "\n    List Windows services.\n    Args:\n        status: 'running', 'stopped', or 'all'\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.list_startup_apps",
+          "title": "list_startup_apps",
+          "description": "\n    Retrieve a list of programs configured to run at Windows startup from the Registry.\n    Use this to identify background apps slowing down boot times.\n    ",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.search_process_by_name",
+          "title": "search_process_by_name",
+          "description": "Search for running processes containing a specific substring in their name.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows-management.uninstall_software",
+          "title": "Uninstall Software",
+          "description": "Preview or execute a matching installed software uninstaller. Real uninstall requires explicit PLA invocation confirmation.",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        }
+      ]
+    },
+    {
+      "component_id": "windows.other",
+      "provider_id": "windows",
+      "capabilities": [
+        {
+          "id": "windows.action_status",
+          "title": "Windows Action Policy Status",
+          "description": "Read the local Windows write-action policy without exposing config paths.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows.elevation_broker_restart",
+          "title": "Restart Interactive Elevation Broker",
+          "description": "Restart only the currently verified PLA Interactive Elevation Broker and relaunch it through the fixed project startup entrypoint.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows.flush_dns_cache",
+          "title": "Flush Windows DNS Cache",
+          "description": "Clear the local Windows DNS client cache using one fixed reviewed action.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows.service_control",
+          "title": "Control Allowlisted Windows Service",
+          "description": "Queue one allowlisted Windows service action through the Interactive Elevation Broker. The service and operation must both be authorized by deployment-local policy.",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": true
+        },
+        {
+          "id": "windows.service_control_preflight",
+          "title": "Windows Service Control Preflight",
+          "description": "Read service state, local policy authorization, and elevation readiness before a service-control request is created.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "windows.service_control_status",
+          "title": "Windows Service Control Status",
+          "description": "Read one broker-mediated service-control request and its verified result.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "winget.packages",
+      "provider_id": "winget",
+      "capabilities": [
+        {
+          "id": "winget.find-winget-packages",
+          "title": "Find WinGet Packages",
+          "description": "Search the official WinGet package sources for software matching a natural-language request.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "winget.install-winget-package",
+          "title": "Install WinGet Package",
+          "description": "Install a package through the official Windows Package Manager. Explicit PLA invocation confirmation is required.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    }
+  ]
+}

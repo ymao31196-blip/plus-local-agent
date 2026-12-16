@@ -378,6 +378,46 @@ def test_external_completion_gate_keeps_running_while_verifier_is_pending():
         store.close()
 
 
+@pytest.mark.parametrize("observed_status", ["failed", "timeout"])
+def test_successful_status_query_does_not_certify_failed_external_action(observed_status):
+    store, record = _store_with_step()
+    broker = _CompletionBroker(
+        action_result={
+            "status": "completed", "provider_id": "fixture",
+            "capability_id": "fixture.write", "artifacts": [], "is_error": False,
+            "data": {
+                "status": "external_pending",
+                "completion": {
+                    "capability_id": "fixture.status",
+                    "arguments": {"launch_id": "d" * 32},
+                },
+            },
+        },
+        verifier_result={
+            "status": "completed", "provider_id": "fixture",
+            "capability_id": "fixture.status", "artifacts": [], "is_error": False,
+            "data": {"status": observed_status},
+        },
+    )
+    try:
+        pending = asyncio.run(invoke_capability_in_transaction(
+            store, broker, transaction_id=record["transaction_id"],
+            expected_revision=record["revision"], step_id="step",
+            capability_id="fixture.write", arguments={},
+        ))
+        result = asyncio.run(complete_external_capability_in_transaction(
+            store, broker, transaction_id=record["transaction_id"],
+            expected_revision=pending["transaction"]["revision"], step_id="step",
+        ))
+        assert result["status"] == "failed"
+        step = result["transaction"]["steps"][0]
+        assert step["state"] == "failed"
+        assert step["evidence"]["completion_verifier_status"] == observed_status
+        assert step["evidence"]["completion_provider_reported_error"] is False
+    finally:
+        store.close()
+
+
 def test_external_completion_gate_rejects_non_read_verifier():
     store, record = _store_with_step()
     broker = _CompletionBroker(

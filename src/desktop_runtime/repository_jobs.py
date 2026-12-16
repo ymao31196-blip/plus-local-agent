@@ -129,6 +129,10 @@ def main():
     parser.add_argument('--data-dir',required=True)
     parser.add_argument('--resources',required=True)
     parser.add_argument('--expected-plan-sha256',required=True)
+    parser.add_argument('--installer-handoff')
     args = parser.parse_args()
-    project = ComponentProject(Path(args.data_dir),Path(args.resources))
-    print(json.dumps(execute(project,args.expected_plan_sha256)),flush=True)
+    from desktop_runtime.component_lock import component_worker
+    from desktop_runtime.installer_process_guard import installer_process_lifetime
+    with component_worker(Path(args.data_dir), args.installer_handoff), installer_process_lifetime(Path(args.data_dir)):
+        project = ComponentProject(Path(args.data_dir),Path(args.resources))
+        print(json.dumps(execute(project,args.expected_plan_sha256)),flush=True)

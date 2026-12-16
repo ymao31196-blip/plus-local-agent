@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Callable
 
 from typing_extensions import TypedDict
 
 from tooling.local_tools import LOCAL_TOOL_FUNCTIONS
+from tooling.text_encoding import ENCODING_SCHEMA
 from diagnostics.e2e_debug import E2EDebugTrace
 from runtime.runtime_context import CURRENT, checkpoint, observe
 from runtime.activity_runtime import record_internal_action_start, record_internal_action_finish
@@ -49,10 +50,12 @@ INTERNAL_TOOL_SCHEMAS = [
          "destination_root": {"type": ["string", "null"], "default": None},
          "overwrite": {"type": "boolean", "default": False}},
          "required": ["operation", "destination"], "additionalProperties": False}},
-    {"name": "read_text", "description": "Read selected lines from a UTF-8 text file.",
+    {"name": "read_text", "description": "Read selected lines and whole-file SHA-256, auto-detect UTF-8 and UTF-16 BOM, or explicitly choose a legacy encoding. Set line_numbers=false for exact source and original line endings.",
      "input_schema": {"type": "object", "properties": {
          "path": {"type": "string"}, "start_line": {"type": "integer", "default": 1},
          "end_line": {"type": "integer", "default": 400},
+         "line_numbers": {"type": "boolean", "default": True},
+         "encoding": ENCODING_SCHEMA,
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["path"]}},
     {"name": "extract_document_text", "description": "Extract bounded text from PDF pages, DOCX paragraphs, or UTF-8 text lines.",
@@ -63,9 +66,10 @@ INTERNAL_TOOL_SCHEMAS = [
          "max_chars": {"type": "integer", "default": 20000, "minimum": 1, "maximum": 100000},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["path"]}},
-    {"name": "write_text", "description": "Create or overwrite one UTF-8 text file; use apply_changeset instead for one logical edit spanning 2+ existing files.",
+    {"name": "write_text", "description": "Create or overwrite one text file, retaining an existing encoding/BOM. Legacy encodings require explicit encoding and expected SHA-256. Use apply_changeset for 2+ files.",
      "input_schema": {"type": "object", "properties": {
          "path": {"type": "string"}, "content": {"type": "string"},
+         "encoding": ENCODING_SCHEMA,
          "expected_sha256": {"type": ["string", "null"]},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["path", "content"]}},
@@ -73,29 +77,46 @@ INTERNAL_TOOL_SCHEMAS = [
      "input_schema": {"type": "object", "properties": {
          "path": {"type": "string"}, "old": {"type": "string"},
          "new": {"type": "string"}, "count": {"type": "integer", "default": 1},
+         "encoding": ENCODING_SCHEMA,
          "expected_sha256": {"type": ["string", "null"]},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["path", "old", "new"]}},
-    {"name": "apply_changeset", "description": "Transactionally apply one logical edit to existing UTF-8 files; prefer this for 2+ existing files. Every file requires its expected SHA-256.",
+    {"name": "apply_changeset", "description": "Transactionally apply one logical multi-file encoding-preserving changeset with best-effort rollback. Existing files require expected SHA-256 and exact old/new edits or unified diff. Per-file encoding auto detects BOM/UTF-8; explicitly specify GB18030 or BOM-less UTF-16. Create with operation=create, content and expected_sha256=null; delete with operation=delete and current SHA-256. Read exact source via core.read_text or core.read_paths(line_numbers=false). Never retry uncertain changes blindly.",
      "input_schema": {"type": "object", "properties": {
          "changes": {"type": "array", "minItems": 1, "maxItems": 32, "items": {
              "type": "object", "properties": {
                  "path": {"type": "string"},
-                 "expected_sha256": {"type": "string"},
+                 "expected_sha256": {"type": ["string", "null"]},
+                 "operation": {"type": "string", "enum": ["create", "delete"]},
+                 "content": {"type": "string"},
+                 "encoding": ENCODING_SCHEMA,
                  "patch": {"type": "string"},
+                 "edits": {"type": "array", "minItems": 1, "maxItems": 128, "items": {
+                     "type": "object", "properties": {
+                         "old": {"type": "string", "minLength": 1}, "new": {"type": "string"},
+                         "expected_matches": {"type": "integer", "minimum": 1, "maximum": 128},
+                     }, "required": ["old", "new"], "additionalProperties": False,
+                 }},
              },
-             "required": ["path", "expected_sha256", "patch"],
+             "required": ["path", "expected_sha256"],
+             "oneOf": [
+                 {"required": ["patch"], "properties": {"expected_sha256": {"type": "string"}}, "not": {"anyOf": [{"required": ["operation"]}, {"required": ["content"]}]}},
+                 {"required": ["edits"], "properties": {"expected_sha256": {"type": "string"}}, "not": {"anyOf": [{"required": ["operation"]}, {"required": ["content"]}]}},
+                 {"required": ["operation", "content"], "properties": {"operation": {"const": "create"}, "expected_sha256": {"type": "null"}}, "not": {"anyOf": [{"required": ["patch"]}, {"required": ["edits"]}]}},
+                 {"required": ["operation"], "properties": {"operation": {"const": "delete"}, "expected_sha256": {"type": "string"}}, "not": {"anyOf": [{"required": ["content"]}, {"required": ["patch"]}, {"required": ["edits"]}]}},
+             ],
              "additionalProperties": False,
          }},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["changes"]}},
-    {"name": "search_text", "description": "Search bounded text matches inside an allowed root.",
+    {"name": "search_text", "description": "Search bounded literal text inside an allowed root. Defaults to excluding generated cache/dependency directories recursively; include_generated opts in. Partial results indicate time/resource limits; narrow path or glob.",
      "input_schema": {"type": "object", "properties": {
          "query": {"type": "string"}, "path": {"type": "string", "default": "."},
          "glob": {"type": ["string", "null"]},
          "case_sensitive": {"type": "boolean", "default": False},
          "max_results": {"type": "integer", "default": 100},
-         "root": {"type": "string", "minLength": 1, "default": "workspace"}},
+         "root": {"type": "string", "minLength": 1, "default": "workspace"},
+         "include_generated": {"type": "boolean", "default": False}},
          "required": ["query"]}},
     {"name": "git_status", "description": "Return structured read-only Git status for a repository contained by an allowed root.",
      "input_schema": {"type": "object", "properties": {
@@ -272,7 +293,7 @@ INTERNAL_TOOL_SCHEMAS = [
          "project_path": {"type": "string", "default": "."},
          "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}}}},
-    {"name": "project_verify_acceptance", "description": "Independently re-verify a pass acceptance evaluation using structured file_sha256/pytest evidence. Requires frozen state; only a successful verifier may promote lifecycle to verified.",
+    {"name": "project_verify_acceptance", "description": "Independently re-verify a pass acceptance evaluation using structured file_sha256/pytest evidence. Requires frozen state; only a successful verifier may promote lifecycle to verified. An interrupted promotion is reconciled from its journal and exact STATE hash, never by rerunning evidence. Check task_result and project_verifications_get before starting another attempt.",
      "input_schema": {"type": "object", "properties": {
          "evaluation_id": {"type": "string"},
          "expected_evaluation_sha256": {"type": "string", "minLength": 64, "maxLength": 64},
@@ -281,7 +302,7 @@ INTERNAL_TOOL_SCHEMAS = [
          "project_path": {"type": "string", "default": "."},
          "root": {"type": "string", "minLength": 1, "default": "workspace"}},
          "required": ["evaluation_id", "expected_evaluation_sha256", "expected_state_revision", "expected_contract_revision"]}},
-    {"name": "project_verifications_get", "description": "Read recent independent verification records without mutating project state.",
+    {"name": "project_verifications_get", "description": "Read recent independent verification records and any pending promotion outcome without mutating project state or replaying evidence.",
      "input_schema": {"type": "object", "properties": {
          "project_path": {"type": "string", "default": "."},
          "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
@@ -317,6 +338,49 @@ class LocalToolResult:
         return asdict(self)
 
 
+def classify_process_outcome(tool_name: str, value: dict[str, Any]) -> LocalToolResult:
+    """Classify a process result identically during normal execution and recovery."""
+    if value.get("status") == "blocked":
+        reason = str(value.get("reason") or "blocked")
+        error_type = (
+            "SpecializedCapabilityRequired"
+            if reason == "specialized_capability_required"
+            else "ActionBlocked"
+        )
+        return LocalToolResult(
+            tool_name, False, value,
+            {"type": error_type, "message": str(value.get("message") or reason)},
+        )
+    if value.get("timeout") is True:
+        return LocalToolResult(
+            tool_name, False, value,
+            {"type": "ProcessTimeout", "message": "Process timed out"},
+        )
+    capture = value.get("output_capture")
+    incomplete = isinstance(capture, dict) and capture.get("status") == "incomplete"
+    if value.get("returncode", 0) != 0:
+        message = f"Process exited with code {value['returncode']}"
+        if incomplete:
+            message += "; output capture incomplete; inspect existing results before retry"
+        elif isinstance(capture, dict) and capture.get("empty"):
+            message += "; no stdout or stderr captured; inspect application logs or side effects before retry"
+        return LocalToolResult(
+            tool_name, False, value,
+            {"type": "ProcessExitError", "message": message},
+        )
+    if incomplete:
+        return LocalToolResult(tool_name, False, value, {
+            "type": "ProcessOutputIncomplete",
+            "message": "Process output capture incomplete; inspect partial output and side effects before retry",
+        })
+    if value.get("status") in {"failed", "error", "partial", "cancelled", "not_ready"}:
+        error = value.get("error")
+        if not isinstance(error, dict):
+            error = {"type": "ProcessExecutionError", "message": "Process result is incomplete or failed"}
+        return LocalToolResult(tool_name, False, value, error)
+    return LocalToolResult(tool_name, True, value)
+
+
 def _execute_local_tool(tool_name: str, arguments: dict[str, Any]) -> LocalToolResult:
     """Execute one explicitly allowed local tool through the shared boundary."""
     if tool_name not in EXECUTABLE_LOCAL_TOOLS:
@@ -338,33 +402,19 @@ def _execute_local_tool(tool_name: str, arguments: dict[str, Any]) -> LocalToolR
             raise TypeError("Async local tools are not supported by the synchronous executor")
         if tool_name == "apply_changeset" and value.get("status") != "completed":
             return LocalToolResult(tool_name, False, value, value["error"])
+        if tool_name == "search_text" and isinstance(value, dict) and value.get("status") == "partial":
+            return LocalToolResult(tool_name, False, value, {
+                "type": "SearchIncomplete", "message": "Search coverage incomplete; narrow the path or glob",
+            })
         if tool_name in {"run_process", "run_powershell"} and isinstance(value, dict):
-            if value.get("status") == "blocked":
-                reason = str(value.get("reason") or "blocked")
-                error_type = (
-                    "SpecializedCapabilityRequired"
-                    if reason == "specialized_capability_required"
-                    else "ActionBlocked"
-                )
-                return LocalToolResult(
-                    tool_name, False, value,
-                    {"type": error_type, "message": str(value.get("message") or reason)},
-                )
-            if value.get("timeout") is True:
-                return LocalToolResult(
-                    tool_name, False, value,
-                    {"type": "ProcessTimeout", "message": "Process timed out"},
-                )
-            if value.get("returncode", 0) != 0:
-                return LocalToolResult(
-                    tool_name, False, value,
-                    {
-                        "type": "ProcessExitError",
-                        "message": f"Process exited with code {value['returncode']}",
-                    },
-                )
+            return classify_process_outcome(tool_name, value)
         return LocalToolResult(tool_name, True, value)
     except Exception as exc:
+        if tool_name == "run_process":
+            from execution.execution_runner_runtime import runner_failure_result
+            value = runner_failure_result(exc)
+            if value is not None:
+                return LocalToolResult(tool_name, False, value, value["error"])
         return LocalToolResult(
             tool_name, False,
             error={"type": type(exc).__name__, "message": str(exc)},
@@ -396,9 +446,15 @@ def execute_local_tool(tool_name: str, arguments: dict[str, Any]) -> LocalToolRe
 
 
 def execute_actions_request(
-    actions: list[ActionRequest], stop_on_error: bool = True,
+    actions: list[ActionRequest], stop_on_error: bool = True, *,
+    before_action: Callable[[int], None] | None = None,
+    after_action: Callable[[int, dict], None] | None = None,
 ) -> dict[str, Any]:
-    """Validate and sequentially execute a non-empty action batch."""
+    """Validate and sequentially execute a non-empty action batch.
+
+    Durable callers commit intent before dispatch and returned outcome before
+    advancing. A checkpoint failure propagates and stops further dispatch.
+    """
     if not isinstance(actions, list):
         raise TypeError("actions must be a list")
     if len(actions) > 100:
@@ -426,6 +482,8 @@ def execute_actions_request(
         context = CURRENT.get()
         if context and context.cancelled.is_set():
             break
+        if before_action is not None:
+            before_action(index)
         if tool not in ACTION_LOCAL_TOOLS:
             outcome = LocalToolResult(
                 tool, False,
@@ -437,14 +495,17 @@ def execute_actions_request(
         else:
             outcome = execute_local_tool(tool, arguments)
         successful += int(outcome.ok)
-        results.append({
+        item = {
             "index": index,
             "tool": tool,
             "arguments": arguments,
             "ok": outcome.ok,
             "result": outcome.result,
             "error": outcome.error,
-        })
+        }
+        if after_action is not None:
+            after_action(index, item)
+        results.append(item)
         if not outcome.ok and stop_on_error:
             break
 

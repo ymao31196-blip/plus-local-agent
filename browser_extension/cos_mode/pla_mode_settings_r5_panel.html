@@ -1,0 +1,18 @@
+    <details class="layout-help" id="pla-mode-settings"><summary>模式设置 · Goal / Loop / Plan</summary>
+      <p>全局辅助会话设置。修改 Goal / Loop 提示词或辅助模型会撤销旧的待发送草稿；后续判断使用新设置，不会重放已发送消息。</p>
+      <div id="pla-ms-status" role="status" class="muted">展开后从模式引擎读取。</div>
+      <button type="button" id="pla-ms-load">读取 / 重新载入</button>
+      <button type="button" id="pla-ms-catalog">刷新账号模型</button>
+      <fieldset id="pla-ms-fields" disabled>
+        <label>辅助会话模型<select id="pla-ms-helperModel"></select></label>
+        <label>思考强度<select id="pla-ms-helperReasoning"></select></label>
+        <label>Goal 续发判断提示词<textarea id="pla-ms-prompt" rows="6" maxlength="20000"></textarea></label>
+        <label>Goal 带明确目标的提示词<textarea id="pla-ms-objectivePrompt" rows="6" maxlength="20000"></textarea></label>
+        <label>Loop 续发提示词<textarea id="pla-ms-loopPrompt" rows="6" maxlength="20000"></textarea></label>
+        <label>Plan 规划提示词<textarea id="pla-ms-planPrompt" rows="6" maxlength="20000"></textarea></label>
+        <label>Plan 最大阶段数<input id="pla-ms-planMaxStages" type="number" min="2" max="12" step="1"></label>
+        <label>Goal / Loop 自动续发应用<select id="pla-ms-automaticApp"><option value="none">不添加应用（默认）</option><option value="pla">添加 PLA（当前账号确认为 PLA 时）</option></select></label>
+        <button type="button" id="pla-ms-save">保存模式设置</button>
+      </fieldset>
+      <p class="muted">模型来自已观察到的实际账号目录；目录暂不可用时可编辑提示词，但不能切换到未经核验的模型。</p>
+    </details>

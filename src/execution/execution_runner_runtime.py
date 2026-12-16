@@ -56,6 +56,75 @@ class RunnerExecutionIndeterminate(RuntimeError):
         self.execution_request_id = execution_request_id
         self.runner = dict(runner or {})
 
+class RunnerExecutionCancelled(TaskCancelled):
+    """Verified cancellation with the retained output of the original execution."""
+
+    def __init__(self, execution_request_id: str, response: dict[str, Any]):
+        super().__init__(f"Production execution cancelled; execution_request_id={execution_request_id}")
+        self.execution_request_id = execution_request_id
+        self.response = dict(response)
+
+
+def cancelled_runner_result(execution_request_id: str, response: dict[str, Any]) -> dict[str, Any]:
+    from execution.execution_backend import runner_output_text
+    from execution.process_controller import output_capture_info
+
+    stdout = runner_output_text(response.get("stdout"))
+    stderr = runner_output_text(response.get("stderr"))
+    result = {
+        "status": "cancelled", "execution_state": "cancelled",
+        "execution_request_id": execution_request_id, "retry_safe": False,
+        "runner": response.get("runner", {}),
+        "output_capture": output_capture_info(stdout, stderr),
+        "error": {"type": "TaskCancelled", "message":
+                  f"Production execution cancelled; execution_request_id={execution_request_id}"},
+    }
+    for name, value in (("stdout", stdout), ("stderr", stderr)):
+        result[name] = str(value)
+        result[name + "_original_length"] = value.original_length
+        result[name + "_truncated"] = value.original_length > len(value)
+    return result
+
+
+class RunnerRequestFailed(RuntimeError):
+    """Runner returned an explicit request failure, not a lost acknowledgement."""
+
+    def __init__(self, execution_request_id: str, phase: str,
+                 response: dict[str, Any]) -> None:
+        self.execution_request_id = execution_request_id
+        self.phase = phase
+        error_type = response.get("error_type")
+        self.remote_error_type = error_type if error_type in (
+            "FileNotFoundError", "PermissionError", "ValueError", "TypeError",
+            "OSError", "RuntimeError", "TimeoutError", "UnicodeDecodeError",
+        ) else "Unknown"
+        super().__init__(str(response.get("message") or self.remote_error_type)[:1000])
+
+
+def runner_failure_result(exc: BaseException) -> dict[str, Any] | None:
+    """Expose a known Runner failure as observation, without replay or fallback."""
+    if isinstance(exc, RunnerExecutionCancelled):
+        return cancelled_runner_result(exc.execution_request_id, exc.response)
+    if isinstance(exc, RunnerExecutionIndeterminate):
+        return {
+            "status": "error", "execution_state": "indeterminate",
+            "execution_request_id": exc.execution_request_id, "retry_safe": False,
+            "error": {"type": "RunnerExecutionIndeterminate",
+                      "message": "Execution may have started; inspect the retained Runner result before retrying."},
+            "recovery": {"capability_id": "runtime.execution_runner_result",
+                         "arguments": {"execution_request_id": exc.execution_request_id}},
+        }
+    if isinstance(exc, RunnerRequestFailed):
+        return {
+            "status": "error", "execution_state": "failed",
+            "execution_request_id": exc.execution_request_id, "retry_safe": False,
+            "runner_phase": exc.phase,
+            "error": {"type": "RunnerRequestFailed", "message": str(exc),
+                      "remote_error_type": exc.remote_error_type},
+        }
+    return None
+
+
 
 def _read_state() -> dict[str, Any]:
     try:
@@ -387,6 +456,8 @@ def run_production_oneshot(
     than executing the command again elsewhere.
     """
 
+    from runtime.ownership import require_execution_owner
+    require_execution_owner()
     request_id = execution_request_id or uuid4().hex
     state, runner = _production_ready_state()
     submit_response: dict[str, Any] | None = None
@@ -437,18 +508,13 @@ def run_production_oneshot(
 
     status = submit_response.get("status")
     if status == "error":
-        raise RuntimeError(
-            "production execution runner rejected request: "
-            + str(
-                submit_response.get("message")
-                or submit_response.get("error_type")
-                or "unknown error"
-            )
-        )
+        raise RunnerRequestFailed(request_id, "submit", submit_response)
     if status == "completed":
         return submit_response
+    if status == "cancelled":
+        raise RunnerExecutionCancelled(request_id, submit_response)
     if status not in {"accepted", "running"}:
-        raise RuntimeError("production execution runner returned an invalid submit response")
+        raise RunnerExecutionIndeterminate(request_id, "production Runner returned an invalid submit response", runner)
 
     deadline = time.monotonic() + timeout + 10
     last_poll_error: Exception | None = None
@@ -475,21 +541,16 @@ def run_production_oneshot(
         if result_status == "completed":
             return response
         if result_status == "cancelled":
-            raise TaskCancelled(
-                f"Production execution cancelled; execution_request_id={request_id}"
-            )
+            raise RunnerExecutionCancelled(request_id, response)
         if result_status == "error":
-            if response.get("error_type") == "KeyError":
+            if response.get("error_type") in {"KeyError", "PermissionError"}:
                 raise RunnerExecutionIndeterminate(
                     request_id,
                     "production Runner lost the accepted execution request",
                     runner,
                 )
-            raise RuntimeError(
-                "production execution runner failed request: "
-                + str(response.get("message") or response.get("error_type") or "unknown error")
-            )
-        raise RuntimeError("production execution runner returned an invalid result response")
+            raise RunnerRequestFailed(request_id, "result", response)
+        raise RunnerExecutionIndeterminate(request_id, "production Runner returned an invalid result response", runner)
 
     raise RunnerExecutionIndeterminate(
         request_id,
@@ -544,6 +605,136 @@ def execution_runner_result(execution_request_id: str) -> dict[str, Any]:
     response = _client_from_state(state).execution_result(execution_request_id)
     _validate_response_identity(state, response.get("runner"))
     return response
+
+
+def sandbox_submit(spec):
+    """Submit only to the verified separate Runner. Never retry via host backend."""
+    from execution.sandbox_execution import validate_spec, require_sandbox_enabled
+    if os.environ.get("PLA_DESKTOP_RUNTIME") != "1":
+        raise ValueError("Sandbox execution requires PLA Desktop")
+    require_sandbox_enabled()
+    request_id = spec.get("request_id")
+    spec = validate_spec({k:v for k,v in spec.items() if k != "request_id"})
+    return _sandbox_submit_validated(spec, "submit_sandbox", request_id)
+
+
+def sandbox_project_submit(spec):
+    from execution.sandbox_execution import require_sandbox_enabled
+    from execution.sandbox_project import validate_project_spec
+    if os.environ.get("PLA_DESKTOP_RUNTIME") != "1":
+        raise ValueError("Project sandbox requires PLA Desktop")
+    require_sandbox_enabled()
+    request_id = spec.get("request_id")
+    spec = validate_project_spec({k:v for k,v in spec.items() if k != "request_id"})
+    response = _sandbox_submit_validated(spec, "submit_sandbox_project", request_id)
+    payload = {
+        "action":spec["action"], "project_id":spec.get("project_id", response["execution_request_id"]),
+        "status":response["status"]}
+    if spec["action"] == "run":
+        import hashlib
+        payload["command_sha256"] = hashlib.sha256(spec["cmd"].encode("utf-8")).hexdigest()
+    elif spec["action"] == "publish":
+        payload.update(generation=spec["generation"], paths=spec["paths"])
+    event_id = _project_event("sandbox.project_submitted", response["execution_request_id"], payload)
+    return {**response, "event_id":event_id}
+
+
+def _project_event(name, subject, payload):
+    # EventStore is owned by the Control Plane; the separate Runner never
+    # opens its database or competes for the exclusive ownership lock.
+    from runtime.runtime_context import current_trace
+    from runtime.event_runtime import EVENT_STORE
+    trace = {k:v for k,v in current_trace().items() if k in {
+        "correlation_id", "causation_id", "capability_id", "task_id", "transaction_id"} and isinstance(v,str)}
+    try:
+        return EVENT_STORE.emit(name, source="execution_runner", subject=subject,
+                                provider_id="runtime", payload=payload, **trace).get("event_id")
+    except Exception:
+        # The generation manifest remains the durable execution evidence.
+        return None
+
+
+def _sandbox_submit_validated(spec, operation, request_id=None):
+    from runtime.runtime_context import current_trace
+    from runtime.ownership import require_execution_owner
+    owner = require_execution_owner()
+    import re
+    if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id)):
+        raise ValueError("request_id must be 32 lowercase hexadecimal characters")
+    state, runner = _production_ready_state()
+    request_id = request_id or uuid4().hex
+    if not _runner_state_matches(state, _read_state()):
+        raise RunnerUnavailableBeforeSubmit("Runner changed before sandbox submission", runner)
+    try:
+        response = _client_from_state(state).request({"op": operation, "protocol_version": SPIKE_PROTOCOL_VERSION,
+            "execution_request_id": request_id, "sandbox_spec": spec, "trace": current_trace(),
+            "conversation_number": owner})
+        _validate_response_identity(state, response.get("runner"))
+    except Exception:
+        return {"status": "indeterminate", "execution_request_id": request_id, "retry_safe": False,
+                "message": "Sandbox submit may have arrived; query status or retry the exact same owner-bound request ID and arguments; never create a new ID for uncertain work", "host_fallback": False}
+    return {**response, "execution_request_id": request_id, "retry_safe": False, "host_fallback": False, "sandbox_mode": "windows_appcontainer_requested"}
+
+
+def _bounded_observe(state, request, *, wait_seconds=0, has_output=None):
+    if isinstance(wait_seconds, bool) or not isinstance(wait_seconds, (int, float)) or not 0 <= wait_seconds <= 10:
+        raise ValueError("wait_seconds must be between 0 and 10")
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        current = _read_state()
+        if not _runner_state_matches(state, current):
+            raise RuntimeError("Runner changed during observation; query original receipt")
+        response = _client_from_state(current).request(request)
+        _validate_response_identity(state, response.get("runner"))
+        if (response.get("status") != "running" or (has_output and has_output(response))
+                or time.monotonic() >= deadline):
+            return response
+        time.sleep(min(0.15, max(0, deadline - time.monotonic())))
+
+
+def sandbox_project_call(operation, arguments):
+    from runtime.ownership import require_execution_owner
+    if operation not in {"sandbox_project_poll", "sandbox_project_status", "sandbox_project_close", "sandbox_project_input", "sandbox_project_recover"}:
+        raise ValueError("Unknown project observation operation")
+    state, _ = _production_ready_state()
+    wait_seconds = arguments.get("wait_seconds", 0)
+    request = {**{k:v for k,v in arguments.items() if k != "wait_seconds"}, "op": operation,
+        "protocol_version": SPIKE_PROTOCOL_VERSION, "conversation_number": require_execution_owner()}
+    def has_output(response):
+        streams = response.get("incremental_output", {})
+        return any(streams.get(channel, {}).get("cursor", 0) > arguments.get(channel + "_cursor", 0)
+                   or streams.get(channel, {}).get("truncated_before") for channel in ("stdout", "stderr"))
+    if operation == "sandbox_project_poll":
+        response = _bounded_observe(state, request, wait_seconds=wait_seconds, has_output=has_output)
+    else:
+        response = _client_from_state(state).request(request)
+        _validate_response_identity(state, response.get("runner"))
+    if operation == "sandbox_project_poll" and response.get("status") != "running":
+        import hashlib
+        receipt = response.get("receipt", {})
+        evidence = {
+            "project_id":response.get("project_id"), "generation":response.get("generation"),
+            "status":response.get("status"), "host_workspace_modified":response.get("host_workspace_modified",False),
+            "receipt_sha256":hashlib.sha256(json.dumps(receipt,sort_keys=True).encode()).hexdigest()}
+        if receipt:
+            evidence.update(publication_status=receipt.get("status"), generation=receipt.get("generation"),
+                            changes=receipt.get("changes", []))
+        response["event_id"] = _project_event("sandbox.project_observed", arguments["execution_request_id"], evidence)
+    return {**response, "retry_safe": False, "host_fallback": False}
+
+
+def sandbox_observe(execution_request_id, *, cancel=False, wait_seconds=0):
+    from runtime.ownership import require_execution_owner
+    state, _runner = _production_ready_state()
+    request = {"op": "sandbox_cancel" if cancel else "sandbox_result",
+        "protocol_version": SPIKE_PROTOCOL_VERSION, "execution_request_id": execution_request_id,
+        "conversation_number": require_execution_owner()}
+    if cancel:
+        response = _client_from_state(state).request(request)
+        _validate_response_identity(state, response.get("runner"))
+    else:
+        response = _bounded_observe(state, request, wait_seconds=wait_seconds)
+    return {**response, "retry_safe": False, "host_fallback": False}
 
 
 def cancel_execution_runner_request(execution_request_id: str) -> dict[str, Any]:

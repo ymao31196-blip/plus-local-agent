@@ -7,6 +7,7 @@ OS before treating a durable state record as ownership evidence.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -104,3 +105,82 @@ def identity_matches(recorded: dict[str, Any], actual: dict[str, Any] | None) ->
         if os.path.normcase(str(expected_image)) != os.path.normcase(str(actual_image)):
             return False
     return True
+
+
+def _windows_parent_pid(pid: int) -> int | None:
+    """Read the immediate parent from a Windows process snapshot."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return None
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        found = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while found:
+            if entry.th32ProcessID == pid:
+                return int(entry.th32ParentProcessID)
+            found = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        return None
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
+def matches_spawned_runner(process, state: dict[str, Any]) -> bool:
+    """Match the owned process, including Windows source-mode venv redirectors.
+
+    The packaged executable remains a direct PID match. A venv redirector
+    may spawn the base Python as its immediate child: accept that child only
+    with live launcher ancestry and matching OS identity and image paths.
+    The caller additionally authenticates and validates the Runner ping.
+    """
+    pid = state.get("process_id")
+    if type(pid) is not int or pid <= 0 or process.poll() is not None:
+        return False
+    if pid == process.pid:
+        return True
+    if os.name != "nt" or getattr(sys, "frozen", False) or sys.prefix == sys.base_prefix:
+        return False
+
+    def same_image(first, second):
+        return bool(first and second and os.path.normcase(str(Path(first).resolve())) ==
+                    os.path.normcase(str(Path(second).resolve())))
+
+    base = getattr(sys, "_base_executable", None)
+    args = process.args
+    if not isinstance(args, (list, tuple)) or not args or not same_image(args[0], sys.executable):
+        return False
+    launcher = query_process_identity(process.pid)
+    child = query_process_identity(pid)
+    if not launcher or not child or not same_image(launcher.get("image_path"), sys.executable):
+        return False
+    if not same_image(child.get("image_path"), base):
+        return False
+    creation = child.get("creation_time_100ns")
+    launcher_creation = launcher.get("creation_time_100ns")
+    if (not creation or not launcher_creation or creation < launcher_creation or
+            state.get("process_creation_time_100ns") != creation or
+            not same_image(state.get("process_image_path"), child.get("image_path"))):
+        return False
+    return (_windows_parent_pid(pid) == process.pid and process.poll() is None and
+            query_process_identity(pid) == child and query_process_identity(process.pid) == launcher)

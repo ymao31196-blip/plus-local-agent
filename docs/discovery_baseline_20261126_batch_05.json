@@ -1,0 +1,324 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 5,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 41,
+      "query": "Extract figures and experimental setup images from research paper PDFs",
+      "components": [],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 3
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 42,
+      "query": "绘制一张可编辑的WRF技术路线图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 5,
+          "match_terms": [
+            "技术路线图"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 8
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 43,
+      "query": "根据这段系统说明绘制软件架构图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "架构图"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "系统"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 7
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 44,
+      "query": "重新排列现有draw.io文件中的节点和连线",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "draw.io"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 45,
+      "query": "Create a sequence diagram from these API interactions",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "diagram"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 46,
+      "query": "把Mermaid流程图转换成可编辑的draw.io文件",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 10,
+          "match_terms": [
+            "draw.io",
+            "流程图"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 10
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 47,
+      "query": "搜索draw.io中适合表示数据库、服务器和数据表的图元",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 7,
+          "match_terms": [
+            "draw.io"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 9
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 7
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-explicit",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 48,
+      "query": "为论文绘制一张可编辑SVG格式的科学机制图",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "机制图"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 10
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 49,
+      "query": "将CSV中的风速时间序列绘制为折线图并保存PNG",
+      "components": [],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 2
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 50,
+      "query": "画一张生态学概念机制图，不需要统计数据图表",
+      "components": [
+        {
+          "component_id": "drawio-official-mcp.diagrams",
+          "score": 3,
+          "match_terms": [
+            "机制图"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 6
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "drawio-diagram",
+        "preferred_provider": "drawio-official-mcp"
+      },
+      "fallback": null
+    }
+  ]
+}

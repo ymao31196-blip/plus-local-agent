@@ -1,0 +1,1670 @@
+diff --git a/wps-office-mcp/scripts/wps-com.ps1 b/wps-office-mcp/scripts/wps-com.ps1
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -271,83 +271,212 @@
+ }
+ 
+ # 在一个 TextFrame 内查找替换：先精确匹配(保留原换行)；多行 find 未命中时，把 \r\n/\r/\v 与 \n 规范化后再匹配并写回。返回是否发生替换。
+-function Replace-FrameText($frame, [string]$findText, [string]$replaceText) {
+-    try {
+-        if ($null -eq $frame -or -not $frame.HasText) { return $false }
+-        $text = $frame.TextRange.Text
+-        if ($null -eq $text) { return $false }
+-        if ($text.Contains($findText)) {
+-            $frame.TextRange.Text = $text.Replace($findText, $replaceText)
+-            return $true
+-        }
+-        if ($findText.Contains("`n")) {
+-            $nf = ((($findText -replace "`r`n", "`n") -replace "`r", "`n") -replace "`v", "`n")
+-            $nt = ((($text -replace "`r`n", "`n") -replace "`r", "`n") -replace "`v", "`n")
+-            if ($nt.Contains($nf)) {
+-                $frame.TextRange.Text = $nt.Replace($nf, $replaceText)
+-                return $true
+-            }
+-            # 兜底1：去掉所有换行后，若 find 恰为整块文本(PDF抽取的"幻影换行")，整体替换该形状
+-            $sf = ($findText -replace "[`r`n`v]", "")
+-            $st = ($text -replace "[`r`n`v]", "")
+-            if ($sf.Length -gt 0 -and $st -eq $sf) {
+-                $frame.TextRange.Text = $replaceText
+-                return $true
+-            }
+-            # 兜底2：去换行做子串匹配(find 是大形状里的一段且含幻影换行)，命中后用 stripped→原文 索引映射在原位替换
+-            if ($sf.Length -gt 0) {
+-                $origChars = $text.ToCharArray()
+-                $sb = New-Object System.Text.StringBuilder
+-                $map = New-Object System.Collections.Generic.List[int]
+-                for ($k = 0; $k -lt $origChars.Length; $k++) {
+-                    $ch = $origChars[$k]
+-                    if ($ch -ne [char]13 -and $ch -ne [char]10 -and $ch -ne [char]11) {
+-                        [void]$sb.Append($ch); $map.Add($k)
+-                    }
+-                }
+-                $idx = $sb.ToString().IndexOf($sf)
+-                if ($idx -ge 0) {
+-                    $startOrig = $map[$idx]
+-                    $endOrig = $map[$idx + $sf.Length - 1]
+-                    $before = $text.Substring(0, $startOrig)
+-                    $after = $text.Substring($endOrig + 1)
+-                    $frame.TextRange.Text = $before + $replaceText + $after
+-                    return $true
+-                }
+-            }
+-        }
+-        return $false
+-    } catch { return $false }
+-}
+-
+-# 递归处理一个形状(及其组合/表格内的所有子形状)的文本替换，返回命中次数。
+-# 修复：replacePptText 原来只扫顶层 Shapes，组合(Group)内文字(如封面/立项页的旧项目名)替换不到。
+-function Replace-InShapeTree($shape, [string]$findText, [string]$replaceText) {
+-    $cnt = 0
+-    try {
+-        $isGroup = $false
+-        try { if ($shape.Type -eq 6) { $isGroup = $true } } catch {}
+-        if ($isGroup) {
+-            for ($gi = 1; $gi -le $shape.GroupItems.Count; $gi++) {
+-                $cnt += Replace-InShapeTree $shape.GroupItems.Item($gi) $findText $replaceText
+-            }
+-        } else {
+-            try { if ($shape.HasTextFrame) { if (Replace-FrameText $shape.TextFrame $findText $replaceText) { $cnt++ } } } catch {}
+-            try {
+-                if ($shape.HasTable) {
+-                    $tbl = $shape.Table
+-                    for ($rr = 1; $rr -le $tbl.Rows.Count; $rr++) {
+-                        for ($cc = 1; $cc -le $tbl.Columns.Count; $cc++) {
+-                            try { if (Replace-FrameText $tbl.Cell($rr, $cc).Shape.TextFrame $findText $replaceText) { $cnt++ } } catch {}
+-                        }
+-                    }
+-                }
+-            } catch {}
+-        }
+-    } catch {}
+-    return $cnt
+-}
+-
++
++# P8: report each verified mutation, not a nominal requested count.
++function Start-OfficeBatch([string]$operation) {
++    $script:OfficeBatch = @{operation=$operation; completedCount=0; lastCompleted=$null; failedStep=$null; writeAttempted=$false}
++}
++function Start-OfficeStep([string]$step) {
++    $script:OfficeBatch.failedStep=$step
++    $script:OfficeBatch.writeAttempted=$true
++}
++function Complete-OfficeStep {
++    $script:OfficeBatch.completedCount++
++    $script:OfficeBatch.lastCompleted=$script:OfficeBatch.failedStep
++    $script:OfficeBatch.failedStep=$null
++}
++function Add-OfficeReadWarning([string]$context, $err) {
++    $script:BridgeWarningCount++
++    if ($script:BridgeWarnings.Count -lt 20) {
++        $script:BridgeWarnings += "$context could not be read: $($err.Exception.Message)"
++    }
++}
++function Get-ExactPositiveIndex($value, [int]$max, [string]$label) {
++    if ($value -isnot [ValueType] -or $value -is [bool] -or $value -lt 1 -or $value -gt $max -or [math]::Floor([double]$value) -ne $value) { throw "Invalid $label" }
++    return [int]$value
++}
++function Test-PptFlag($value, [string]$label) {
++    if ($null -eq $value) { throw "Unknown $label" }
++    if ($value -eq -1 -or $value -eq 1 -or ($value -is [bool] -and $value)) { return $true }
++    if ($value -eq 0) { return $false }
++    throw "Unknown $label"
++}
++function Get-PptPlaceholderType($shape) {
++    if ($null -eq $shape.Type) { throw "Unknown shape type" }
++    if ($shape.Type -ne 14) { return $null }
++    $type=$shape.PlaceholderFormat.Type
++    if ($null -eq $type) { throw "Unknown placeholder type" }
++    return $type
++}
++function Get-UniquePptPlaceholder($slide, $types, [string]$label) {
++    $matches=@()
++    for ($i=1;$i -le $slide.Shapes.Count;$i++) {
++        $shape=$slide.Shapes.Item($i)
++        $kind=Get-PptPlaceholderType $shape
++        if ($null -ne $kind -and $kind -in $types) {
++            if (-not (Test-PptFlag $shape.HasTextFrame "placeholder text frame")) { throw "$label placeholder has no text frame" }
++            $matches+=,$shape.TextFrame.TextRange
++        }
++    }
++    if ($matches.Count -ne 1) { throw "Expected one $label placeholder; found $($matches.Count). Use an explicit shape for ambiguous layouts." }
++    return ,$matches[0]
++}
++function Normalize-PptText([string]$text) {
++    return $text.Replace(([string][char]13+[char]10),[string][char]10).Replace([char]13,[char]10).Replace([char]11,[char]10)
++}
++function Set-PptRangeTextVerified($range, [string]$value) {
++    if ($null -eq $range) { throw "Text range is unavailable" }
++    $range.Text=$value
++    $readback=$range.Text
++    if ($readback -isnot [string] -or (Normalize-PptText $readback) -cne (Normalize-PptText $value)) { throw "Text readback unavailable or mismatch" }
++}
++
++# Read a complete set before the first mutation. Groups and table cells are
++# enumerated; only a real title placeholder is classified as a title.
++function Get-PptShapeTextTargets($shape,[string]$key,[int]$depth=0) {
++    if ($depth -gt 32 -or $null -eq $shape.Type) { throw "Cannot enumerate shape tree at $key" }
++    if ($shape.Type -eq 6) {
++        for ($i=1;$i -le $shape.GroupItems.Count;$i++) {
++            Get-PptShapeTextTargets ($shape.GroupItems.Item($i)) "$key/group $i" ($depth+1)
++        }
++        return
++    }
++    if (Test-PptFlag $shape.HasTable "table flag at $key") {
++        $tbl=$shape.Table
++        for ($r=1;$r -le $tbl.Rows.Count;$r++) {
++            for ($c=1;$c -le $tbl.Columns.Count;$c++) {
++                $cell=$tbl.Cell($r,$c).Shape
++                if (-not (Test-PptFlag $cell.HasTextFrame "table cell text frame at $key/$r/$c")) { throw "Table cell text frame unavailable" }
++                $tr=$cell.TextFrame.TextRange
++                if ($null -eq $tr) { throw "Text range unavailable at $key/$r/$c" }
++                if (Test-PptFlag $cell.TextFrame.HasText "table cell HasText at $key/$r/$c") {
++                    @{range=$tr; key="$key/cell $r,$c"; isTitle=$false}
++                }
++            }
++        }
++    } elseif (Test-PptFlag $shape.HasTextFrame "text frame at $key") {
++        $frame=$shape.TextFrame
++        if (Test-PptFlag $frame.HasText "HasText at $key") {
++            $tr=$frame.TextRange
++            if ($null -eq $tr) { throw "Text range unavailable at $key" }
++            $kind=Get-PptPlaceholderType $shape
++            @{range=$tr; key=$key; isTitle=($null -ne $kind -and $kind -in @(1,3,5))}
++        }
++    }
++}
++function Get-PptSlideIndices($pres,$selector,[bool]$allWhenMissing=$true) {
++    if ($selector -is [string] -and $selector -ceq "all") {
++        for ($i=1;$i -le $pres.Slides.Count;$i++) { $i }
++    } elseif ($null -eq $selector -and $allWhenMissing) {
++        for ($i=1;$i -le $pres.Slides.Count;$i++) { $i }
++    } else {
++        $index=Get-TargetPptSlideIndex $pres $selector
++        Get-ExactPositiveIndex $index $pres.Slides.Count "slide index"
++    }
++}
++function Get-PptTextTargets($pres,$indices) {
++    foreach ($i in $indices) {
++        $slide=$pres.Slides.Item($i)
++        for ($j=1;$j -le $slide.Shapes.Count;$j++) {
++            foreach ($item in @(Get-PptShapeTextTargets ($slide.Shapes.Item($j)) "slide $i shape $j")) {
++                $item.slideIndex=$i
++                $item
++            }
++        }
++    }
++}
++function Get-PptTextScheme([string]$name) {
++    # Hex values are conventional RGB; COM receives the packed BGR integer.
++    $schemes=@{
++        business=@("#2F5496","#333333");tech=@("#00B0F0","#404040");creative=@("#FF6B6B","#4A4A4A")
++        minimal=@("#000000","#666666");academic=@("#1F4E79","#333333")
++        ocean=@("#0078D4","#333333");forest=@("#107C10","#333333");sunset=@("#FF8C00","#333333")
++        lavender=@("#7B68EE","#333333");corporate=@("#2B579A","#333333");warm=@("#E74C3C","#333333")
++        cool=@("#3498DB","#333333");monochrome=@("#000000","#666666")
++    }
++    if (-not $schemes.ContainsKey($name)) { throw "Unknown color scheme: $name" }
++    return @{title=(Convert-HexColorToRgbInt $schemes[$name][0]);body=(Convert-HexColorToRgbInt $schemes[$name][1])}
++}
++function Invoke-PptTextStyle($pres,$indices,$fontName,$scheme,[bool]$includeTitle=$true,[bool]$includeBody=$true) {
++    if ($null -ne $fontName -and ($fontName -isnot [string] -or [string]::IsNullOrWhiteSpace($fontName))) { throw "Invalid font name" }
++    if (-not $includeTitle -and -not $includeBody) { throw "Neither title nor body selected" }
++    $plan=@()
++    foreach ($item in @(Get-PptTextTargets $pres $indices)) {
++        if (($item.isTitle -and -not $includeTitle) -or (-not $item.isTitle -and -not $includeBody)) { continue }
++        $font=$item.range.Font
++        if ($null -eq $font) { throw "Font unavailable at $($item.key)" }
++        $color=$null
++        if ($null -ne $scheme) {
++            if ($null -eq $font.Size -or $null -eq $font.Color -or $null -eq $font.Color.RGB) { throw "Color unavailable at $($item.key)" }
++            $color=if ($item.isTitle -or $font.Size -ge 24) {$scheme.title} else {$scheme.body}
++        }
++        $plan+=@{font=$font;key=$item.key;slideIndex=$item.slideIndex;color=$color}
++    }
++    Start-OfficeBatch $Action
++    $fontCount=0;$colorCount=0;$applied=@()
++    foreach ($item in $plan) {
++        if ($null -ne $item.color) {
++            Start-OfficeStep "$($item.key) color"
++            $item.font.Color.RGB=$item.color
++            if ($item.font.Color.RGB -ne $item.color) { throw "Color readback mismatch" }
++            Complete-OfficeStep
++            $colorCount++
++        }
++        if ($null -ne $fontName) {
++            Start-OfficeStep "$($item.key) font"
++            $item.font.Name=$fontName
++            if ($item.font.Name -ine $fontName) { throw "Font readback mismatch" }
++            Complete-OfficeStep
++            $fontCount++
++        }
++        if ($item.slideIndex -notin $applied) { $applied+= $item.slideIndex }
++    }
++    $operations=@()
++    if ($null -ne $fontName) { $operations+=@{operation="unify_font";count=$fontCount} }
++    if ($null -ne $scheme) { $operations+=@{operation="apply_color_scheme";count=$colorCount} }
++    return @{fontCount=$fontCount;colorCount=$colorCount;appliedSlides=$applied.Count;operations=$operations}
++}
++function Get-ExcelChartNames($sheet) {
++    $objects=$sheet.ChartObjects()
++    $names=@()
++    for ($i=1;$i -le $objects.Count;$i++) {
++        $name=$objects.Item($i).Name
++        if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name) -or $name -in $names) { throw "Chart identity unavailable or not unique" }
++        $names+=$name
++    }
++    $names
++}
++function Test-ExportImageSignature([string]$path,[string]$format) {
++    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
++    $stream=[IO.File]::OpenRead($path)
++    try {
++        if ($stream.Length -lt 16) { return $false }
++        $bytes=New-Object byte[] 8
++        if ($stream.Read($bytes,0,8) -ne 8) { return $false }
++        $hex=[BitConverter]::ToString($bytes)
++        switch ($format) {
++            "PNG" {return ($hex -eq "89-50-4E-47-0D-0A-1A-0A")}
++            "JPG" {return ($hex.StartsWith("FF-D8-FF-"))}
++            "GIF" {return ($hex.StartsWith("47-49-46-38-37-61-") -or $hex.StartsWith("47-49-46-38-39-61-"))}
++            "BMP" {return ($hex.StartsWith("42-4D-"))}
++        }
++        return $false
++    } finally {$stream.Dispose()}
++}
++function Find-PivotDataField($table,[string]$name,[bool]$allowSource=$true) {
++    $fields=$table.DataFields()
++    $exact=@();$source=@()
++    for ($i=1;$i -le $fields.Count;$i++) {
++        $field=$fields.Item($i)
++        if ($field.Name -ieq $name) {$exact+=,$field}
++        if ($allowSource -and $field.SourceName -ieq $name) {$source+=,$field}
++    }
++    if ($exact.Count -eq 1) {return ,$exact[0]}
++    if ($exact.Count -gt 1 -or $source.Count -gt 1) {throw "Ambiguous value field: $name; specify its exact caption"}
++    if ($source.Count -eq 1) {return ,$source[0]}
++    return $null
++}
++
+ # Store the terminal response, not incidental COM pipeline values.
+ function Output-Json($obj) {
+     if ($null -ne $script:BridgeResponse) { throw "Bridge produced multiple responses" }
+@@ -487,6 +616,9 @@
+ 
+ $ErrorActionPreference = "Stop"
+ $script:BridgeResponse = $null
++$script:OfficeBatch = $null
++$script:BridgeWarnings = @()
++$script:BridgeWarningCount = 0
+ $script:BridgeTarget = $null
+ $script:BoundWorkbook = $null
+ $script:BoundDocument = $null
+@@ -512,8 +644,8 @@
+     "getAppInfo" {
+         $entry = Get-SharedOfficeApplication $p
+         $doc = Get-SharedOfficeDocument $entry $p
+-        $hasSelection = $false
+-        try { $hasSelection = ($null -ne (Get-SharedOfficeSelection $entry $doc $p)) } catch {}
++        $hasSelection = $null
++        try { $hasSelection = ($null -ne (Get-SharedOfficeSelection $entry $doc $p)) } catch {Add-OfficeReadWarning "selection status" $_}
+         Output-Json @{ success = $true; data = @{ appType = $entry.kind; appName = $entry.app.Name; hasSelection = $hasSelection; name = $doc.Name; path = $doc.FullName } }
+     }
+ 
+@@ -760,10 +892,11 @@
+         }
+         try {
+             $refs = $cell.DirectPrecedents
++            if ($null -eq $refs) {throw "Direct precedents unavailable or absent; absence not verified"}
+             if ($refs -ne $null) {
+                 foreach ($area in $refs.Areas) { $precedents += $area.Address() }
+             }
+-        } catch {}
++        } catch {Add-OfficeReadWarning "direct precedents" $_}
+         Output-Json @{ success = $true; data = @{ cell = $p.cell; formula = $formula; currentValue = $value; errorType = $errorType; diagnosis = $diagnosis; suggestion = $suggestion; precedents = $precedents } }
+     }
+ 
+@@ -923,87 +1056,103 @@
+         Output-Json @{ success = $true; data = @{ pivotTableName = $pivotName; location = $destCell.Address(); rowCount = $table.RowRange.Rows.Count; columnCount = $table.TableRange1.Columns.Count } }
+     }
+ 
+-    "updatePivotTable" {
+-        $excel = Get-WpsExcel -ExistingOnly
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = Get-TargetWorkbook $excel
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = Get-TargetExcelSheet $excel $p
+-        $table = $null
+-        if ($p.pivotTableName) {
+-            try { $table = $sheet.PivotTables($p.pivotTableName) } catch {}
+-        }
+-        if ($null -eq $table -and $p.pivotTableCell) {
+-            try { $table = $sheet.Range($p.pivotTableCell).PivotTable } catch {}
+-        }
+-        if ($null -eq $table) { Output-Json @{ success = $false; error = "PivotTable not found" }; exit }
+-        $ops = @()
+-        if ($p.addRowFields) {
+-            foreach ($f in $p.addRowFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 1; $field.Position = 1
+-                $ops += @{ operation = "addRowFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.removeRowFields) {
+-            foreach ($f in $p.removeRowFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 0
+-                $ops += @{ operation = "removeRowFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.addColumnFields) {
+-            foreach ($f in $p.addColumnFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 2; $field.Position = 1
+-                $ops += @{ operation = "addColumnFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.removeColumnFields) {
+-            foreach ($f in $p.removeColumnFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 0
+-                $ops += @{ operation = "removeColumnFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.addFilterFields) {
+-            foreach ($f in $p.addFilterFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 3; $field.Position = 1
+-                $ops += @{ operation = "addFilterFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.removeFilterFields) {
+-            foreach ($f in $p.removeFilterFields) {
+-                $field = $table.PivotFields($f); $field.Orientation = 0
+-                $ops += @{ operation = "removeFilterFields"; success = $true; message = $f }
+-            }
+-        }
+-        if ($p.addValueFields) {
+-            foreach ($vf in $p.addValueFields) {
+-                $field = $table.PivotFields($vf.field)
+-                $funcMap = @{ SUM = -4157; COUNT = -4112; AVERAGE = -4106; MAX = -4136; MIN = -4139 }
+-                $func = $funcMap[$vf.aggregation]
+-                if ($null -eq $func) { $func = -4157 }
+-                $table.AddDataField($field, $vf.field, $func) | Out-Null
+-                $ops += @{ operation = "addValueFields"; success = $true; message = $vf.field }
+-            }
+-        }
+-        if ($p.updateValueFields) {
+-            foreach ($vf in $p.updateValueFields) {
+-                $field = $table.PivotFields($vf.field)
+-                $funcMap = @{ SUM = -4157; COUNT = -4112; AVERAGE = -4106; MAX = -4136; MIN = -4139 }
+-                $func = $funcMap[$vf.aggregation]
+-                if ($null -eq $func) { $func = -4157 }
+-                $field.Function = $func
+-                $ops += @{ operation = "updateValueFields"; success = $true; message = $vf.field }
+-            }
+-        }
+-        if ($p.removeValueFields) {
+-            foreach ($vf in $p.removeValueFields) {
+-                try { $table.DataFields($vf).Orientation = 0 } catch {}
+-                $ops += @{ operation = "removeValueFields"; success = $true; message = $vf }
+-            }
+-        }
+-        if ($p.refresh) { try { $table.RefreshTable() | Out-Null; $ops += @{ operation = "refresh"; success = $true; message = "refreshed" } } catch {} }
+-        Output-Json @{ success = $true; data = @{ pivotTableName = $table.Name; operations = $ops } }
+-    }
+-
++    "updatePivotTable" {
++        $excel=Get-WpsExcel -ExistingOnly
++        $sheet=Get-TargetExcelSheet $excel $p
++        $name=$p.pivotTableName;$cell=$p.pivotTableCell
++        if (($null -ne $name) -eq ($null -ne $cell)) { throw "Specify exactly one pivotTableName or pivotTableCell" }
++        if ($null -ne $name) {
++            if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)) {throw "Invalid pivot table name"}
++            $table=$sheet.PivotTables().Item($name)
++            if ($null -eq $table -or $table.Name -ine $name) {throw "Pivot table name did not match"}
++        } else {
++            if ($cell -isnot [string] -or $cell -notmatch '^\$?[A-Za-z]{1,3}\$?[1-9][0-9]*$') {throw "Expected one local pivot table cell"}
++            $range=Get-LocalRectangularRange $sheet $cell
++            $table=$range.PivotTable
++            if ($null -eq $table) {throw "Pivot table not found at cell"}
++        }
++        if ($null -ne $p.refresh -and $p.refresh -isnot [bool]) {throw "refresh must be boolean"}
++        $plan=@();$orientationNames=@();$valueNames=@()
++        $orientations=[ordered]@{addRowFields=1;removeRowFields=1;addColumnFields=2;removeColumnFields=2;addFilterFields=3;removeFilterFields=3}
++        foreach ($op in $orientations.Keys) {
++            if ($null -eq $p.$op) {continue}
++            if ($p.$op -isnot [array]) {throw "$op must be an array"}
++            foreach ($f in $p.$op) {
++                if ($f -isnot [string] -or [string]::IsNullOrWhiteSpace($f) -or $f -in $orientationNames) {throw "Invalid or conflicting field in $op"}
++                $field=$table.PivotFields($f)
++                if ($null -eq $field -or $field.Name -ine $f) {throw "Pivot field not found: $f"}
++                $orientationNames+=$f
++                $add=$op.StartsWith("add")
++                if (-not $add -and $field.Orientation -ne $orientations[$op]) {throw "Field is not in the requested orientation: $f"}
++                $plan+=@{op=$op;name=$f;field=$field;orientation=$(if ($add) {$orientations[$op]}else{0})}
++            }
++        }
++        $funcMap=@{SUM=-4157;COUNT=-4112;AVERAGE=-4106;MAX=-4136;MIN=-4139}
++        foreach ($op in @("addValueFields","updateValueFields","removeValueFields")) {
++            if ($null -eq $p.$op) {continue}
++            if ($p.$op -isnot [array]) {throw "$op must be an array"}
++            foreach ($v in $p.$op) {
++                $f=if ($op -eq "removeValueFields") {$v}else{$v.field}
++                if ($f -isnot [string] -or [string]::IsNullOrWhiteSpace($f)) {throw "Invalid value field in $op"}
++                $func=$null
++                if ($op -ne "removeValueFields") {
++                    if ($v.aggregation -isnot [string] -or -not $funcMap.ContainsKey($v.aggregation)) {throw "Invalid aggregation for $f"}
++                    $func=$funcMap[$v.aggregation]
++                }
++                if ($op -eq "addValueFields") {
++                    $field=$table.PivotFields($f)
++                    if ($null -eq $field -or $field.Name -ine $f) {throw "Source pivot field not found: $f"}
++                    $caption="$($v.aggregation.ToUpperInvariant()) of $f"
++                    if ($null -ne (Find-PivotDataField $table $caption $false)) {throw "Value field caption already exists: $caption"}
++                } else {
++                    $field=Find-PivotDataField $table $f
++                    if ($null -eq $field) {throw "Value field not found: $f"}
++                    $caption=$field.Name
++                }
++                if ($caption -in $valueNames) {throw "Conflicting value field operations: $caption"}
++                $valueNames+=$caption
++                $plan+=@{op=$op;name=$caption;field=$field;func=$func}
++            }
++        }
++        if ($plan.Count -eq 0 -and -not $p.refresh) {throw "No pivot operations requested"}
++        Start-OfficeBatch $Action
++        $ops=@()
++        foreach ($item in $plan) {
++            Start-OfficeStep "$($item.op) / $($item.name)"
++            switch ($item.op) {
++                "addValueFields" {
++                    [void]$table.AddDataField($item.field,$item.name,$item.func)
++                    $observed=Find-PivotDataField $table $item.name $false
++                    if ($null -eq $observed -or $observed.Function -ne $item.func -or $observed.SourceName -ine $item.field.SourceName) {throw "Added value field readback mismatch"}
++                }
++                "updateValueFields" {
++                    $item.field.Function=$item.func
++                    $observed=Find-PivotDataField $table $item.name $false
++                    if ($null -eq $observed -or $observed.Function -ne $item.func) {throw "Aggregation readback mismatch"}
++                }
++                "removeValueFields" {
++                    $item.field.Orientation=0
++                    if ($null -ne (Find-PivotDataField $table $item.name $false)) {throw "Value field still exists"}
++                }
++                default {
++                    $item.field.Orientation=$item.orientation
++                    if ($item.orientation -ne 0) {$item.field.Position=1}
++                    if ($item.field.Orientation -ne $item.orientation -or ($item.orientation -ne 0 -and $item.field.Position -ne 1)) {throw "Field orientation/position readback mismatch"}
++                }
++            }
++            Complete-OfficeStep
++            $ops+=@{operation=$item.op;success=$true;message=$item.name;readbackVerified=$true}
++        }
++        if ($p.refresh) {
++            Start-OfficeStep "refresh"
++            $refreshed=$table.RefreshTable()
++            if ($refreshed -ne $true) {throw "Pivot refresh did not acknowledge success"}
++            Complete-OfficeStep
++            $ops+=@{operation="refresh";success=$true;message="COM acknowledged refresh; source data not independently verified";readbackVerified=$false}
++        }
++        Output-Json @{success=$true;data=@{pivotTableName=$table.Name;operations=$ops}}
++    }
++
+     "setFormula" {
+         try {
+             $ErrorActionPreference = "Stop"
+@@ -1554,34 +1703,76 @@
+         Output-Json @{ success = $true; data = @{ chartName = $chartName; outputPath = $outputPath; format = $filterName } }
+     }
+ 
+-    "exportRangeAsImage" {
+-        $excel = Get-WpsExcel -ExistingOnly
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = Get-TargetExcelSheet $excel $p
+-        $outputPath = if ($p.outputPath) { $p.outputPath } else { $p.path }
+-        if ([string]::IsNullOrEmpty($outputPath)) { Output-Json @{ success = $false; error = "Missing outputPath" }; exit }
+-        if ([string]::IsNullOrEmpty($p.range)) { Output-Json @{ success = $false; error = "Missing range" }; exit }
+-        $rawFormat = if ($p.format) { $p.format.ToString().ToUpper() } else { "PNG" }
+-        $filterName = if ($rawFormat -eq "JPEG") { "JPG" } else { $rawFormat }
+-        $range = $sheet.Range($p.range)
+-        # xlScreen=1 (Appearance), xlBitmap=2 (Format)
+-        $tempChart = $null
+-        try {
+-            $range.CopyPicture(1, 2)
+-            $tempChart = $sheet.ChartObjects().Add(0, 0, $range.Width, $range.Height)
+-            $tempChart.Activate()
+-            $tempChart.Chart.Paste()
+-            $tempChart.Chart.Export($outputPath, $filterName)
+-            $tempChart.Delete()
+-            $tempChart = $null
+-            Output-Json @{ success = $true; data = @{ range = $p.range; outputPath = $outputPath; format = $filterName } }
+-        } catch {
+-            # 异常清理：剪贴板冲突时回滚临时图表
+-            if ($null -ne $tempChart) { try { $tempChart.Delete() } catch {} }
+-            Output-Json @{ success = $false; error = "导出区域为图片失败: $($_.Exception.Message)" }
+-        }
+-    }
+-
++    "exportRangeAsImage" {
++        $excel=Get-WpsExcel -ExistingOnly
++        $sheet=Get-TargetExcelSheet $excel $p
++        if ($null -ne $p.outputPath -and $null -ne $p.path -and $p.outputPath -cne $p.path) {throw "Conflicting output paths"}
++        $outputPath=if ($null -ne $p.outputPath) {$p.outputPath}else{$p.path}
++        if ($outputPath -isnot [string] -or $outputPath -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\)') {throw "Absolute output file path required"}
++        $outputPath=[IO.Path]::GetFullPath($outputPath)
++        $dir=[IO.Path]::GetDirectoryName($outputPath)
++        if (-not (Test-Path -LiteralPath $dir -PathType Container) -or (Test-Path -LiteralPath $outputPath)) {throw "Output folder must exist and output path must not already exist"}
++        $filterName=if ($null -ne $p.format) {([string]$p.format).ToUpperInvariant()}else{"PNG"}
++        if ($filterName -eq "JPEG") {$filterName="JPG"}
++        if ($filterName -notin @("PNG","JPG","GIF","BMP")) {throw "Unsupported image format"}
++        $ext=[IO.Path]::GetExtension($outputPath).TrimStart('.').ToUpperInvariant()
++        if ($ext -eq "JPEG") {$ext="JPG"}
++        if ($ext -ne $filterName) {throw "Image extension and format must match"}
++        $range=Get-LocalRectangularRange $sheet $p.range
++        if ($range.Width -le 0 -or $range.Height -le 0) {throw "Range has no visible size"}
++        $stagePath=[IO.Path]::Combine($dir,(".pla-export-"+[guid]::NewGuid().ToString("N")+"."+$filterName.ToLowerInvariant()))
++        $before=@(Get-ExcelChartNames $sheet)
++        $chart=$null;$chartName=$null;$stage="copy";$failure=$null;$cleanup=$null;$addAttempted=$false
++        try {
++            [void]$range.CopyPicture(1,2)
++            $stage="add temporary chart";$addAttempted=$true
++            $chart=$sheet.ChartObjects().Add(0,0,$range.Width,$range.Height)
++            $candidate=$chart.Name
++            if ($candidate -isnot [string] -or [string]::IsNullOrWhiteSpace($candidate) -or $candidate -in $before) {throw "Temporary chart identity unavailable or already existed"}
++            $chartName=$candidate
++            $after=@(Get-ExcelChartNames $sheet)
++            if ($after.Count -ne ($before.Count+1) -or $chartName -notin $after -or @($before|Where-Object {$_ -notin $after}).Count -ne 0) {throw "Temporary chart collection changed unexpectedly"}
++            $stage="paste"
++            [void]$chart.Chart.Paste()
++            $stage="export"
++            $exported=$chart.Chart.Export($stagePath,$filterName)
++            if ($exported -ne $true -or -not (Test-ExportImageSignature $stagePath $filterName)) {throw "Native export did not produce a verified image header"}
++        } catch {
++            $failure="$stage : $($_.Exception.Message)"
++        } finally {
++            if ($addAttempted) {
++                try {
++                    if ($null -ne $chartName) {
++                        $current=@(Get-ExcelChartNames $sheet)
++                        if ($chartName -in $current) {
++                            $observed=$sheet.ChartObjects().Item($chartName)
++                            if (-not (Test-OfficeIdentity $observed $chart)) {throw "Temporary chart identity changed"}
++                            [void]$observed.Delete()
++                        }
++                    }
++                    $after=@(Get-ExcelChartNames $sheet)
++                    if ($after.Count -ne $before.Count -or @($before|Where-Object {$_ -notin $after}).Count -ne 0) {throw "Original chart collection not restored; unknown objects were not deleted"}
++                    $cleanup="original chart names restored (verified)"
++                } catch {
++                    $cleanup="cleanup not confirmed: $($_.Exception.Message)"
++                    if ($null -eq $failure) {$failure="temporary chart cleanup failed"}
++                }
++            } else {$cleanup="no temporary chart creation attempted"}
++        }
++        try {
++            if ($null -ne $failure) {throw "$failure; $cleanup; inspect worksheet before retry"}
++            [IO.File]::Move($stagePath,$outputPath)
++            if (-not (Test-ExportImageSignature $outputPath $filterName)) {throw "Published image header readback failed; inspect output before retry"}
++            Output-Json @{success=$true;data=@{range=$p.range;outputPath=$outputPath;format=$filterName;cleanup=$cleanup;headerVerified=$true;contentVerified=$false}}
++        } catch {
++            $message=$_.Exception.Message
++            if (Test-Path -LiteralPath $stagePath -PathType Leaf) {
++                try {[IO.File]::Delete($stagePath)}catch {$message+="; staging file cleanup failed: $($_.Exception.Message)"}
++            }
++            Output-Json @{success=$false;error=$message;data=@{cleanup=$cleanup;outputPath=$outputPath}}
++        }
++    }
++
+     "removeDuplicates" {
+         $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+@@ -3035,8 +3226,8 @@
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+         $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+-        $revisionCount = 0
+-        try { $revisionCount = $doc.Revisions.Count } catch {}
++        $revisionCount = $null
++        try { $revisions=$doc.Revisions; if ($null -eq $revisions -or $null -eq $revisions.Count) {throw "Revision collection unavailable"}; $revisionCount = $revisions.Count } catch {Add-OfficeReadWarning "revision count" $_}
+         Output-Json @{ success = $true; data = @{ trackChanges = [bool]$doc.TrackRevisions; revisionCount = $revisionCount } }
+     }
+ 
+@@ -3071,7 +3262,7 @@
+             for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+                 $shape = $slide.Shapes.Item($j)
+                 $text = ""
+-                try { if ($shape.HasTextFrame -and $shape.TextFrame.HasText) { $text = $shape.TextFrame.TextRange.Text.Substring(0, [Math]::Min(50, $shape.TextFrame.TextRange.Text.Length)) } } catch {}
++                try { if ($shape.HasTextFrame -and $shape.TextFrame.HasText) { $text = $shape.TextFrame.TextRange.Text.Substring(0, [Math]::Min(50, $shape.TextFrame.TextRange.Text.Length)) } } catch {Add-OfficeReadWarning "slide $i shape $j text" $_}
+                 $shapes += @{ name = $shape.Name; type = $shape.Type; text = $text }
+             }
+             $slides += @{ index = $i; shapeCount = $slide.Shapes.Count; shapes = $shapes }
+@@ -3195,7 +3386,7 @@
+         for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
+             $shape = $slide.Shapes.Item($i)
+             $txt = ""
+-            try { if ($shape.HasTextFrame -and $shape.TextFrame.HasText) { $txt = $shape.TextFrame.TextRange.Text } } catch {}
++            try { if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {  $txt = $shape.TextFrame.TextRange.Text; if ($txt -isnot [string]) {throw "Text unavailable"} } } catch {Add-OfficeReadWarning "slide $index shape $i text" $_}
+             try {
+                 if ($shape.HasTable -and [string]::IsNullOrEmpty($txt)) {
+                     $tbl = $shape.Table; $rws = @()
+@@ -3203,14 +3394,14 @@
+                         $cs = @()
+                         for ($cc = 1; $cc -le $tbl.Columns.Count; $cc++) {
+                             $cv = ""
+-                            try { $cv = $tbl.Cell($rr, $cc).Shape.TextFrame.TextRange.Text } catch {}
++                            try { $cv = $tbl.Cell($rr, $cc).Shape.TextFrame.TextRange.Text; if ($cv -isnot [string]) {throw "Table cell text unavailable"} } catch {Add-OfficeReadWarning "slide $index shape $i table cell $rr,$cc" $_}
+                             $cs += $cv
+                         }
+                         $rws += ($cs -join "|")
+                     }
+                     $txt = "[表格] " + ($rws -join " ;; ")
+                 }
+-            } catch {}
++            } catch {Add-OfficeReadWarning "slide $index shape $i table" $_}
+             $txt = ($txt -replace "[`r`n`v]", " ")
+             if ($txt.Length -gt 90) { $txt = $txt.Substring(0, 90) + "…" }
+             $hasTxt = $false
+@@ -3269,56 +3460,84 @@
+         Output-Json @{ success = $true; data = @{ slideIndex = $index } }
+     }
+ 
+-    "slide.add" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $layouts = @{ title = 1; title_content = 2; blank = 12; two_column = 3; comparison = 34 }
+-        $layoutKey = if ($p.layout) { $p.layout } else { "title_content" }
+-        $layoutType = $layouts[$layoutKey]
+-        if ($null -eq $layoutType) { $layoutType = 2 }
+-        $position = if ($p.position) { $p.position } else { $pres.Slides.Count + 1 }
+-        $slide = $pres.Slides.Add($position, $layoutType)
+-        if ($p.title -and $slide.Shapes.HasTitle) { $slide.Shapes.Title.TextFrame.TextRange.Text = $p.title }
+-        if ($p.content) {
+-            try {
+-                foreach ($shape in $slide.Shapes) {
+-                    try {
+-                        if ($shape.PlaceholderFormat.Type -eq 2) {
+-                            $shape.TextFrame.TextRange.Text = $p.content
+-                        }
+-                    } catch {}
+-                }
+-            } catch {}
+-        }
+-        Output-Json @{ success = $true; data = @{ slideIndex = $position; layout = $layoutKey } }
+-    }
+-
+-    "addSlide" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $layouts = @{ title = 1; title_content = 2; blank = 12; two_column = 3; comparison = 34 }
+-        $layoutKey = if ($p.layout) { $p.layout } else { "title_content" }
+-        $layoutType = $layouts[$layoutKey]
+-        if ($null -eq $layoutType) { $layoutType = 2 }
+-        $position = if ($p.position) { $p.position } else { $pres.Slides.Count + 1 }
+-        $slide = $pres.Slides.Add($position, $layoutType)
+-        if ($p.title -and $slide.Shapes.HasTitle) { $slide.Shapes.Title.TextFrame.TextRange.Text = $p.title }
+-        if ($p.content) {
+-            try {
+-                foreach ($shape in $slide.Shapes) {
+-                    try {
+-                        if ($shape.PlaceholderFormat.Type -eq 2) {
+-                            $shape.TextFrame.TextRange.Text = $p.content
+-                        }
+-                    } catch {}
+-                }
+-            } catch {}
+-        }
+-        Output-Json @{ success = $true; data = @{ slideIndex = $position; layout = $layoutKey } }
+-    }
+-
++    "slide.add" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $layouts=@{title=1;title_content=2;blank=12;two_column=3;comparison=34}
++        $layoutKey=if ($null -ne $p.layout) {$p.layout}else{"title_content"}
++        if ($layoutKey -isnot [string] -or -not $layouts.ContainsKey($layoutKey)) {throw "Invalid slide layout"}
++        foreach ($prop in @("title","content")) {
++            if ($null -ne $p.$prop -and $p.$prop -isnot [string]) {throw "$prop must be text"}
++        }
++        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Blank layout cannot receive title/content placeholders"}
++        if ($layoutKey -in @("two_column","comparison") -and $p.content) {throw "Ambiguous content placeholder; add slide then select the intended shape"}
++        $before=$pres.Slides.Count
++        $position=if ($null -ne $p.position) {Get-ExactPositiveIndex $p.position ($before+1) "slide position"}else{$before+1}
++        Start-OfficeBatch $Action
++        Start-OfficeStep "add slide at $position"
++        $slide=$pres.Slides.Add($position,$layouts[$layoutKey])
++        if ($null -eq $slide -or $pres.Slides.Count -ne ($before+1) -or $slide.SlideIndex -ne $position) {throw "Slide creation readback mismatch"}
++        Complete-OfficeStep
++        $script:OfficeBatch.failedStep="resolve new slide placeholders"
++        $titleRange=$null;$contentRange=$null
++        if ($p.title) {$titleRange=Get-UniquePptPlaceholder $slide @(1,3,5) "title"}
++        if ($p.content) {
++            $kinds=if ($layoutKey -eq "title") {@(4)}else{@(2,7,6,17)}
++            $contentRange=Get-UniquePptPlaceholder $slide $kinds "content"
++        }
++        if ($null -ne $titleRange) {
++            Start-OfficeStep "slide $position title"
++            Set-PptRangeTextVerified $titleRange $p.title
++            Complete-OfficeStep
++        }
++        if ($null -ne $contentRange) {
++            Start-OfficeStep "slide $position content"
++            Set-PptRangeTextVerified $contentRange $p.content
++            Complete-OfficeStep
++        }
++        $script:OfficeBatch.failedStep=$null
++        Output-Json @{success=$true;data=@{slideIndex=$position;layout=$layoutKey}}
++    }
++
++    "addSlide" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $layouts=@{title=1;title_content=2;blank=12;two_column=3;comparison=34}
++        $layoutKey=if ($null -ne $p.layout) {$p.layout}else{"title_content"}
++        if ($layoutKey -isnot [string] -or -not $layouts.ContainsKey($layoutKey)) {throw "Invalid slide layout"}
++        foreach ($prop in @("title","content")) {
++            if ($null -ne $p.$prop -and $p.$prop -isnot [string]) {throw "$prop must be text"}
++        }
++        if ($layoutKey -eq "blank" -and ($p.title -or $p.content)) {throw "Blank layout cannot receive title/content placeholders"}
++        if ($layoutKey -in @("two_column","comparison") -and $p.content) {throw "Ambiguous content placeholder; add slide then select the intended shape"}
++        $before=$pres.Slides.Count
++        $position=if ($null -ne $p.position) {Get-ExactPositiveIndex $p.position ($before+1) "slide position"}else{$before+1}
++        Start-OfficeBatch $Action
++        Start-OfficeStep "add slide at $position"
++        $slide=$pres.Slides.Add($position,$layouts[$layoutKey])
++        if ($null -eq $slide -or $pres.Slides.Count -ne ($before+1) -or $slide.SlideIndex -ne $position) {throw "Slide creation readback mismatch"}
++        Complete-OfficeStep
++        $script:OfficeBatch.failedStep="resolve new slide placeholders"
++        $titleRange=$null;$contentRange=$null
++        if ($p.title) {$titleRange=Get-UniquePptPlaceholder $slide @(1,3,5) "title"}
++        if ($p.content) {
++            $kinds=if ($layoutKey -eq "title") {@(4)}else{@(2,7,6,17)}
++            $contentRange=Get-UniquePptPlaceholder $slide $kinds "content"
++        }
++        if ($null -ne $titleRange) {
++            Start-OfficeStep "slide $position title"
++            Set-PptRangeTextVerified $titleRange $p.title
++            Complete-OfficeStep
++        }
++        if ($null -ne $contentRange) {
++            Start-OfficeStep "slide $position content"
++            Set-PptRangeTextVerified $contentRange $p.content
++            Complete-OfficeStep
++        }
++        $script:OfficeBatch.failedStep=$null
++        Output-Json @{success=$true;data=@{slideIndex=$position;layout=$layoutKey}}
++    }
++
+     "setSlideSize" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -3391,7 +3610,7 @@
+             $shape = $slide.Shapes.Item($i)
+             if ($shape.HasTextFrame) {
+                 $text = ""
+-                try { $text = $shape.TextFrame.TextRange.Text } catch {}
++                try { $text = $shape.TextFrame.TextRange.Text; if ($text -isnot [string]) {throw "Text unavailable"} } catch {Add-OfficeReadWarning "slide $slideIndex shape $i text" $_}
+                 $textBoxes += @{ name = $shape.Name; index = $i; text = $text; left = $shape.Left; top = $shape.Top; width = $shape.Width; height = $shape.Height }
+             }
+         }
+@@ -3432,16 +3651,19 @@
+         Output-Json @{ success = $true; data = @{ name = $shape.Name } }
+     }
+ 
+-    "setSlideTitle" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        if ($slide.Shapes.HasTitle) { $slide.Shapes.Title.TextFrame.TextRange.Text = $p.title }
+-        Output-Json @{ success = $true; data = @{ slideIndex = $slideIndex; title = $p.title } }
+-    }
+-
++    "setSlideTitle" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $index=Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index"
++        if ($p.title -isnot [string]) {throw "title must be text"}
++        $range=Get-UniquePptPlaceholder ($pres.Slides.Item($index)) @(1,3,5) "title"
++        Start-OfficeBatch $Action
++        Start-OfficeStep "slide $index title"
++        Set-PptRangeTextVerified $range $p.title
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{slideIndex=$index;title=$p.title}}
++    }
++
+     "getSlideTitle" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -3453,44 +3675,32 @@
+         Output-Json @{ success = $true; data = @{ slideIndex = $slideIndex; title = $title } }
+     }
+ 
+-    "setSlideSubtitle" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
+-            $shape = $slide.Shapes.Item($i)
+-            $placeholderType = $null
+-            try { $placeholderType = $shape.PlaceholderFormat.Type } catch {}
+-            if ($placeholderType -eq 2) {
+-                $shape.TextFrame.TextRange.Text = if ($p.subtitle) { $p.subtitle } else { "" }
+-                Output-Json @{ success = $true; data = @{ slideIndex = $slideIndex; subtitle = $p.subtitle } }
+-                return
+-            }
+-        }
+-        Output-Json @{ success = $false; error = "Subtitle placeholder not found" }
+-    }
+-
+-    "setSlideContent" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
+-            $shape = $slide.Shapes.Item($i)
+-            $placeholderType = $null
+-            try { $placeholderType = $shape.PlaceholderFormat.Type } catch {}
+-            if ($placeholderType -eq 7) {
+-                $shape.TextFrame.TextRange.Text = if ($p.content) { $p.content } else { "" }
+-                Output-Json @{ success = $true; data = @{ slideIndex = $slideIndex } }
+-                return
+-            }
+-        }
+-        Output-Json @{ success = $false; error = "Content placeholder not found" }
+-    }
+-
++    "setSlideSubtitle" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $index=Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index"
++        if ($p.subtitle -isnot [string]) {throw "subtitle must be text"}
++        $range=Get-UniquePptPlaceholder ($pres.Slides.Item($index)) @(4) "subtitle"
++        Start-OfficeBatch $Action
++        Start-OfficeStep "slide $index subtitle"
++        Set-PptRangeTextVerified $range $p.subtitle
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{slideIndex=$index;subtitle=$p.subtitle}}
++    }
++
++    "setSlideContent" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $index=Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index"
++        if ($p.content -isnot [string]) {throw "content must be text"}
++        $range=Get-UniquePptPlaceholder ($pres.Slides.Item($index)) @(2,7,6,17) "content"
++        Start-OfficeBatch $Action
++        Start-OfficeStep "slide $index content"
++        Set-PptRangeTextVerified $range $p.content
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{slideIndex=$index;content=$p.content}}
++    }
++
+     "addShape" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -4130,36 +4340,17 @@
+         Output-Json @{ success = $true; data = @{ slideIndex = $slideIndex } }
+     }
+ 
+-    "slide.unifyFont" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $fontName = if ($p.fontName) { $p.fontName } else { "微软雅黑" }
+-        $count = 0
+-        $includeTitle = if ($null -ne $p.includeTitle) { [bool]$p.includeTitle } else { $true }
+-        $includeBody = if ($null -ne $p.includeBody) { [bool]$p.includeBody } else { $true }
+-        $start = if ($p.slideIndex) { [int]$p.slideIndex } else { 1 }
+-        $end = if ($p.slideIndex) { [int]$p.slideIndex } else { $pres.Slides.Count }
+-        for ($i = $start; $i -le $end; $i++) {
+-            $slide = $pres.Slides.Item($i)
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                try {
+-                    if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                        $isTitle = $false
+-                        try { $isTitle = $shape.PlaceholderFormat.Type -eq 1 -or $shape.PlaceholderFormat.Type -eq 3 } catch {}
+-                        if (($isTitle -and $includeTitle) -or (-not $isTitle -and $includeBody)) {
+-                            $shape.TextFrame.TextRange.Font.Name = $fontName
+-                            $count++
+-                        }
+-                    }
+-                } catch {}
+-            }
+-        }
+-        $slideCount = if ($p.slideIndex) { 1 } else { $pres.Slides.Count }
+-        Output-Json @{ success = $true; data = @{ font = $fontName; count = $count; slideCount = $slideCount } }
+-    }
+-
++    "slide.unifyFont" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $indices=@(Get-PptSlideIndices $pres $p.slideIndex)
++        if ($p.fontName -isnot [string] -or [string]::IsNullOrWhiteSpace($p.fontName)) {throw "Font name required"}
++        foreach ($key in @("includeTitle","includeBody")) {if ($null -ne $p.$key -and $p.$key -isnot [bool]) {throw "$key must be boolean"}}
++        $includeTitle=($p.includeTitle -ne $false);$includeBody=($p.includeBody -ne $false)
++        $result=Invoke-PptTextStyle $pres $indices $p.fontName $null $includeTitle $includeBody
++        Output-Json @{success=$true;data=@{font=$p.fontName;fontName=$p.fontName;count=$result.fontCount;slideCount=$indices.Count;appliedSlides=$result.appliedSlides}}
++    }
++
+     "addConnector" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -4188,55 +4379,27 @@
+         Output-Json @{ success = $true; data = @{ name = $shape.Name } }
+     }
+ 
+-    "applyColorScheme" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $schemeKey = if ($p.scheme) { $p.scheme } elseif ($p.colorScheme) { $p.colorScheme } else { "business" }
+-        $schemes = @{ business = @{ title = 0x2F5496; body = 0x333333 }; tech = @{ title = 0x00B0F0; body = 0x404040 }; creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }; minimal = @{ title = 0x000000; body = 0x666666 } }
+-        $scheme = $schemes[$schemeKey]
+-        if ($null -eq $scheme) { $scheme = $schemes["business"] }
+-        $count = 0
+-        for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+-            $slide = $pres.Slides.Item($i)
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                try {
+-                    if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                        $textRange = $shape.TextFrame.TextRange
+-                        if ($textRange.Font.Size -ge 24) { $textRange.Font.Color.RGB = $scheme.title } else { $textRange.Font.Color.RGB = $scheme.body }
+-                        $count++
+-                    }
+-                } catch {}
+-            }
+-        }
+-        Output-Json @{ success = $true; data = @{ scheme = $schemeKey; count = $count } }
+-    }
+-
+-    "autoBeautifySlide" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = Get-TargetPptSlideIndex $pres $p.slideIndex
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $schemes = @{ business = @{ title = 0x2F5496; body = 0x333333 }; tech = @{ title = 0x00B0F0; body = 0x404040 }; creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }; minimal = @{ title = 0x000000; body = 0x666666 } }
+-        $schemeKey = if ($p.style) { $p.style } else { "business" }
+-        $scheme = $schemes[$schemeKey]
+-        if ($null -eq $scheme) { $scheme = $schemes["business"] }
+-        $count = 0
+-        for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-            $shape = $slide.Shapes.Item($j)
+-            try {
+-                if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                    $textRange = $shape.TextFrame.TextRange
+-                    if ($textRange.Font.Size -ge 24) { $textRange.Font.Color.RGB = $scheme.title } else { $textRange.Font.Color.RGB = $scheme.body }
+-                    $count++
+-                }
+-            } catch {}
+-        }
+-        Output-Json @{ success = $true; data = @{ style = $schemeKey; count = $count } }
+-    }
+-
++    "applyColorScheme" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $indices=@(Get-PptSlideIndices $pres $p.slideIndex)
++        $name=if ($null -ne $p.scheme) {$p.scheme}else{$p.colorScheme}
++        if ($name -isnot [string] -or [string]::IsNullOrWhiteSpace($name)) {throw "Color scheme required"}
++        if ($null -ne $p.scheme -and $null -ne $p.colorScheme -and $p.scheme -cne $p.colorScheme) {throw "Conflicting color scheme selectors"}
++        $result=Invoke-PptTextStyle $pres $indices $null (Get-PptTextScheme $name)
++        Output-Json @{success=$true;data=@{scheme=$name;count=$result.colorCount;appliedSlides=$result.appliedSlides;operations=$result.operations}}
++    }
++
++    "autoBeautifySlide" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $name=if ($null -ne $p.style) {$p.style}else{"business"};$font=$null
++        $indices=@(Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index")
++        $result=Invoke-PptTextStyle $pres $indices $font (Get-PptTextScheme $name)
++        $slideOut=if ($indices.Count -eq 1) {$indices[0]}else{"all"}
++        Output-Json @{success=$true;data=@{slideIndex=$slideOut;style=$name;count=$result.colorCount;slideCount=$result.appliedSlides;operations=$result.operations;scope="text font/color only"}}
++    }
++
+     "createKpiCards" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -4378,31 +4541,16 @@
+         Output-Json @{ success = $true; data = @{ name = $box.Name; page = $text } }
+     }
+ 
+-    "beautifyAllSlides" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $schemeKey = if ($p.style) { $p.style } else { "business" }
+-        $schemes = @{ business = @{ title = 0x2F5496; body = 0x333333 }; tech = @{ title = 0x00B0F0; body = 0x404040 }; creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }; minimal = @{ title = 0x000000; body = 0x666666 } }
+-        $scheme = $schemes[$schemeKey]
+-        if ($null -eq $scheme) { $scheme = $schemes["business"] }
+-        $count = 0
+-        for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+-            $slide = $pres.Slides.Item($i)
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                try {
+-                    if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                        $textRange = $shape.TextFrame.TextRange
+-                        if ($textRange.Font.Size -ge 24) { $textRange.Font.Color.RGB = $scheme.title } else { $textRange.Font.Color.RGB = $scheme.body }
+-                        $count++
+-                    }
+-                } catch {}
+-            }
+-        }
+-        Output-Json @{ success = $true; data = @{ style = $schemeKey; count = $count } }
+-    }
+-
++    "beautifyAllSlides" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $name=if ($null -ne $p.style) {$p.style}else{"business"};$font=$null
++        $indices=@(Get-PptSlideIndices $pres $null)
++        $result=Invoke-PptTextStyle $pres $indices $font (Get-PptTextScheme $name)
++        $slideOut=if ($indices.Count -eq 1) {$indices[0]}else{"all"}
++        Output-Json @{success=$true;data=@{slideIndex=$slideOut;style=$name;count=$result.colorCount;slideCount=$result.appliedSlides;operations=$result.operations;scope="text font/color only"}}
++    }
++
+     "createProgressBar" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -4635,62 +4783,56 @@
+         Output-Json @{ success = $true; data = @{ layout = $layout; count = $shapes.Count } }
+     }
+ 
+-    "smartDistribute" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-
+-        $direction = if ($p.direction) { $p.direction } else { "horizontal" }
+-        $shapeNames = if ($p.shapes) { $p.shapes } else { @() }
+-        $shapes = @()
+-
+-        if ($shapeNames.Count -gt 0) {
+-            foreach ($name in $shapeNames) {
+-                try { $shapes += $slide.Shapes.Item($name) } catch {}
+-            }
+-        } else {
+-            for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
+-                $s = $slide.Shapes.Item($i)
+-                if ($s.Type -eq 1 -or $s.Type -eq 6 -or $s.Type -eq 17) { $shapes += $s }
+-            }
+-        }
+-
+-        if ($shapes.Count -lt 2) {
+-            Output-Json @{ success = $true; data = @{ message = "需要至少2个形状"; count = $shapes.Count } }
+-            break
+-        }
+-
+-        $shapes = if ($direction -eq "horizontal") { $shapes | Sort-Object Left } else { $shapes | Sort-Object Top }
+-
+-        if ($direction -eq "horizontal") {
+-            $minX = $shapes[0].Left
+-            $maxX = $shapes[$shapes.Count - 1].Left + $shapes[$shapes.Count - 1].Width
+-            $totalWidth = 0
+-            foreach ($shape in $shapes) { $totalWidth += $shape.Width }
+-            $spacing = ($maxX - $minX - $totalWidth) / ($shapes.Count - 1)
+-            $currentX = $minX
+-            foreach ($shape in $shapes) {
+-                $shape.Left = $currentX
+-                $currentX += $shape.Width + $spacing
+-            }
+-        } else {
+-            $minY = $shapes[0].Top
+-            $maxY = $shapes[$shapes.Count - 1].Top + $shapes[$shapes.Count - 1].Height
+-            $totalHeight = 0
+-            foreach ($shape in $shapes) { $totalHeight += $shape.Height }
+-            $spacing = ($maxY - $minY - $totalHeight) / ($shapes.Count - 1)
+-            $currentY = $minY
+-            foreach ($shape in $shapes) {
+-                $shape.Top = $currentY
+-                $currentY += $shape.Height + $spacing
+-            }
+-        }
+-
+-        Output-Json @{ success = $true; data = @{ direction = $direction; count = $shapes.Count } }
+-    }
+-
++    "smartDistribute" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $index=Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index"
++        $slide=$pres.Slides.Item($index)
++        $direction=if ($null -ne $p.direction) {$p.direction}else{"horizontal"}
++        if ($direction -notin @("horizontal","vertical")) {throw "Invalid distribution direction"}
++        if (($null -ne $p.shapeIndices) -eq ($null -ne $p.shapes)) {throw "Specify exactly one shapeIndices or shapes list"}
++        $targets=if ($null -ne $p.shapeIndices) {,$p.shapeIndices}else{,$p.shapes}
++        if ($targets -isnot [array] -or $targets.Count -lt 2) {throw "At least two explicit shapes required"}
++        $shapes=@();$ids=@()
++        foreach ($selector in $targets) {
++            if ($null -ne $p.shapeIndices) {
++                $one=Get-ExactPositiveIndex $selector $slide.Shapes.Count "shape index"
++                $shape=$slide.Shapes.Item($one)
++            } else {
++                if ($selector -isnot [string] -or [string]::IsNullOrWhiteSpace($selector)) {throw "Invalid shape name"}
++                $matches=@()
++                for ($j=1;$j -le $slide.Shapes.Count;$j++) {
++                    $candidate=$slide.Shapes.Item($j)
++                    if ($candidate.Name -ieq $selector) {$matches+=,$candidate}
++                }
++                if ($matches.Count -ne 1) {throw "Shape name not found or ambiguous: $selector"}
++                $shape=$matches[0]
++            }
++            if ($null -eq $shape -or $null -eq $shape.Id -or $shape.Id -in $ids) {throw "Duplicate or unknown selected shape"}
++            $ids+=$shape.Id;$shapes+=,$shape
++        }
++        $coord=if ($direction -eq "horizontal") {"Left"}else{"Top"}
++        $size=if ($direction -eq "horizontal") {"Width"}else{"Height"}
++        foreach ($shape in $shapes) {
++            if ($null -eq $shape.$coord -or $null -eq $shape.$size -or [double]::IsNaN([double]$shape.$coord) -or [double]::IsInfinity([double]$shape.$coord) -or [double]::IsNaN([double]$shape.$size) -or [double]::IsInfinity([double]$shape.$size) -or $shape.$size -le 0) {throw "Invalid shape geometry"}
++        }
++        $ordered=@($shapes|Sort-Object -Property $coord)
++        $span=[double]$ordered[-1].$coord+[double]$ordered[-1].$size-[double]$ordered[0].$coord
++        $sum=0.0;foreach ($shape in $ordered) {$sum+=[double]$shape.$size}
++        $spacing=($span-$sum)/($ordered.Count-1)
++        if ($spacing -lt -0.1) {throw "Not enough space for non-overlapping distribution"}
++        $pos=[double]$ordered[0].$coord
++        Start-OfficeBatch $Action
++        foreach ($shape in $ordered) {
++            Start-OfficeStep "slide $index shape ID $($shape.Id) $coord"
++            $shape.$coord=$pos
++            if ([math]::Abs([double]$shape.$coord-$pos) -gt 0.1) {throw "Position readback mismatch"}
++            Complete-OfficeStep
++            $pos+=[double]$shape.$size+$spacing
++        }
++        Output-Json @{success=$true;data=@{direction=$direction;count=$ordered.Count;spacing=$spacing}}
++    }
++
+     "createGrid" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -4726,36 +4868,29 @@
+         Output-Json @{ success = $true; data = @{ rows = $rows; cols = $cols; cells = $cells } }
+     }
+ 
+-    "addAnimationPreset" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-
+-        $preset = if ($p.preset) { $p.preset } else { "fadeIn" }
+-        $timeline = $slide.TimeLine
+-        $delay = 0
+-        $delayIncrement = if ($p.delayIncrement) { $p.delayIncrement } else { 0.3 }
+-        $presets = @{ fadeIn = @{ effect = 10; duration = 0.5 }; flyIn = @{ effect = 2; duration = 0.5 }; zoomIn = @{ effect = 53; duration = 0.4 }; wipeIn = @{ effect = 22; duration = 0.5 }; appear = @{ effect = 1; duration = 0 } }
+-        $config = $presets[$preset]
+-        if ($null -eq $config) { $config = $presets["fadeIn"] }
+-        $animatedCount = 0
+-
+-        for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
+-            $shape = $slide.Shapes.Item($i)
+-            try {
+-                $effect = $timeline.MainSequence.AddEffect($shape, $config.effect, 0, 1)
+-                $effect.Timing.Duration = $config.duration
+-                $effect.Timing.TriggerDelayTime = $delay
+-                $delay += $delayIncrement
+-                $animatedCount++
+-            } catch {}
+-        }
+-
+-        Output-Json @{ success = $true; data = @{ preset = $preset; animatedShapes = $animatedCount } }
+-    }
+-
++    "addAnimationPreset" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $index=Get-ExactPositiveIndex $p.slideIndex $pres.Slides.Count "slide index"
++        $slide=$pres.Slides.Item($index)
++        $shapeIndex=Get-ExactPositiveIndex $p.shapeIndex $slide.Shapes.Count "shape index"
++        $shape=$slide.Shapes.Item($shapeIndex)
++        # Microsoft MsoAnimEffect enum: zoom=23, bounce=26, spin=61.
++        $presets=@{fadeIn=10;flyIn=2;wipe=22;zoom=23;bounce=26;spin=61;wipeIn=22;zoomIn=23;appear=1}
++        if ($p.preset -isnot [string] -or -not $presets.ContainsKey($p.preset)) {throw "Unknown animation preset"}
++        $sequence=$slide.TimeLine.MainSequence
++        $before=$sequence.Count
++        Start-OfficeBatch $Action
++        Start-OfficeStep "slide $index shape $shapeIndex animation"
++        $effect=$sequence.AddEffect($shape,$presets[$p.preset],0,1)
++        if ($null -eq $effect -or $sequence.Count -ne ($before+1) -or $effect.EffectType -ne $presets[$p.preset] -or -not (Test-OfficeIdentity $effect.Shape $shape)) {throw "Added animation identity or effect readback mismatch"}
++        $duration=if ($p.preset -eq "appear") {0.0}else{0.5}
++        $effect.Timing.Duration=$duration
++        if ([math]::Abs([double]$effect.Timing.Duration-$duration) -gt 0.01) {throw "Animation duration readback mismatch"}
++        Complete-OfficeStep
++        Output-Json @{success=$true;data=@{preset=$p.preset;animationIndex=$sequence.Count;animatedShapes=1;shapeIndex=$shapeIndex}}
++    }
++
+     "addEmphasisAnimation" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -5315,37 +5450,49 @@
+                 try {
+                     if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+                         $text = $shape.TextFrame.TextRange.Text
++                        if ($text -isnot [string]) {throw "Text unavailable"}
+                         if ($text -and $text.Contains($p.text)) {
+-                            $results += @{ slideIndex = $i; shapeName = $shape.Name; text = $text }
++                            $results += @{ slideIndex = $i; shapeIndex = $j; shapeName = $shape.Name; text = $text }
+                         }
+                     }
+-                } catch {}
++                } catch {Add-OfficeReadWarning "slide $i shape $j search" $_}
+             }
+         }
+         Output-Json @{ success = $true; data = @{ searchText = $p.text; results = $results; count = $results.Count } }
+     }
+ 
+-    "replacePptText" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        if ($null -eq $pres) { Output-Json @{ success = $false; error = "No target presentation" }; exit }
+-        # 兼容两种参数名：TS 工具发送 find/replace，旧实现读 findText/replaceText（此前不匹配导致 0 替换）
+-        $findText = if ($null -ne $p.find) { [string]$p.find } else { [string]$p.findText }
+-        $replaceText = if ($null -ne $p.replace) { [string]$p.replace } elseif ($null -ne $p.replaceText) { [string]$p.replaceText } else { "" }
+-        if ([string]::IsNullOrEmpty($findText)) { Output-Json @{ success = $false; error = "find text required" }; exit }
+-        $count = 0
+-        for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+-            $slide = $pres.Slides.Item($i)
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                # 递归处理：文本框 + 表格单元格 + 组合(Group)内所有子形状
+-                $count += Replace-InShapeTree $shape $findText $replaceText
+-            }
+-        }
+-        Output-Json @{ success = $true; data = @{ findText = $findText; replaceText = $replaceText; count = $count } }
+-    }
+-
++    "replacePptText" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        if ($null -ne $p.find -and $null -ne $p.findText -and $p.find -cne $p.findText) {throw "Conflicting find parameters"}
++        if ($null -ne $p.replace -and $null -ne $p.replaceText -and $p.replace -cne $p.replaceText) {throw "Conflicting replacement parameters"}
++        $find=if ($null -ne $p.find) {$p.find}else{$p.findText}
++        $replace=if ($null -ne $p.replace) {$p.replace}elseif ($null -ne $p.replaceText) {$p.replaceText}else{""}
++        if ($find -isnot [string] -or $find.Length -eq 0 -or $replace -isnot [string]) {throw "Nonempty literal find text and string replacement required"}
++        $plan=@()
++        foreach ($item in @(Get-PptTextTargets $pres @(Get-PptSlideIndices $pres $null))) {
++            $old=$item.range.Text
++            if ($old -isnot [string]) {throw "Text unavailable at $($item.key)"}
++            $count=0;$offset=0
++            while ($offset -lt $old.Length) {
++                $hit=$old.IndexOf($find,$offset,[StringComparison]::Ordinal)
++                if ($hit -lt 0) {break}
++                $count++;$offset=$hit+$find.Length
++            }
++            if ($count -gt 0) {$plan+=@{range=$item.range;key=$item.key;before=$old;after=$old.Replace($find,$replace);count=$count}}
++        }
++        Start-OfficeBatch $Action
++        $total=0;$frames=0
++        foreach ($item in $plan) {
++            if ($item.range.Text -cne $item.before) {throw "Text changed since preflight at $($item.key)"}
++            Start-OfficeStep "$($item.key) text replacement"
++            Set-PptRangeTextVerified $item.range $item.after
++            Complete-OfficeStep
++            $total+=$item.count;$frames++
++        }
++        Output-Json @{success=$true;data=@{findText=$find;replaceText=$replace;count=$total;framesChanged=$frames;matchMode="literal case-sensitive"}}
++    }
++
+     "startSlideShow" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+@@ -5368,102 +5515,47 @@
+         Output-Json @{ success = $true }
+     }
+ 
+-    "unifyFont" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $fontName = if ($p.fontName) { $p.fontName } else { "微软雅黑" }
+-        $count = 0
+-        for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+-            $slide = $pres.Slides.Item($i)
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                try {
+-                    if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                        $shape.TextFrame.TextRange.Font.Name = $fontName
+-                        $count++
+-                    }
+-                } catch {}
+-            }
+-        }
+-        Output-Json @{ success = $true; data = @{ fontName = $fontName; count = $count } }
+-    }
+-
+-    "slide.beautify" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $schemes = @{
+-            business = @{ title = 0x2F5496; body = 0x333333 }
+-            tech = @{ title = 0x00B0F0; body = 0x404040 }
+-            creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }
+-            minimal = @{ title = 0x000000; body = 0x666666 }
+-        }
+-        $schemeKey = if ($p.style -and $p.style.colorScheme) { $p.style.colorScheme } elseif ($p.style) { $p.style } else { "business" }
+-        $scheme = $schemes[$schemeKey]
+-        if ($null -eq $scheme) { $scheme = $schemes["business"] }
+-        $fontName = if ($p.style -and $p.style.font) { $p.style.font } else { $null }
+-        $slideIndex = $p.slideIndex
+-        $slides = @()
+-        if ($slideIndex -eq "all") {
+-            for ($i = 1; $i -le $pres.Slides.Count; $i++) { $slides += $pres.Slides.Item($i) }
+-        } else {
+-            $target = Get-TargetPptSlideIndex $pres $slideIndex
+-            $slides += $pres.Slides.Item($target)
+-        }
+-        $ops = @(
+-            @{ operation = "unify_font"; count = 0 },
+-            @{ operation = "apply_color_scheme"; count = 0 },
+-            @{ operation = "align"; count = 0 },
+-            @{ operation = "optimize_spacing"; count = 0 }
+-        )
+-        foreach ($slide in $slides) {
+-            for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-                $shape = $slide.Shapes.Item($j)
+-                try {
+-                    if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                        $textRange = $shape.TextFrame.TextRange
+-                        if ($textRange.Font.Size -ge 24) { $textRange.Font.Color.RGB = $scheme.title }
+-                        else { $textRange.Font.Color.RGB = $scheme.body }
+-                        $ops[1].count++
+-                        if ($fontName) { $textRange.Font.Name = $fontName; $ops[0].count++ }
+-                    }
+-                } catch {}
+-            }
+-        }
+-        $slideIndexOut = if ($slideIndex -eq "all") { "all" } else { ($slides | Select-Object -First 1).SlideIndex }
+-        Output-Json @{ success = $true; data = @{ slideIndex = $slideIndexOut; operations = $ops } }
+-    }
+-
+-    "beautifySlide" {
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = Get-TargetPptSlideIndex $pres $p.slideIndex
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $schemes = @{
+-            business = @{ title = 0x2F5496; body = 0x333333 }
+-            tech = @{ title = 0x00B0F0; body = 0x404040 }
+-            creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }
+-            minimal = @{ title = 0x000000; body = 0x666666 }
+-        }
+-        $scheme = $schemes[$p.style]
+-        if ($null -eq $scheme) { $scheme = $schemes["business"] }
+-        $count = 0
+-        for ($j = 1; $j -le $slide.Shapes.Count; $j++) {
+-            $shape = $slide.Shapes.Item($j)
+-            try {
+-                if ($shape.HasTextFrame -and $shape.TextFrame.HasText) {
+-                    $textRange = $shape.TextFrame.TextRange
+-                    if ($textRange.Font.Size -ge 24) { $textRange.Font.Color.RGB = $scheme.title }
+-                    else { $textRange.Font.Color.RGB = $scheme.body }
+-                    $count++
+-                }
+-            } catch {}
+-        }
+-        Output-Json @{ success = $true; data = @{ style = $p.style; count = $count } }
+-    }
+-
++    "unifyFont" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $indices=@(Get-PptSlideIndices $pres $p.slideIndex)
++        if ($p.fontName -isnot [string] -or [string]::IsNullOrWhiteSpace($p.fontName)) {throw "Font name required"}
++        foreach ($key in @("includeTitle","includeBody")) {if ($null -ne $p.$key -and $p.$key -isnot [bool]) {throw "$key must be boolean"}}
++        $includeTitle=($p.includeTitle -ne $false);$includeBody=($p.includeBody -ne $false)
++        $result=Invoke-PptTextStyle $pres $indices $p.fontName $null $includeTitle $includeBody
++        Output-Json @{success=$true;data=@{font=$p.fontName;fontName=$p.fontName;count=$result.fontCount;slideCount=$indices.Count;appliedSlides=$result.appliedSlides}}
++    }
++
++    "slide.beautify" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $name="business";$font=$null
++        if ($p.style -is [string]) {$name=$p.style}
++        elseif ($null -ne $p.style) {
++            if ($null -ne $p.style.colorScheme) {$name=$p.style.colorScheme}
++            $font=$p.style.font
++        }
++        $indices=@(Get-PptSlideIndices $pres $p.slideIndex $false)
++        $result=Invoke-PptTextStyle $pres $indices $font (Get-PptTextScheme $name)
++        $slideOut=if ($indices.Count -eq 1) {$indices[0]}else{"all"}
++        Output-Json @{success=$true;data=@{slideIndex=$slideOut;style=$name;count=$result.colorCount;slideCount=$result.appliedSlides;operations=$result.operations;scope="text font/color only"}}
++    }
++
++    "beautifySlide" {
++        $ppt=Get-WpsPpt -ExistingOnly
++        $pres=Get-TargetPres $ppt $p
++        $name="business";$font=$null
++        if ($p.style -is [string]) {$name=$p.style}
++        elseif ($null -ne $p.style) {
++            if ($null -ne $p.style.colorScheme) {$name=$p.style.colorScheme}
++            $font=$p.style.font
++        }
++        $indices=@(Get-PptSlideIndices $pres $p.slideIndex $false)
++        $result=Invoke-PptTextStyle $pres $indices $font (Get-PptTextScheme $name)
++        $slideOut=if ($indices.Count -eq 1) {$indices[0]}else{"all"}
++        Output-Json @{success=$true;data=@{slideIndex=$slideOut;style=$name;count=$result.colorCount;slideCount=$result.appliedSlides;operations=$result.operations;scope="text font/color only"}}
++    }
++
+     "findReplaceExcel" {
+         $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+@@ -5624,12 +5716,24 @@
+     } | Out-Null
+ } catch {
+     # A COM exception may occur after a partial write; never report success.
+-    $script:BridgeResponse = @{ success = $false; error = $_.Exception.Message }
++    $failure=$_.Exception.Message
++    if ($null -ne $script:OfficeBatch -and $script:OfficeBatch.writeAttempted) {
++        $state=$script:OfficeBatch
++        $failure="Batch failed at [$($state.failedStep)]; $($state.completedCount) completed steps, last [$($state.lastCompleted)]; document may be partially changed, inspect before retry (no automatic rollback). $failure"
++        $script:BridgeResponse=@{success=$false;error=$failure;data=@{batch=$state}}
++    } else {
++        $script:BridgeResponse = @{ success = $false; error = $failure }
++    }
+ } finally {
+     if ($null -eq $script:BridgeResponse) {
+         $script:BridgeResponse = @{ success = $false; error = "Bridge produced no response" }
+     }
+     if ($null -ne $script:BridgeTarget) { $script:BridgeResponse.target = $script:BridgeTarget }
++    if ($script:BridgeWarningCount -gt 0) {
++        if ($script:BridgeWarningCount -gt $script:BridgeWarnings.Count) {$script:BridgeWarnings += "$($script:BridgeWarningCount-$script:BridgeWarnings.Count) additional read warnings"}
++        $script:BridgeResponse.warnings=@($script:BridgeWarnings)
++        $script:BridgeResponse.complete=$false
++    }
+     try {
+         $json = ConvertTo-Json -InputObject $script:BridgeResponse -Depth 10 -Compress -WarningAction SilentlyContinue
+     } catch {
+diff --git a/wps-office-mcp/src/client/office-target.ts b/wps-office-mcp/src/client/office-target.ts
+--- a/wps-office-mcp/src/client/office-target.ts
++++ b/wps-office-mcp/src/client/office-target.ts
+@@ -2,7 +2,7 @@
+ import type { ToolDefinition, ToolCallResult } from '../types/tools';
+ 
+ type Target = { appType: string; name: string; path: string };
+-type TargetContext = { targetDocument?: string; appType?: string; resolved?: Target };
++type TargetContext = { targetDocument?: string; appType?: string; resolved?: Target; warnings?: string[] };
+ const context = new AsyncLocalStorage<TargetContext>();
+ const windows = process.platform === 'win32';
+ 
+@@ -62,6 +62,9 @@
+       result.content = [...result.content, { type: 'text',
+         text: 'Office target: ' + state.resolved.appType + ' / ' + (state.resolved.path || state.resolved.name) }];
+     }
++    if (result.success && state.warnings?.length) {
++      result.content = [...result.content, { type: 'text', text: 'Office read incomplete; do not treat missing values as verified absence:\n' + state.warnings.join('\n') }];
++    }
+     return result;
+   });
+ }
+@@ -81,7 +84,12 @@
+ export function recordOfficeTarget(result: unknown): void {
+   const state = context.getStore();
+   if (!windows || !state || typeof result !== 'object' || !result) return;
+-  const target = (result as {target?: Target}).target;
++  const bridge = result as {target?: Target; warnings?: unknown};
++  if (Array.isArray(bridge.warnings)) {
++    const warnings = bridge.warnings.filter((item): item is string => typeof item === 'string');
++    state.warnings = [...(state.warnings || []), ...warnings];
++  }
++  const target = bridge.target;
+   if (!target || typeof target.name !== 'string' || typeof target.path !== 'string' || typeof target.appType !== 'string') return;
+   state.resolved = target;
+   // Pin subsequent bridge steps inside this tool call to the resolved document.
+diff --git a/wps-office-mcp/src/tools/excel/pivot.ts b/wps-office-mcp/src/tools/excel/pivot.ts
+--- a/wps-office-mcp/src/tools/excel/pivot.ts
++++ b/wps-office-mcp/src/tools/excel/pivot.ts
+@@ -297,7 +297,9 @@
+ - 添加/移除列字段
+ - 添加/移除/更新值字段
+ - 添加/移除筛选字段
+-- 刷新数据`,
++- 刷新数据
++
++Windows：先定位全部字段；值字段按准确显示名称或唯一源名称定位；新值字段命名为 AGGREGATION of FIELD。失败时可能已经部分修改，先检查再重试。`,
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+     type: 'object',
+@@ -308,8 +310,9 @@
+       },
+       pivotTableCell: {
+         type: 'string',
+-        description: '透视表所在的任意单元格地址（可选）。如果提供了pivotTableName则忽略此参数',
+-      },
++        description: '透视表所在的单个本地单元格地址。Windows 下与 pivotTableName 二选一，不做错误目标回退',
++      },
++      sheet: { type: 'string', description: '目标工作表名称；不填使用已绑定工作簿的活动工作表' },
+       addRowFields: {
+         type: 'array',
+         description: '要添加的行字段列名列表',
+@@ -395,6 +398,7 @@
+   const {
+     pivotTableName,
+     pivotTableCell,
++    sheet,
+     addRowFields,
+     removeRowFields,
+     addColumnFields,
+@@ -408,6 +412,7 @@
+   } = args as {
+     pivotTableName?: string;
+     pivotTableCell?: string;
++    sheet?: string;
+     addRowFields?: string[];
+     removeRowFields?: string[];
+     addColumnFields?: string[];
+@@ -506,6 +511,7 @@
+       {
+         pivotTableName: pivotTableName?.trim(),
+         pivotTableCell: pivotTableCell?.trim(),
++        sheet,
+         addRowFields: addRowFields || [],
+         removeRowFields: removeRowFields || [],
+         addColumnFields: addColumnFields || [],
+diff --git a/wps-office-mcp/src/tools/excel/chart.ts b/wps-office-mcp/src/tools/excel/chart.ts
+--- a/wps-office-mcp/src/tools/excel/chart.ts
++++ b/wps-office-mcp/src/tools/excel/chart.ts
+@@ -666,7 +666,7 @@
+ 
+ 注意：
+ - outputPath 必须是绝对路径
+-- 此方法依赖剪贴板，并发或 headless 模式下可能失败，handler 内部已包含临时图表清理与异常回滚
++- 此方法依赖剪贴板，并发或 headless 模式下可能失败。Windows 不覆盖已有文件；先验证临时图片文件头和临时图表清理，再发布文件，未独立验证图片视觉内容
+ - range 必须为合法 A1 范围格式（如 "A1:F20"），不支持命名范围`,
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+@@ -749,7 +749,8 @@
+         `区域: ${range}\n` +
+         `格式: ${filterName}\n` +
+         `输出路径: ${outputPath}` +
+-        (sheet ? `\n工作表: ${sheet}` : '');
++        (sheet ? `\n工作表: ${sheet}` : '') +
++        (process.platform === 'win32' ? '\n文件头和临时图表清理已检查，图片内容需查看确认。' : '');
+ 
+       return {
+         id: uuidv4(),
+diff --git a/wps-office-mcp/src/tools/ppt/slide.ts b/wps-office-mcp/src/tools/ppt/slide.ts
+--- a/wps-office-mcp/src/tools/ppt/slide.ts
++++ b/wps-office-mcp/src/tools/ppt/slide.ts
+@@ -153,6 +153,8 @@
+ - 应用配色方案
+ - 对齐元素
+ - 优化间距
++
++Windows 当前仅执行可读回的字体及文字颜色修改，不包含对齐、间距或图片布局。
+ 
+ 使用场景：
+ - "美化这页PPT"
+@@ -230,6 +232,7 @@
+       output += `配色方案: ${schemeName}\n`;
+       output += `字体: ${font || '微软雅黑'}\n\n`;
+       output += `优化详情：\n`;
++      if (process.platform === 'win32') output += '仅处理文字字体/颜色，未执行几何排版。\n';
+ 
+       result.operations.forEach((op) => {
+         const opName = {
+diff --git a/wps-office-mcp/src/tools/ppt/beautify-advanced.ts b/wps-office-mcp/src/tools/ppt/beautify-advanced.ts
+--- a/wps-office-mcp/src/tools/ppt/beautify-advanced.ts
++++ b/wps-office-mcp/src/tools/ppt/beautify-advanced.ts
+@@ -45,6 +45,8 @@
+ - cool: 冷色调（#3498DB主色）
+ - monochrome: 单色黑白灰
+ 
++Windows 仅应用文字颜色，严格限制指定页码，未知方案拒绝执行。
++
+ 使用场景：
+ - "给PPT换个海洋蓝配色"
+ - "用企业风格的配色方案"
+@@ -140,6 +142,8 @@
+ - 调整文本大小和行距
+ - 应用协调的配色
+ - 调整形状和图片布局
++
++Windows 当前仅调整文字颜色，不执行布局、字体或间距变化。
+ 
+ 使用场景：
+ - "自动美化第3页"
+@@ -192,7 +196,7 @@
+         adjust_text_size: '调整文字大小',
+       };
+ 
+-      response.data.operations.forEach((op) => {
++      (response.data.operations || []).forEach((op) => {
+         output += `- ${opNames[op.operation] || op.operation}: 处理了 ${op.count} 个元素${op.details ? ` (${op.details})` : ''}\n`;
+       });
+ 
+@@ -234,6 +238,8 @@
+ - creative: 创意风（活泼、多彩）
+ - minimal: 极简风（留白、克制）
+ - academic: 学术风（严谨、规范）
++
++Windows 当前仅调整文字颜色，返回实际有可处理文本的页数。
+ 
+ 使用场景：
+ - "把整个PPT都美化一下"
+diff --git a/wps-office-mcp/src/tools/ppt/misc.ts b/wps-office-mcp/src/tools/ppt/misc.ts
+--- a/wps-office-mcp/src/tools/ppt/misc.ts
++++ b/wps-office-mcp/src/tools/ppt/misc.ts
+@@ -871,6 +871,8 @@
+   description: `在演示文稿中查找并替换文本。
+ 
+ 批量替换所有匹配的文本内容。
++
++Windows 使用区分大小写的精确字面匹配，不自动忽略换行；遍历组合和表格，计数为匹配出现次数。混合字符格式需检查。失败可能已有部分修改。
+ 
+ 使用场景：
+ - "把PPT中所有的A替换成B"

@@ -1,0 +1,279 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 3,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 21,
+      "query": "将PPT演示文稿导出为PDF文件",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 10,
+          "match_terms": [
+            "ppt",
+            "演示文稿",
+            "演示"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 8,
+          "match_terms": [
+            "pdf",
+            "pdf文件"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 7,
+          "match_terms": [
+            "ppt",
+            "演示文稿"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 22,
+      "query": "修改PPT母版、主题颜色和全局字体",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-precision",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 23,
+      "query": "Add speaker notes to selected PowerPoint slides",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 16,
+          "match_terms": [
+            "powerpoint",
+            "slides"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 16,
+          "match_terms": [
+            "powerpoint",
+            "slides"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 24,
+      "query": "清洗Excel表格中的重复行、空值和异常单元格",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 11,
+          "match_terms": [
+            "excel",
+            "表格",
+            "单元格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 25,
+      "query": "根据风电功率时间序列计算月度统计指标",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 3,
+          "match_terms": [
+            "计算"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 26,
+      "query": "在工作簿中添加VLOOKUP和IF公式",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 6,
+          "match_terms": [
+            "工作簿",
+            "公式"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 27,
+      "query": "比较两个Excel文件中的SNP位点差异",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 28,
+      "query": "将CSV数据导入Excel并生成时间序列折线图",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 5,
+          "match_terms": [
+            "excel"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 29,
+      "query": "给Excel表格设置条件格式和数据验证",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 8,
+          "match_terms": [
+            "excel",
+            "表格"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 2
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 30,
+      "query": "Merge cells and repair formulas in an XLSX workbook",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 4,
+          "match_terms": [
+            "xlsx"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    }
+  ]
+}

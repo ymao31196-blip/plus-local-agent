@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "software-migration",
+  "components": [
+    {
+      "id": "migration",
+      "title": "Software migration",
+      "description": "Inspect and migrate software installations.",
+      "aliases": [
+        "migration",
+        "软件迁移",
+        "迁移软件"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "检查软件迁移计划",
+        "迁移软件版本和相关配置",
+        "验证迁移结果"
+      ],
+      "examples": [
+        "检查软件迁移状态",
+        "迁移配置并安装替代版本"
+      ],
+      "tags": [
+        "software",
+        "migration",
+        "installation"
+      ],
+      "default": true
+    }
+  ]
+}

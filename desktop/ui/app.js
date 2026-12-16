@@ -807,6 +807,10 @@ function activityConversationLabel(value) {
 }
 
 function activityDescription(activity) {
+  if (activity.tool === 'runtime.run_process') {
+    return { title: activity.program ? '本地程序 · ' + activity.program : '本地程序执行',
+      detail: 'run_process · 组件调用' };
+  }
   if (activity.source === 'capability') {
     const provider = activity.provider;
     const capability = activity.capability || activity.tool;

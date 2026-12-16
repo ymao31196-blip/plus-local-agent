@@ -19,9 +19,10 @@ from typing import Any
 from uuid import uuid4
 
 from multiprocessing.connection import Client
+from runtime.ownership import require_execution_owner
 
 
-SPIKE_PROTOCOL_VERSION = "4"
+SPIKE_PROTOCOL_VERSION = "5"
 MAX_MESSAGE_BYTES = 1_000_000
 
 
@@ -97,6 +98,7 @@ class RunnerSpikeClient:
                 "op": "submit_resolved",
                 "protocol_version": SPIKE_PROTOCOL_VERSION,
                 "execution_request_id": execution_request_id,
+                "conversation_number": require_execution_owner(),
                 "command": command,
                 "selected_root": selected_root,
                 "cwd_relative": cwd_relative,
@@ -112,6 +114,7 @@ class RunnerSpikeClient:
                 "op": "execution_result",
                 "protocol_version": SPIKE_PROTOCOL_VERSION,
                 "execution_request_id": execution_request_id,
+                "conversation_number": require_execution_owner(),
             }
         )
 
@@ -121,6 +124,7 @@ class RunnerSpikeClient:
                 "op": "cancel_execution",
                 "protocol_version": SPIKE_PROTOCOL_VERSION,
                 "execution_request_id": execution_request_id,
+                "conversation_number": require_execution_owner(),
             }
         )
 

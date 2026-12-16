@@ -1,0 +1,250 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 1,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 1,
+      "query": "优化这篇论文的中文表达，去掉重复和空洞套话",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 2,
+      "query": "把英文论文摘要改写得更像期刊文章",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 4
+        },
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "skill-workflow",
+        "preferred_provider": "skill-library"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 3,
+      "query": "检查Word文档里的修订和批注",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 13,
+          "match_terms": [
+            "word",
+            "文档",
+            "修订",
+            "批注"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 4,
+      "query": "将DOCX里的表格和段落格式统一",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 7,
+          "match_terms": [
+            "docx",
+            "段落"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "表格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 5,
+      "query": "在论文中插入参考文献并统一格式",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 6,
+      "query": "Rewrite this thesis chapter in concise academic English",
+      "components": [],
+      "skills": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 15
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 7,
+      "query": "去除这段文字的AI腔，但不要改变事实和作者原意",
+      "components": [],
+      "skills": [
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 8,
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "components": [],
+      "skills": [
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 9,
+      "query": "找出Word文档中的所有图片并筛选可复用素材",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 7,
+          "match_terms": [
+            "word",
+            "文档"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 10,
+      "query": "整理PDF论文中的配图，并挑选适合插入PPT的图件",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "office.ppt",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "ppt"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "论文"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    }
+  ]
+}

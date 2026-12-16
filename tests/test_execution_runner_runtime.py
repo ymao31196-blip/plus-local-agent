@@ -1,4 +1,7 @@
 import asyncio
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -6,6 +9,52 @@ import pytest
 from execution import execution_runner_capabilities as runner_caps
 from execution import execution_runner_runtime as runtime
 import server
+
+
+def test_desktop_owned_runner_pid_including_windows_venv_redirector():
+    from execution.runner_process_identity import matches_spawned_runner, query_process_identity
+    from runtime.runtime_context import terminate_owned_process_tree
+
+    def state_for(pid):
+        identity = query_process_identity(pid)
+        assert identity is not None
+        return {"process_id": pid,
+                "process_creation_time_100ns": identity["creation_time_100ns"],
+                "process_image_path": identity["image_path"]}
+
+    # The real subprocess publishes its actual PID (not the venv launcher PID).
+    # Bounded lifetime and owned-tree cleanup prevent leaking a child on failure.
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import os,time; print(os.getpid(),flush=True); time.sleep(15)"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        pid = int(child.stdout.readline())
+        state = state_for(pid)
+        assert matches_spawned_runner(child, state)
+        assert not matches_spawned_runner(child, state_for(os.getpid()))
+        assert not matches_spawned_runner(child, {"process_id": True})
+        if pid != child.pid:
+            assert os.name == "nt" and sys.prefix != sys.base_prefix
+            assert not matches_spawned_runner(child, {**state, "process_creation_time_100ns": -1})
+            assert not matches_spawned_runner(child, {**state, "process_image_path": sys.executable})
+            assert not matches_spawned_runner(child, {"process_id": pid})
+            sibling = subprocess.Popen(
+                [sys.executable, "-c", "import os,time; print(os.getpid(),flush=True); time.sleep(15)"],
+                stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                foreign = state_for(int(sibling.stdout.readline()))
+                # Same base interpreter, later creation time, valid identity,
+                # but a different owned launcher: it must not be adopted.
+                assert not matches_spawned_runner(child, foreign)
+            finally:
+                terminate_owned_process_tree(sibling)
+                sibling.stdout.close()
+    finally:
+        terminate_owned_process_tree(child)
+        child.stdout.close()
+    assert not matches_spawned_runner(child, state)
 
 
 def _redirect_state(tmp_path: Path, monkeypatch) -> None:

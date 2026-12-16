@@ -5,7 +5,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
 from capabilities.capability_registry import CapabilityRegistry
-from mcp_runtime.mcp_client_manager import MCPClientManager, _capability_suffix
+from mcp_runtime.mcp_client_manager import MCPClientManager, ProviderInvocationIndeterminate, _capability_suffix
 
 
 def build_external_mcp():
@@ -213,8 +213,10 @@ def test_transport_failure_marks_provider_degraded_and_hides_capabilities(monkey
 
     monkeypatch.setattr(manager, "_call_tool", broken_call)
 
-    with pytest.raises(ConnectionError, match="transport lost"):
+    with pytest.raises(ProviderInvocationIndeterminate, match="indeterminate") as error:
         asyncio.run(manager.call_tool("external", "health_check", {}))
+    assert isinstance(error.value.__cause__, ConnectionError)
+    assert error.value.remote_error_type == "ConnectionError"
 
     state = manager.provider_status("external")
     assert state["state"] == "degraded"
@@ -256,8 +258,9 @@ def test_remote_tool_error_does_not_mark_provider_unhealthy():
     manager.add_provider("external", mcp)
     asyncio.run(manager.discover_provider("external"))
 
-    with pytest.raises(ToolError, match="business rule failed"):
-        asyncio.run(manager.call_tool("external", "fail_business_rule", {}))
+    result = asyncio.run(manager.call_tool("external", "fail_business_rule", {}))
+    assert result.is_error is True
+    assert "business rule failed" in str(result.content)
 
     state = manager.provider_status("external")
     assert state["state"] == "ready"

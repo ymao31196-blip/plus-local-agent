@@ -17,6 +17,7 @@
   ],
   "tool_overrides": {
     "add_text_watermark_direct": {
+      "materialize_defaults": ["layout"],
       "title": "Add Text Watermark to PDF Artifact",
       "description": "Create a new watermarked PDF artifact from one PLA PDF artifact. PLA owns the output path and imports the generated PDF back into the Artifact Store.",
       "input_schema": {

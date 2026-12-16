@@ -116,7 +116,7 @@ def test_persistent_session_limit_evicts_terminal_sessions(workspace):
         args=["-u", "-c", "import time; time.sleep(30)"],
     )
     try:
-        with pytest.raises(ValueError, match="Unknown process session"):
+        with pytest.raises(PermissionError, match="Process session unavailable"):
             store.read(first["session_id"])
     finally:
         store.close(second["session_id"])

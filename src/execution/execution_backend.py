@@ -15,7 +15,7 @@ from typing import Literal, Mapping
 from uuid import uuid4
 
 from execution.command_semantics import classify_command
-from execution.process_controller import controlled_run
+from execution.process_controller import CapturedText, controlled_run
 from runtime.runtime_context import CURRENT
 from execution.shadow_execution_policy import evaluate_shadow_execution
 from execution.promotion_execution_policy import evaluate_candidate_promotion
@@ -184,6 +184,25 @@ def _shadow_comparison(
     }
 
 
+def runner_output_text(record: object) -> CapturedText:
+    """Preserve the Runner's bounded output tail and its original length."""
+    if not isinstance(record, dict) or "content" not in record:
+        return CapturedText("", 0, "missing_stream_record")
+    content = record["content"]
+    if not isinstance(content, str):
+        return CapturedText("", 0, "invalid_stream_record")
+    length = record.get("original_length", len(content))
+    if type(length) is not int or length < len(content):
+        # The visible text is evidence, but its claimed total is not trustworthy.
+        return CapturedText(content, len(content), "invalid_stream_length")
+    issue = record.get("capture_issue")
+    if issue is not None and (not isinstance(issue, str) or issue not in {
+        "pipe_read_failed", "pipe_eof_not_observed", "missing_stream_record",
+    }):
+        issue = "unrecognized_capture_issue"
+    return CapturedText(content, length, issue)
+
+
 def _backend_result_from_runner_response(
     response: dict[str, object],
     *,
@@ -194,10 +213,8 @@ def _backend_result_from_runner_response(
     metadata = response.get("runner")
     if not isinstance(metadata, dict):
         raise RuntimeError("execution runner omitted runner metadata")
-    stdout_record = response.get("stdout") or {}
-    stderr_record = response.get("stderr") or {}
-    stdout = stdout_record.get("content", "") if isinstance(stdout_record, dict) else ""
-    stderr = stderr_record.get("content", "") if isinstance(stderr_record, dict) else ""
+    stdout = runner_output_text(response.get("stdout"))
+    stderr = runner_output_text(response.get("stderr"))
     if response.get("timeout") is True:
         exc = subprocess.TimeoutExpired(list(command), timeout, output=stdout, stderr=stderr)
         _attach_runner(exc, metadata)
@@ -428,7 +445,7 @@ def run_oneshot_backend(
         )
 
     if backend_preference in {"default", "shadow_candidate"}:
-        runner = controlled_run if CURRENT.get() else subprocess.run
+        runner = controlled_run if text or CURRENT.get() else subprocess.run
         completed = runner(
             list(command),
             cwd=cwd,
@@ -534,10 +551,8 @@ def run_oneshot_backend(
     metadata = response.get("runner")
     if not isinstance(metadata, dict):
         raise RuntimeError("candidate execution runner omitted runner metadata")
-    stdout_record = response.get("stdout") or {}
-    stderr_record = response.get("stderr") or {}
-    stdout = stdout_record.get("content", "") if isinstance(stdout_record, dict) else ""
-    stderr = stderr_record.get("content", "") if isinstance(stderr_record, dict) else ""
+    stdout = runner_output_text(response.get("stdout"))
+    stderr = runner_output_text(response.get("stderr"))
     if response.get("timeout") is True:
         exc = subprocess.TimeoutExpired(list(command), timeout, output=stdout, stderr=stderr)
         _attach_runner(exc, metadata)

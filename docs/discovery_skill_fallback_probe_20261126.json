@@ -1,0 +1,159 @@
+{
+  "captured_date": "2026-11-26",
+  "purpose": "Targeted diagnostic of metadata discovery misses versus legacy Skill find fallback.",
+  "results": [
+    {
+      "case_id": 1,
+      "query": "优化这篇论文的中文表达，去掉重复和空洞套话",
+      "metadata": {
+        "status": "ready",
+        "skills": [],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 0.0294
+        },
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 0.0294
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 0.0294
+        }
+      ]
+    },
+    {
+      "case_id": 5,
+      "query": "在论文中插入参考文献并统一格式",
+      "metadata": {
+        "status": "ready",
+        "skills": [],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "academic-writing",
+          "ref": "my-skills:academic-writing",
+          "score": 0.037
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 0.037
+        }
+      ]
+    },
+    {
+      "case_id": 8,
+      "query": "润色文献综述，保留原有论点和引文证据",
+      "metadata": {
+        "status": "ready",
+        "skills": [
+          {
+            "name": "humanize-writing",
+            "ref": "my-skills:humanize-writing",
+            "score": 4
+          }
+        ],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "humanize-writing",
+          "ref": "my-skills:humanize-writing",
+          "score": 0.0357
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 0.0357
+        }
+      ]
+    },
+    {
+      "case_id": 38,
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "metadata": {
+        "status": "ready",
+        "skills": [],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 0.069
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 0.0345
+        }
+      ]
+    },
+    {
+      "case_id": 94,
+      "query": "检查现有Skill的描述、适用范围和触发条件是否准确",
+      "metadata": {
+        "status": "ready",
+        "skills": [],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 0.0312
+        },
+        {
+          "name": "skill-authoring",
+          "ref": "my-skills:skill-authoring",
+          "score": 0.0312
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 0.0312
+        },
+        {
+          "name": "pla-desktop-e2e-skill",
+          "ref": "desktop-e2e-20261010:pla-desktop-e2e-skill",
+          "score": 0.0312
+        }
+      ]
+    },
+    {
+      "case_id": 95,
+      "query": "从PDF和Word资料中找出可复用的实验装置图片",
+      "metadata": {
+        "status": "ready",
+        "skills": [],
+        "fallback": null,
+        "fallback_reason": null
+      },
+      "direct_find": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 0.0968
+        },
+        {
+          "name": "vivid-illustration-skill",
+          "ref": "my-skills:vivid-illustration-skill",
+          "score": 0.0323
+        }
+      ]
+    }
+  ]
+}

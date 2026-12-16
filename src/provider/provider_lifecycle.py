@@ -214,16 +214,18 @@ class ProviderLifecycleManager:
         env.update(UV_PYTHON_INSTALL_DIR=str(self.component_root / 'managed-python'),
                    UV_CACHE_DIR=str(self.component_root.parent / 'cache/uv'), UV_NO_CONFIG='1', UV_NO_PROJECT='1',
                    UV_INDEX_URL='https://pypi.org/simple', PYTHONDONTWRITEBYTECODE='1')
-        child = subprocess.Popen(command, cwd=self.component_root, env=env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
-                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        try:
-            output, _ = child.communicate(timeout=600)
-        except subprocess.TimeoutExpired:
-            terminate_owned_process_tree(child)
-            raise ValueError('Dependency operation exceeded its time limit')
-        if child.returncode:
-            raise ValueError(f'Dependency operation failed: {output[-4000:]}')
+        from desktop_runtime.installer_process_guard import installer_command_boundary
+        with installer_command_boundary():
+            child = subprocess.Popen(command, cwd=self.component_root, env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+                                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            try:
+                output, _ = child.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                terminate_owned_process_tree(child)
+                raise ValueError('Dependency operation exceeded its time limit')
+            if child.returncode:
+                raise ValueError(f'Dependency operation failed: {output[-4000:]}')
 
     def _prepare_manifest(self, package, env, namespace):
         from provider.provider_manifest import load_provider_manifest

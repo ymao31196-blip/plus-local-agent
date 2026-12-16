@@ -1,0 +1,271 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 6,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 51,
+      "query": "搜索项目源码中定义component_expand的文件",
+      "components": [
+        {
+          "component_id": "runtime.providers",
+          "score": 9,
+          "match_terms": [
+            "component"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "源码"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 52,
+      "query": "列出D盘某个项目目录下的文件和子目录",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "目录"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 53,
+      "query": "比较README当前版本与上一次提交之间的差异",
+      "components": [
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "提交"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 5
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 54,
+      "query": "查看当前Git工作区有哪些未提交修改",
+      "components": [
+        {
+          "component_id": "core.git",
+          "score": 6,
+          "match_terms": [
+            "git",
+            "提交"
+          ]
+        },
+        {
+          "component_id": "core.workspace",
+          "score": 3,
+          "match_terms": [
+            "工作区"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 55,
+      "query": "将指定的两个源码文件加入Git暂存区",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "源码"
+          ]
+        },
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "git"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 56,
+      "query": "把一批日志文件压缩成ZIP归档",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "压缩"
+          ]
+        },
+        {
+          "component_id": "core.audit",
+          "score": 3,
+          "match_terms": [
+            "日志"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 57,
+      "query": "批量重命名桌面文件，但不要操作桌面窗口",
+      "components": [
+        {
+          "component_id": "computer.desktop",
+          "score": 6,
+          "match_terms": [
+            "桌面",
+            "窗口"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 6,
+          "match_terms": [
+            "文件",
+            "重命名"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "file-management",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 58,
+      "query": "为指定项目目录建立Markdown工作区索引",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "core.workspace",
+          "score": 6,
+          "match_terms": [
+            "工作区",
+            "索引"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "目录"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "workspace-index",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 59,
+      "query": "刷新已有工作区索引，然后搜索包含风场细化的文档",
+      "components": [
+        {
+          "component_id": "core.workspace",
+          "score": 6,
+          "match_terms": [
+            "工作区",
+            "索引"
+          ]
+        },
+        {
+          "component_id": "office.word",
+          "score": 3,
+          "match_terms": [
+            "文档"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "workspace-index",
+        "preferred_provider": "core"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 60,
+      "query": "从之前生成的报告中定位图表对应的源文件",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

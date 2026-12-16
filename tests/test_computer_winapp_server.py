@@ -239,6 +239,9 @@ def test_type_text_uses_targeted_send_input_and_chunks(monkeypatch):
         "via": "send-input",
         "characters": 300,
         "chunk_count": 3,
+        "acknowledged_characters": 300,
+        "hwnd": 42,
+        "readback_verified": False,
     }
 
 

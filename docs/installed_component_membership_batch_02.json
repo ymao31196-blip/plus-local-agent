@@ -1,0 +1,469 @@
+{
+  "captured_date": "2026-11-26",
+  "registry_revision": 16,
+  "batch": 2,
+  "groups": [
+    {
+      "component_id": "core.git",
+      "provider_id": "core",
+      "capabilities": [
+        {
+          "id": "core.git_commit",
+          "title": "Git Commit",
+          "description": "Create one structured commit from an exact already-staged set of explicit regular files. Requires the full expected HEAD and never stages files, runs hooks, amends, merges, or pushes.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_diff",
+          "title": "Git Diff",
+          "description": "Return bounded read-only Git diff; external diff and textconv execution are disabled.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_log",
+          "title": "Git Log",
+          "description": "Return structured recent Git commit history for a repository contained by an allowed root.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_push",
+          "title": "Push Release Refs",
+          "description": "Atomically push the exact current branch and explicit local lightweight tags to an existing named remote, without force, then verify remote refs.",
+          "available": true,
+          "risk_level": "write_external",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_refresh_index",
+          "title": "Refresh Git Index Metadata",
+          "description": "Repair stale Git file-status metadata for explicit tracked files only. Each file must have an exact expected SHA-256, the Git tree must remain unchanged, and content changes are never staged.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_remove",
+          "title": "Git Remove",
+          "description": "Stage explicit tracked regular files that have already been removed from the worktree. Requires the full expected HEAD and a clean Git index.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_show",
+          "title": "Git Show",
+          "description": "Return metadata and bounded patch for one verified Git commit; external diff and textconv execution are disabled.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_stage",
+          "title": "Git Stage",
+          "description": "Stage exact current bytes for explicit tracked or unignored new regular files. Requires full expected HEAD and SHA-256 for every file; repository clean filters are disabled.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_status",
+          "title": "Git Status",
+          "description": "Return structured read-only Git status for a repository contained by an allowed root.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.git_tag",
+          "title": "Create Release Tag",
+          "description": "Atomically create one lightweight Git tag at the exact clean expected HEAD. Existing tags are never overwritten.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "core.network",
+      "provider_id": "core",
+      "capabilities": [
+        {
+          "id": "core.http_download",
+          "title": "Controlled Public HTTPS Download",
+          "description": "从公网HTTPS下载有限大小文件到已授权目录；默认直连，可显式选择受限本机系统HTTP代理+TLS DoH，不允许局域网目标。需INVOKE确认。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.http_probe",
+          "title": "Public HTTPS Status Probe",
+          "description": "检查公开HTTPS的HEAD/GET状态与少量响应头；不读取正文。可显式采用本机系统HTTP代理+受验证公网IP连接。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.network_diagnose",
+          "title": "Public DNS / TCP Diagnosis",
+          "description": "公共域名DNS解析可报告特殊用途IP及联网拦截状态；TCP仅连接公网地址，拒绝本机、私网和IP字面量目标。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "core.transactions",
+      "provider_id": "core",
+      "capabilities": [
+        {
+          "id": "core.project_acceptance_evaluate",
+          "title": "Project Acceptance Evaluate",
+          "description": "Deterministically assess every acceptance check from bound current-state evidence IDs and write an immutable unverified evaluation.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_acceptance_evaluations_get",
+          "title": "Project Acceptance Evaluations Get",
+          "description": "Read recent immutable acceptance evaluation summaries. A pass remains unverified until a future independent verifier promotes it.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_acceptance_get",
+          "title": "Project Acceptance Get",
+          "description": "Read the active acceptance contract without mutating project state.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_acceptance_set",
+          "title": "Project Acceptance Set",
+          "description": "Create or CAS-revise ACCEPTANCE.yaml. Checks define completion criteria and allowed evidence kinds; setting a contract does not verify the project.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_checkpoint",
+          "title": "Project Checkpoint",
+          "description": "Create an immutable unverified snapshot of the current project state at an expected revision.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_decision_record",
+          "title": "Project Decision Record",
+          "description": "Append a durable decision bound to the current expected project-state revision; decisions are not verification evidence.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_decisions_get",
+          "title": "Project Decisions Get",
+          "description": "Read the bounded tail of the durable decisions log without mutating project state.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_evidence_get",
+          "title": "Project Evidence Get",
+          "description": "Read recent structured evidence records with optional kind/status filters; records remain unverified.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_evidence_record",
+          "title": "Project Evidence Record",
+          "description": "Append an unverified structured evidence record bound to the expected project-state revision.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_state_get",
+          "title": "Project State Get",
+          "description": "Read durable project state and recent checkpoint names without mutating the project.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_state_init",
+          "title": "Project State Init",
+          "description": "Initialize durable .project-agent state for an existing project directory; does not mark anything verified.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_state_update",
+          "title": "Project State Update",
+          "description": "CAS-update explicit project state fields using expected_revision; verified lifecycle is intentionally unavailable.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_verifications_get",
+          "title": "Project Verifications Get",
+          "description": "Read recent independent verification records without mutating project state.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.project_verify_acceptance",
+          "title": "Project Verify Acceptance",
+          "description": "Independently re-verify a pass acceptance evaluation using structured file_sha256/pytest evidence. Requires frozen state; only a successful verifier may promote lifecycle to verified.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_checkpoint",
+          "title": "Checkpoint Transaction",
+          "description": "Record one explicit transaction step outcome using optimistic revision concurrency.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_complete_external",
+          "title": "Complete External Transaction Action",
+          "description": "Invoke the read-only completion verifier already persisted on one running external-pending action step. The caller cannot replace the recorded verifier or its arguments.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_create",
+          "title": "Create Transaction",
+          "description": "Create a durable transaction plan without executing any action.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_finalize",
+          "title": "Finalize Transaction",
+          "description": "Commit, abort, or close a fully rolled-back transaction after state checks.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_get",
+          "title": "Get Transaction",
+          "description": "Read one durable action transaction and its bounded event history.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.transaction_invoke",
+          "title": "Invoke Capability In Transaction",
+          "description": "Invoke exactly one caller-selected capability inside one pending transaction step. Target confirmation, schema, transaction policy, semantic failure handling, and audit evidence remain enforced by the existing Transaction Envelope and Capability Broker.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "core.workspace",
+      "provider_id": "core",
+      "capabilities": [
+        {
+          "id": "core.workspace_index_init",
+          "title": "Initialize Local Workspace Index",
+          "description": "为已授权工作区创建.qmd本地Markdown索引并执行首次增量扫描；仅使用受控QMD引擎。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_index_refresh",
+          "title": "Refresh Workspace Index",
+          "description": "增量刷新已授权工作区的QMD Markdown索引；拒绝未审核的QMD配置。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_index_search",
+          "title": "Search Workspace Index",
+          "description": "基于授权工作区的本地QMD关键词索引搜索Markdown，返回校验后的相对路径和片段。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_index_status",
+          "title": "Workspace Index Status",
+          "description": "读取指定工作区的本地QMD索引状态与覆盖范围。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_root_remove",
+          "title": "Remove Workspace Root",
+          "description": "Remove one machine-local workspace root using optimistic config SHA matching. Built-in workspace and pla roots are not configurable.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_root_upsert",
+          "title": "Add or Update Workspace Root",
+          "description": "Add or update one machine-local workspace root using optimistic config SHA matching. This changes the local filesystem access boundary.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "core.workspace_roots_get",
+          "title": "Workspace Registry Status",
+          "description": "Read machine-local workspace roots and their access permissions.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "drawio-official-mcp.diagrams",
+      "provider_id": "drawio-official-mcp",
+      "capabilities": [
+        {
+          "id": "drawio-official-mcp.get_drawio_reference",
+          "title": "get_drawio_reference",
+          "description": "Returns a full draw.io diagram generation reference as Markdown. Format \"mermaid\": the header keyword and syntax hints for every Mermaid type draw.io supports, flowchart styling and the ELK layout; call it once before the first Mermaid diagram in a conversation. Format \"xml\": everything beyond the rules in the open_drawio_xml description (layers, tags, metadata and placeholders, tables, cross-functional grids, dark-mode colors, more styles and examples); only needed when a diagram uses those. A reference stays valid for the rest of the conversation.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.get_page",
+          "title": "get_page",
+          "description": "Reads one page (diagram) from a local .drawio file and returns its raw mxGraphModel XML, decompressing it first if the file stores that page compressed. Use list_pages first to find the index, name, or id of the page you need.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.list_pages",
+          "title": "list_pages",
+          "description": "Lists the pages (diagrams) in a local .drawio file without loading full page content. Returns each page's index, id, name, and approximate stored size in bytes. Call this first on large multi-page files before get_page/set_page, so only the page you actually need gets loaded into context.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.open_drawio_csv",
+          "title": "open_drawio_csv",
+          "description": "Opens the draw.io editor with a diagram generated from CSV data. The CSV format should follow draw.io's CSV import specification which allows creating org charts, flowcharts, and other diagrams from tabular data.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.open_drawio_mermaid",
+          "title": "open_drawio_mermaid",
+          "description": "Opens the draw.io editor with a diagram generated from Mermaid.js syntax, converted into an editable draw.io diagram. The recommended default for flowcharts, sequence, class, state and ER diagrams, gantt charts, mind maps, timelines, C4, architecture and the other types draw.io's Mermaid parser supports (28 in all).\n\nCall get_drawio_reference with format \"mermaid\" once before your first Mermaid diagram in a conversation: it lists the header keyword and syntax hints for every supported type (a misspelled header yields a blank diagram) and flowchart styling.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.open_drawio_xml",
+          "title": "open_drawio_xml",
+          "description": "Opens the draw.io editor with a diagram from draw.io XML. Use it for custom styling, precise positioning and stencil-based diagrams (cloud, network, P&ID, UI mockups, floor plans); prefer open_drawio_mermaid for flowcharts, sequence, class, ER and the other types Mermaid covers.\n\nXML rules:\n- Skeleton: <mxGraphModel adaptiveColors=\"auto\"><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>…</root></mxGraphModel>. Unique ids. No XML comments.\n- Vertex: <mxCell id=\"a\" value=\"Label\" style=\"rounded=1;whiteSpace=wrap;html=1;\" vertex=\"1\" parent=\"1\"><mxGeometry x=\"40\" y=\"40\" width=\"140\" height=\"60\" as=\"geometry\"/></mxCell>\n- Edge: <mxCell id=\"e1\" style=\"edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;\" edge=\"1\" source=\"a\" target=\"b\" parent=\"1\"><mxGeometry relative=\"1\" as=\"geometry\"/></mxCell>. Never self-closing. No waypoints or exitX/entryX.\n- Labels: html=1 in every style; escape HTML in values (&lt;b&gt;Name&lt;/b&gt;&lt;br&gt;detail); line break &lt;br&gt;, never \\n.\n- Shapes: rhombus (decision), ellipse, shape=cylinder3 (database), text.\n- Grid, no layout math: x=col*180+40, y=row*120+40, one node per cell; 140×60 boxes, 140×80 diamonds.\n- Containers: swimlane;startSize=24; (titled) or group; (invisible); children set parent=\"<id>\" with coordinates relative to it. An edge's parent is the innermost container holding both its ends, else \"1\".\n- Lanes: swimlane;horizontal=0;startSize=110; at x=0, y=lane*150, height 150; nodes inside at x=120+col*180, y=45.\n- Edges: orthogonal; entityRelationEdgeStyle for ER; labels 1-3 words; dashed=1 for one meaning, with a legend.\n- Cloud/network/P&ID icons or logos: call search_shapes, use its style.\n- Set postLayout \"elk\" for flowcharts, process and tree diagrams (ELK places nodes and routes edges), or routing \"libavoid\" for hand-placed layouts whose edges would cross shapes. Never both.\n\nOnly when the diagram needs layers, tags, metadata and placeholders, tables, cross-functional grids or dark-mode colors, call get_drawio_reference with format \"xml\" for the full reference.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.search_shapes",
+          "title": "search_shapes",
+          "description": "Search the draw.io shape library by keywords. Returns matching shapes with their exact style strings, dimensions, and titles. Covers ~10,000 built-in stencils (cloud architecture, network topology, P&ID, electrical, Cisco, Kubernetes, BPMN) and, when those are sparse, supplements results with the draw.io icon service (brand/product logos and general-purpose concept icons, e.g. 'react', 'slack', 'shopping cart', 'solar panel'). Use ONLY for diagrams that need industry-specific, branded, or pictorial icons. Do NOT use for standard diagram types like flowcharts, UML, ERD, org charts, or mind maps — these use basic geometric shapes (rectangles, diamonds, circles, cylinders) that are already covered in the XML reference. Also skip if the user asks to use basic/simple shapes or says not to search. The style string from the results can be used directly in mxCell style attributes.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "drawio-official-mcp.set_page",
+          "title": "set_page",
+          "description": "Replaces the content of one page (diagram) in a local .drawio file with new mxGraphModel XML, leaving every other page in the file untouched. Compression of the replaced page matches whatever that page's original compression state was. Use list_pages/get_page first to find the target page.",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    }
+  ]
+}

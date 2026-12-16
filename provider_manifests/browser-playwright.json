@@ -85,7 +85,7 @@
             "pattern": "Downloaded file .*? to \"(?P<path>state\\\\browser\\\\.+?)\"",
             "group": "path",
             "root": "state/browser",
-            "remove_source": true
+            "remove_source": false
           }
         ],
         "policy": {

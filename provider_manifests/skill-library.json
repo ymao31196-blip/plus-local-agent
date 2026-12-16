@@ -19,6 +19,7 @@
     "source_list",
     "source_sync",
     "skill_search",
+    "skill_metadata",
     "skill_read",
     "skill_resource",
     "skill_validate",
@@ -61,7 +62,7 @@
     "source_sync": {
       "public_name": "sync",
       "title": "Sync Skill Sources",
-      "description": "Synchronize sources into isolated last-known-good snapshots.",
+      "description": "Synchronize sources into isolated last-known-good snapshots; partial or failed source syncs are reported explicitly.",
       "risk_level": "write_local",
       "requires_confirmation": false,
       "tags": [
@@ -69,6 +70,14 @@
         "source",
         "sync"
       ]
+    },
+    "skill_metadata": {
+      "public_name": "metadata",
+      "title": "Enabled Skill Metadata Catalog",
+      "description": "Read current enabled Skill summaries with source-qualified refs, descriptions and versioned pagination. No SKILL.md loading, source sync, script execution or permission grant.",
+      "risk_level": "read",
+      "requires_confirmation": false,
+      "tags": ["skills", "metadata", "catalog", "discovery"]
     },
     "skill_search": {
       "public_name": "find",
@@ -189,7 +198,7 @@
     "skill_apply_change": {
       "public_name": "apply-change",
       "title": "Apply Reviewed Skill Change",
-      "description": "After explicit confirmation and tree SHA validation, safely rename a local Skill or move it to recoverable trash. No Git push.",
+      "description": "After explicit confirmation and tree SHA validation, safely rename a local Skill or move it to recoverable trash. Inspect local_applied and index_synced; do not replay a partial mutation. No Git push.",
       "risk_level": "write_local",
       "requires_confirmation": true,
       "tags": [
@@ -214,7 +223,7 @@
     "skill_restore_local": {
       "public_name": "restore-local",
       "title": "Restore Archived Skill",
-      "description": "Restore archived local Skill files to an empty original folder after explicit confirmation and integrity checks. Git unchanged until separately committed.",
+      "description": "Restore archived local Skill files to an empty original folder after explicit confirmation and integrity checks. Git unchanged until separately committed. Inspect local_applied and index_synced after restoration.",
       "risk_level": "write_local",
       "requires_confirmation": true,
       "tags": [
@@ -240,7 +249,7 @@
     "skill_publication_apply": {
       "public_name": "publication-apply",
       "title": "Apply Reviewed Skill Transfer",
-      "description": "Confirm SHA-256-checked local Skill copy into a separately authorized empty skills/ destination of an existing Git checkout. No commit or push.",
+      "description": "Confirm SHA-256-checked local Skill copy into a separately authorized empty skills/ destination of an existing Git checkout. Inspect local_applied and index_synced; recover sync separately. No commit or push.",
       "risk_level": "write_local",
       "requires_confirmation": true,
       "tags": [

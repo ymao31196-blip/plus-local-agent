@@ -1,0 +1,6 @@
+﻿line,action_or_helper,classification,status,context
+37,Get-WpsExcel,compatibility_probe,intentional_fallback_retained,} catch {}
+60,Get-WpsWord,compatibility_probe,intentional_fallback_retained,} catch {}
+72,Get-WpsPpt,compatibility_probe,intentional_fallback_retained,try { $app.Visible = $true } catch {}
+82,Get-WpsPpt,compatibility_probe,intentional_fallback_retained,try { $app.Visible = $true } catch {}
+87,Get-WpsPpt,compatibility_probe,intentional_fallback_retained,} catch {}

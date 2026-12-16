@@ -28,7 +28,7 @@ let child,browser,page;
   browser=await connect(debugPort);
   page=browser.contexts()[0].pages().find(p=>p.url().includes('tauri')) || browser.contexts()[0].pages()[0];
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.waitForFunction(()=>document.querySelector('#heading').textContent==='首次配置与连接');
+  await page.waitForFunction(()=>document.querySelector('#heading')?.textContent==='首次配置与连接');
   await page.locator('#runtime-port').fill(String(runtimePort));
   await page.locator('#health-port').fill(String(healthPort));
   await page.locator('#save-connection').click();
@@ -45,6 +45,45 @@ let child,browser,page;
   await page.locator('nav [data-view="setup"]').click();await page.locator('#verify').click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('PASS'));
   evidence.tests.push({test:'native payload frontend IPC -> frozen Runtime -> real MCP diagnostic',status:'PASS'});
+  const readShellPolicy=()=>page.evaluate(()=>window.__TAURI__.core.invoke('manage',{command:'host_shell_authorization',args:{operation:'get'}}));
+  const waitShellMode=async expected=>{
+    for(let i=0;i<40;i++){
+      const state=await readShellPolicy();
+      if(state.mode===expected)return state;
+      await pause(100);
+    }
+    throw Error(`Native Shell authorization did not switch to ${expected}`);
+  };
+  await page.locator('nav [data-view="about"]').click();
+  const initialShellPolicy=await readShellPolicy();
+  assert.equal(initialShellPolicy.mode,'reviewed');
+  const trustedDurationEvidence=[];
+  for (const durationSeconds of [900,3600,28800]) {
+    await page.locator('#host-shell-trusted-duration').selectOption(String(durationSeconds));
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('#host-shell-mode-trusted').click();
+    const trustedShellPolicy=await waitShellMode('trusted');
+    assert.equal(trustedShellPolicy.allowed_roots.includes('workspace'),true);
+    assert.ok(trustedShellPolicy.expires_at);
+    // Desktop RPC returns expires_at as a Unix timestamp in seconds, not an ISO date string.
+    const remainingSeconds=(Number(trustedShellPolicy.expires_at)*1000-Date.now())/1000;
+    assert.ok(remainingSeconds>durationSeconds-5 && remainingSeconds<=durationSeconds+5,
+      `Trusted expiry mismatch for ${durationSeconds}s: ${remainingSeconds}`);
+    trustedDurationEvidence.push({duration_seconds:durationSeconds,remaining_seconds:remainingSeconds});
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('#host-shell-mode-reviewed').click();
+    const resetPolicy=await waitShellMode('reviewed');
+    assert.equal(resetPolicy.effective_mode,'reviewed');
+  }
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#host-shell-mode-unrestricted').click();
+  const unrestrictedShellPolicy=await waitShellMode('unrestricted');
+  assert.equal(unrestrictedShellPolicy.expires_at,null);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#host-shell-mode-reviewed').click();
+  const reviewedShellPolicy=await waitShellMode('reviewed');
+  assert.equal(reviewedShellPolicy.effective_mode,'reviewed');
+  evidence.tests.push({test:'native Tauri management bridge supports Reviewed/Trusted 15m-1h-8h/Unrestricted Shell policy transitions',status:'PASS',trusted_durations:trustedDurationEvidence});
   await page.locator('nav [data-view="component-management"]').click();
   await page.locator('#view-runtime').click();
   await page.waitForFunction(()=>document.querySelectorAll('#provider-list .provider-card').length>0,null,{timeout:30000});

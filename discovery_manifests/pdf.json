@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "pdf",
+  "components": [
+    {
+      "id": "documents",
+      "title": "PDF operations",
+      "description": "Read and transform PDF documents.",
+      "aliases": [
+        "pdf",
+        "pdf文件",
+        "pdf文档",
+        "合并pdf",
+        "压缩pdf"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "合并多个PDF文件",
+        "压缩PDF或添加水印",
+        "拆分和整理PDF页面"
+      ],
+      "examples": [
+        "合并几份PDF报告",
+        "给PDF添加文字水印"
+      ],
+      "tags": [
+        "pdf",
+        "documents",
+        "merge",
+        "compress"
+      ],
+      "default": true
+    }
+  ]
+}

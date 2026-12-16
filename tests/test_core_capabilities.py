@@ -57,8 +57,12 @@ def test_core_transaction_capabilities_are_registered_on_stable_surface():
             limit=20,
         )
 
-        assert result["match_count"] == 6
+        # The transactional changeset adapter and batch exclusion description
+        # are also legitimate search matches.
+        assert result["match_count"] == 8
         assert {item["id"] for item in result["capabilities"]} == {
+            "core.apply_changeset",
+            "core.capability_batch",
             "core.transaction_create",
             "core.transaction_get",
             "core.transaction_checkpoint",

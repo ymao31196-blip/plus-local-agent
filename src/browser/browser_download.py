@@ -152,6 +152,8 @@ def _text_content(result: Any) -> str:
 
 
 def _parse_helper_result(result: Any) -> dict[str, Any]:
+    if getattr(result, "is_error", False):
+        raise ValueError("Browser helper failed before returning download metadata")
     text = _text_content(result)
     marker = "### Result\n"
     start = text.find(marker)
@@ -444,18 +446,26 @@ async def download_browser_target(
         metadata,
         max_bytes=max_bytes,
     )
-    with ArtifactInvocation(
-        PROVIDER_ID,
-        CAPABILITY_ID,
-        policy=normalized_policy,
-    ) as invocation:
-        artifact = invocation.import_discovered_output(
-            temporary,
-            OUTPUT_ROOT,
-            name=filename,
-            mime_type=mime_type,
-            remove_source=True,
-        )
+    cleanup_incomplete = False
+    try:
+        with ArtifactInvocation(
+            PROVIDER_ID,
+            CAPABILITY_ID,
+            policy=normalized_policy,
+        ) as invocation:
+            artifact = invocation.import_discovered_output(
+                temporary,
+                OUTPUT_ROOT,
+                name=filename,
+                mime_type=mime_type,
+                remove_source=False,
+            )
+    finally:
+        # This random temporary file was allocated by our own download.
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            cleanup_incomplete = True
 
     host = urllib_parse.urlsplit(metadata["url"]).hostname or ""
     return artifact, {
@@ -463,4 +473,5 @@ async def download_browser_target(
         "mime_type": mime_type,
         "size": size,
         "source_host": host,
+        **({"temporary_cleanup_incomplete": True} if cleanup_incomplete else {}),
     }

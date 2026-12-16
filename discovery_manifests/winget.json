@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "manifest_version": 1,
+  "provider_id": "winget",
+  "components": [
+    {
+      "id": "packages",
+      "title": "Windows packages",
+      "description": "Find and manage WinGet packages.",
+      "aliases": [
+        "winget",
+        "package",
+        "软件安装",
+        "软件包"
+      ],
+      "capability_prefixes": [],
+      "use_cases": [
+        "搜索和管理WinGet软件包",
+        "安装或升级受支持的软件"
+      ],
+      "examples": [
+        "使用WinGet查找指定软件包",
+        "安装一个指定的软件包"
+      ],
+      "tags": [
+        "winget",
+        "packages",
+        "install"
+      ],
+      "default": true
+    }
+  ]
+}

@@ -7,6 +7,7 @@ files from turning an index refresh into execution of user-controlled hooks.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -18,6 +19,8 @@ from urllib.parse import unquote
 import yaml
 
 from runtime.runtime_context import checkpoint
+from runtime import maintenance_checkpoints as maintenance
+from runtime.file_publication_checkpoints import file_evidence
 from tooling.file_operations import _resolve, _is_link
 
 INDEX_DIR = ".qmd"
@@ -172,7 +175,42 @@ def _execute(directory: Path, action: str, query: str = "", limit: int = 10) -> 
     return output.decode("utf-8", errors="replace")
 
 
-def index_init(*, root: str = "workspace", directory: str) -> dict:
+def _index_receipt(operation, root, directory, target, original, expected):
+    from tooling import local_tools
+    resolved = local_tools.root_policy(root).resolve(root, directory, "write")
+    if resolved.target != target:
+        raise RuntimeError("Index destination changed")
+    identity = maintenance.directory_identity(target)
+    maintenance.phase("preflight", operation=operation, root=resolved.root.name,
+                      relative=resolved.relative, identity=identity,
+                      original_config=original, expected_config=expected)
+    return identity
+
+
+def _check_index_target(root, directory, target, identity):
+    if _workdir(root,directory,write=True)!=target or maintenance.directory_identity(target)!=identity:
+        raise RuntimeError("Index destination identity changed")
+
+
+def _update_index(target, root, directory, identity=None, expected=None):
+    if identity is not None:
+        maintenance.phase("update_dispatch")
+        _check_index_target(root,directory,target,identity)
+        _verified_config(target)
+        if file_evidence(_config_path(target))!=expected:
+            raise RuntimeError("Index config changed before update")
+    output = _execute(target, "update")
+    if identity is not None:
+        maintenance.phase("update_returned")
+        _check_index_target(root,directory,target,identity)
+    _verified_config(target)
+    if identity is not None:
+        maintenance.phase("verified", config=file_evidence(_config_path(target)),
+                          verification="engine_returned_and_config_valid_not_index_contents")
+    return output
+
+
+def index_init(*, root: str = "workspace", directory: str, _receipt: bool = False) -> dict:
     target = _workdir(root, directory, write=True)
     _scan(target, root)
     # A missing optional engine must not leave a newly-created .qmd directory.
@@ -180,16 +218,33 @@ def index_init(*, root: str = "workspace", directory: str) -> dict:
     config = _config_path(target)
     if config.exists() or config.parent.exists():
         raise FileExistsError("Workspace already has a .qmd directory; refusing to overwrite")
+    rendered = yaml.safe_dump(_config(), allow_unicode=True, sort_keys=False).encode("utf-8")
+    expected = {"sha256":hashlib.sha256(rendered).hexdigest(),"size":len(rendered)}
+    identity = _index_receipt("workspace_index_init",root,directory,target,None,expected) if _receipt else None
+    if identity is not None:
+        maintenance.phase("config_dispatch")
+        _check_index_target(root,directory,target,identity)
     config.parent.mkdir()
     try:
-        with config.open("x", encoding="utf-8") as f:
-            f.write(yaml.safe_dump(_config(), allow_unicode=True, sort_keys=False))
+        with config.open("xb") as f:
+            f.write(rendered)
+            f.flush()
+            os.fsync(f.fileno())
     except Exception:
-        config.parent.rmdir()
+        # A partial config may remain; never erase unknown content or mask the
+        # original failure when the directory is no longer empty.
+        try:
+            config.parent.rmdir()
+        except OSError:
+            pass
         raise
     _verified_config(target)
-    output = _execute(target, "update")
-    _verified_config(target)
+    if identity is not None:
+        _check_index_target(root,directory,target,identity)
+        if file_evidence(config)!=expected:
+            raise RuntimeError("Index config publication not confirmed")
+        maintenance.phase("config_verified", config=expected)
+    output = _update_index(target,root,directory,identity,expected)
     return {
         "status": "completed", "operation": "init",
         "root": root, "directory": directory, "engine": "qmd",
@@ -198,12 +253,13 @@ def index_init(*, root: str = "workspace", directory: str) -> dict:
     }
 
 
-def index_refresh(*, root: str = "workspace", directory: str) -> dict:
+def index_refresh(*, root: str = "workspace", directory: str, _receipt: bool = False) -> dict:
     target = _workdir(root, directory, write=True)
     _verified_config(target)
     scanned = _scan(target, root)
-    output = _execute(target, "update")
-    _verified_config(target)
+    expected = file_evidence(_config_path(target)) if _receipt else None
+    identity = _index_receipt("workspace_index_refresh",root,directory,target,expected,expected) if _receipt else None
+    output = _update_index(target,root,directory,identity,expected)
     return {
         "status": "completed", "operation": "refresh",
         "root": root, "directory": directory,

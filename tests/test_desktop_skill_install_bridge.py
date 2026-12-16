@@ -14,7 +14,7 @@ def _fixture(tmp_path, monkeypatch):
     source = tmp_path / "user-skill-source"
     (source / "src/skill_library").mkdir(parents=True)
     (source / "src/skill_library/server.py").write_text("mcp=None\n", encoding="utf-8")
-    (source / "pyproject.toml").write_text('[project]\nname="chatgpt-skill-library"\nversion="0.5.0"\n', encoding="utf-8")
+    (source / "pyproject.toml").write_text('[project]\nname="chatgpt-skill-library"\nversion="0.5.1"\n', encoding="utf-8")
     monkeypatch.setenv("PLA_DESKTOP_RUNTIME", "1")
     monkeypatch.setenv("PLA_DATA_ROOT", str(data))
     monkeypatch.setenv("PLA_INSTALL_RESOURCES", str(resources))

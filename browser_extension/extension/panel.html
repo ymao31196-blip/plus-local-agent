@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PLA · Runtime</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+  <header><div class="brand"><span class="mark">P</span><div><strong>PLA</strong><small>Browser Companion</small></div></div><span id="connection" class="pill">连接中</span></header>
+  <main>
+    <section class="scope"><div class="eyebrow">LOCAL RUNTIME / <span id="scope-label">当前会话</span></div><h1>本机执行状态</h1><label>范围 <select id="scope-select"><option value="conversation">当前会话</option><option value="global">全局监控</option></select></label><p id="scope-description">正在识别当前会话。</p><div id="device" class="muted">等待节点信息</div></section>
+    <details id="pairing" class="pair-help" hidden><summary>会话配对</summary><p>若无法精确匹配，请在当前ChatGPT聊天调用PLA的 diagnose_client，取得 conversation_session.anonymous_id（10位十六进制字符）。确认回执来自此聊天后填写；不要复制其他聊天的回执。配对依赖你的确认。</p><label>回执 <input id="pair-code" type="text" maxlength="10" autocomplete="off" spellcheck="false" placeholder="10位回执"></label><label><input id="pair-confirm" type="checkbox"> 我确认回执属于当前聊天</label><button id="pair-bind" type="button">绑定当前会话</button><button id="pair-remove" type="button">清除手动绑定</button><div id="pair-message" role="status" class="muted"></div></details>
+    <div id="notice" role="status"></div>
+    <details class="layout-help"><summary>布局诊断（入口缺失或错位时）</summary><p>只检查当前标签页的输入区尺寸和挂载条件，不包含聊天、附件内容或账号信息。</p><button id="layout-diagnostic" type="button">检查当前页面</button><button id="copy-layout" type="button" hidden>复制诊断</button><textarea id="layout-report" aria-label="布局诊断" readonly hidden></textarea><div id="layout-message" role="status" class="muted"></div></details>
+    <section class="metrics" aria-label="任务指标">
+      <div><span>排队</span><strong id="queued">—</strong></div><div><span>运行中</span><strong id="running">—</strong></div><div><span>已完成*</span><strong id="completed">—</strong></div>
+    </section>
+    <div id="observations" class="muted"></div>
+    <section><div class="section-title"><h2>工具执行</h2><span class="muted">最近 30 条</span></div><div id="activities" class="stack"></div></section>
+    <section><div class="section-title"><h2>后台任务</h2><span class="muted">最近 30 条</span></div><div id="tasks" class="stack"></div></section>
+    <footer><label><input id="show-entry" type="checkbox" checked> 在聊天页显示PLA入口</label><label>主题 <select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label><div class="muted">* 已完成任务为本地账本累计值。模型生成状态：无法确认。<span id="updated"></span></div></footer>
+  </main><script src="panel.js"></script>
+</body></html>

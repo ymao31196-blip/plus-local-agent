@@ -1,0 +1,82 @@
+{
+  "captured_date": "2026-11-26",
+  "evaluation_note": "Precision and recall are computed over relevance-labelled positive queries; negative-query false-positive rate is reported separately. P@k uses a fixed denominator k.",
+  "component": {
+    "positive_queries": 98,
+    "negative_queries": 2,
+    "at_1": {
+      "micro_recall": 0.6578947368,
+      "macro_recall": 0.693877551,
+      "precision_positive_only": 0.7653061224,
+      "hit_rate": 0.7653061224,
+      "mrr": 0.7653061224,
+      "negative_query_false_positive_rate": 0.5
+    },
+    "at_3": {
+      "micro_recall": 0.8157894737,
+      "macro_recall": 0.8265306122,
+      "precision_positive_only": 0.3163265306,
+      "hit_rate": 0.8571428571,
+      "mrr": 0.8095238095,
+      "negative_query_false_positive_rate": 0.5
+    },
+    "at_5": {
+      "micro_recall": 0.8157894737,
+      "macro_recall": 0.8265306122,
+      "precision_positive_only": 0.1897959184,
+      "hit_rate": 0.8571428571,
+      "mrr": 0.8095238095,
+      "negative_query_false_positive_rate": 0.5
+    },
+    "at_10": {
+      "micro_recall": 0.8157894737,
+      "macro_recall": 0.8265306122,
+      "precision_positive_only": 0.0948979592,
+      "hit_rate": 0.8571428571,
+      "mrr": 0.8095238095,
+      "negative_query_false_positive_rate": 0.5
+    }
+  },
+  "skill": {
+    "positive_queries": 23,
+    "negative_queries": 77,
+    "at_1": {
+      "micro_recall": 0.6153846154,
+      "macro_recall": 0.652173913,
+      "precision_positive_only": 0.6956521739,
+      "hit_rate": 0.6956521739,
+      "mrr": 0.6956521739,
+      "negative_query_false_positive_rate": 0.1558441558
+    },
+    "at_3": {
+      "micro_recall": 0.7307692308,
+      "macro_recall": 0.7391304348,
+      "precision_positive_only": 0.2753623188,
+      "hit_rate": 0.7391304348,
+      "mrr": 0.7173913043,
+      "negative_query_false_positive_rate": 0.1558441558
+    },
+    "at_5": {
+      "micro_recall": 0.7307692308,
+      "macro_recall": 0.7391304348,
+      "precision_positive_only": 0.1652173913,
+      "hit_rate": 0.7391304348,
+      "mrr": 0.7173913043,
+      "negative_query_false_positive_rate": 0.1558441558
+    },
+    "at_10": {
+      "micro_recall": 0.7307692308,
+      "macro_recall": 0.7391304348,
+      "precision_positive_only": 0.0826086957,
+      "hit_rate": 0.7391304348,
+      "mrr": 0.7173913043,
+      "negative_query_false_positive_rate": 0.1558441558
+    }
+  },
+  "observations": [
+    "For this label set, component and Skill recall do not improve from top-3 to top-5 or top-10; additional returned candidates are non-relevant under current judgments.",
+    "Top-1 positive-query precision is materially more informative than fixed-denominator precision@5 for the current discovery interface.",
+    "Six targeted Skill cases were probed through both metadata discovery and direct skill-library.find; direct find surfaced a relevant Skill where metadata returned none in five cases.",
+    "The installed runtime returned no skill_discovery.fallback pointer in those empty-metadata cases; compare installed runtime and development source before relying on source-level fallback behavior."
+  ]
+}

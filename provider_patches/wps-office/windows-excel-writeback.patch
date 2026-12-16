@@ -1,0 +1,476 @@
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -576,16 +576,24 @@
+             Output-Json @{ success = $false; error = $_.Exception.Message }
+         }
+     }
+ 
+     "setCellValue" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $sheet.Cells.Item($p.row, $p.col).Value2 = $p.value
+-        Output-Json @{ success = $true }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if ($null -eq $p.row -or [double]$p.row -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row) { throw "Row must be a positive integer" }
++            if ($null -eq $p.col -or [double]$p.col -lt 1 -or [math]::Floor([double]$p.col) -ne [double]$p.col) { throw "Column must be a positive integer" }
++            $cell = $sheet.Cells.Item($p.row, $p.col)
++            if ($null -eq $cell) { throw "Cell not found" }
++            $cell.Value2 = $p.value
++            Output-Json @{ success = $true; data = @{ value = $cell.Value2; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "getRangeData" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -605,19 +613,41 @@
+             Output-Json @{ success = $false; error = $_.Exception.Message }
+         }
+     }
+ 
+     "setRangeData" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $range = $sheet.Range($p.range)
+-        for ($r = 0; $r -lt $p.data.Count; $r++) {
+-            for ($c = 0; $c -lt $p.data[$r].Count; $c++) { $range.Cells.Item($r + 1, $c + 1).Value2 = $p.data[$r][$c] }
+-        }
+-        Output-Json @{ success = $true }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not $p.range) { throw "Range is required" }
++            if ($p.data -isnot [array] -or $p.data.Count -eq 0 -or $p.data[0] -isnot [array] -or $p.data[0].Count -eq 0) { throw "Data must be a nonempty rectangular matrix" }
++            $rowCount = $p.data.Count
++            $columnCount = $p.data[0].Count
++            foreach ($rowData in $p.data) {
++                if ($rowData -isnot [array] -or $rowData.Count -ne $columnCount) { throw "Data must be a rectangular matrix" }
++            }
++            $range = $sheet.Range($p.range)
++            if ($null -eq $range) { throw "Range not found" }
++            if ($range.Count -gt 1 -and ($range.Rows.Count -ne $rowCount -or $range.Columns.Count -ne $columnCount)) { throw "Data dimensions do not match the target range" }
++            if (($range.Row + $rowCount - 1) -gt $sheet.Rows.Count -or ($range.Column + $columnCount - 1) -gt $sheet.Columns.Count) { throw "Data exceeds worksheet bounds" }
++            $written = 0
++            try {
++                for ($r = 0; $r -lt $rowCount; $r++) {
++                    for ($c = 0; $c -lt $columnCount; $c++) {
++                        $range.Cells.Item($r + 1, $c + 1).Value2 = $p.data[$r][$c]
++                        $written++
++                    }
++                }
++            } catch {
++                throw "Range write failed after $written cells; some cells may have changed: $($_.Exception.Message)"
++            }
++            Output-Json @{ success = $true; data = @{ rowCount = $rowCount; columnCount = $columnCount; cellsWritten = $written; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "diagnoseFormula" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -825,57 +855,81 @@
+         if ($p.refresh) { try { $table.RefreshTable() | Out-Null; $ops += @{ operation = "refresh"; success = $true; message = "refreshed" } } catch {} }
+         Output-Json @{ success = $true; data = @{ pivotTableName = $table.Name; operations = $ops } }
+     }
+ 
+     "setFormula" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $range = if ($p.range) { $sheet.Range($p.range) } else { $sheet.Cells.Item($p.row, $p.col) }
+-        $range.Formula = $p.formula
+-        Output-Json @{ success = $true }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not ([string]$p.formula).StartsWith("=")) { throw "Formula must start with =" }
++            if ($p.range) {
++                $range = $sheet.Range($p.range)
++            } else {
++                if ($null -eq $p.row -or [double]$p.row -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row) { throw "Row must be a positive integer" }
++                if ($null -eq $p.col -or [double]$p.col -lt 1 -or [math]::Floor([double]$p.col) -ne [double]$p.col) { throw "Column must be a positive integer" }
++                $range = $sheet.Cells.Item($p.row, $p.col)
++            }
++            if ($null -eq $range) { throw "Range not found" }
++            $range.Formula = $p.formula
++            $data = @{ range = $p.range; cellCount = $range.Count; sheet = $sheet.Name }
++            if ($range.Count -eq 1) {
++                $data.formula = $range.Formula
++                $data.value = $range.Value2
++            } else {
++                $data.formula = $p.formula
++            }
++            Output-Json @{ success = $true; data = $data }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setCellFormat" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
+-        $range = $sheet.Range($p.range)
+-        $fmt = $p.format
+-        if ($null -eq $fmt) { $fmt = $p }
+-
+-        if ($fmt.numberFormat) { $range.NumberFormat = $fmt.numberFormat }
+-        if ($null -ne $fmt.bold) { $range.Font.Bold = [bool]$fmt.bold }
+-        if ($null -ne $fmt.italic) { $range.Font.Italic = [bool]$fmt.italic }
+-        if ($fmt.fontSize) { $range.Font.Size = $fmt.fontSize }
+-        if ($fmt.fontName) { $range.Font.Name = $fmt.fontName }
+-        if ($fmt.fontColor) {
+-            $fontColor = Convert-HexColorToRgbInt([string]$fmt.fontColor)
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not $p.range) { throw "Range is required" }
++            $range = $sheet.Range($p.range)
++            if ($null -eq $range) { throw "Range not found" }
++            $fmt = $p.format
++            if ($null -eq $fmt) { $fmt = $p }
++            $fontColor = $null
++            $bgColor = $null
++            if ($fmt.fontColor) {
++                $fontColor = Convert-HexColorToRgbInt([string]$fmt.fontColor)
++                if ($null -eq $fontColor) { throw "Invalid fontColor" }
++            }
++            if ($fmt.bgColor) {
++                $bgColor = Convert-HexColorToRgbInt([string]$fmt.bgColor)
++                if ($null -eq $bgColor) { throw "Invalid bgColor" }
++            }
++            if ($null -ne $fmt.fontSize -and [double]$fmt.fontSize -le 0) { throw "fontSize must be positive" }
++            $hAlignMap = @{ left = -4131; center = -4108; right = -4152 }
++            $vAlignMap = @{ top = -4160; center = -4108; bottom = -4107 }
++            if ($fmt.horizontalAlignment -and -not $hAlignMap.ContainsKey([string]$fmt.horizontalAlignment)) { throw "Invalid horizontalAlignment" }
++            if ($fmt.verticalAlignment -and -not $vAlignMap.ContainsKey([string]$fmt.verticalAlignment)) { throw "Invalid verticalAlignment" }
++
++            if ($fmt.numberFormat) { $range.NumberFormat = $fmt.numberFormat }
++            if ($null -ne $fmt.bold) { $range.Font.Bold = [bool]$fmt.bold }
++            if ($null -ne $fmt.italic) { $range.Font.Italic = [bool]$fmt.italic }
++            if ($null -ne $fmt.fontSize) { $range.Font.Size = $fmt.fontSize }
++            if ($fmt.fontName) { $range.Font.Name = $fmt.fontName }
+             if ($null -ne $fontColor) { $range.Font.Color = $fontColor }
+-        }
+-        if ($fmt.bgColor) {
+-            $bgColor = Convert-HexColorToRgbInt([string]$fmt.bgColor)
+             if ($null -ne $bgColor) { $range.Interior.Color = $bgColor }
+-        }
+-        if ($null -ne $fmt.underline) {
+-            $range.Font.Underline = if ([bool]$fmt.underline) { 2 } else { -4142 }
+-        }
+-        if ($null -ne $fmt.strikethrough) { $range.Font.Strikethrough = [bool]$fmt.strikethrough }
+-        if ($fmt.horizontalAlignment) {
+-            $hAlignMap = @{ left = -4131; center = -4108; right = -4152 }
+-            $hAlign = $hAlignMap[[string]$fmt.horizontalAlignment]
+-            if ($null -ne $hAlign) { $range.HorizontalAlignment = $hAlign }
+-        }
+-        if ($fmt.verticalAlignment) {
+-            $vAlignMap = @{ top = -4160; center = -4108; bottom = -4107 }
+-            $vAlign = $vAlignMap[[string]$fmt.verticalAlignment]
+-            if ($null -ne $vAlign) { $range.VerticalAlignment = $vAlign }
+-        }
+-        if ($null -ne $fmt.wrapText) { $range.WrapText = [bool]$fmt.wrapText }
+-
+-        Output-Json @{ success = $true; data = @{ range = $p.range } }
++            if ($null -ne $fmt.underline) { $range.Font.Underline = if ([bool]$fmt.underline) { 2 } else { -4142 } }
++            if ($null -ne $fmt.strikethrough) { $range.Font.Strikethrough = [bool]$fmt.strikethrough }
++            if ($fmt.horizontalAlignment) { $range.HorizontalAlignment = $hAlignMap[[string]$fmt.horizontalAlignment] }
++            if ($fmt.verticalAlignment) { $range.VerticalAlignment = $vAlignMap[[string]$fmt.verticalAlignment] }
++            if ($null -ne $fmt.wrapText) { $range.WrapText = [bool]$fmt.wrapText }
++            Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setCellStyle" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1380,17 +1434,43 @@
+         $removedCount = $originalCount - $remainingCount
+         Output-Json @{ success = $true; data = @{ originalCount = $originalCount; removedCount = $removedCount; remainingCount = $remainingCount } }
+     }
+ 
+     "createSheet" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $wb.Sheets.Add()
+-        if ($p.name) { $sheet.Name = $p.name }
+-        Output-Json @{ success = $true; data = @{ sheetName = $sheet.Name; sheetIndex = $sheet.Index } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $wb = $excel.ActiveWorkbook
++            if ($null -eq $wb) { throw "No active workbook" }
++            $name = [string]$p.name
++            if (-not $name -or $name.Length -gt 31 -or $name -match '[\/:?*\[\]]' -or $name.StartsWith("'") -or $name.EndsWith("'")) { throw "Invalid worksheet name" }
++            $count = $wb.Sheets.Count
++            for ($i = 1; $i -le $count; $i++) {
++                if ($wb.Sheets.Item($i).Name -eq $name) { throw "Worksheet name already exists" }
++            }
++            $position = $count
++            if ($null -ne $p.position) {
++                if ([double]$p.position -lt 0 -or [double]$p.position -gt $count -or [math]::Floor([double]$p.position) -ne [double]$p.position) { throw "Worksheet position must be an integer from 0 to $count" }
++                $position = [int]$p.position
++            }
++            $sheet = $null
++            try {
++                if ($count -eq 0) { $sheet = $wb.Sheets.Add() }
++                elseif ($position -eq $count) { $sheet = $wb.Sheets.Add([Type]::Missing, $wb.Sheets.Item($count)) }
++                else { $sheet = $wb.Sheets.Add($wb.Sheets.Item($position + 1)) }
++                if ($null -eq $sheet) { throw "Worksheet creation returned no sheet" }
++                $sheet.Name = $name
++                $index = [int]$sheet.Index - 1
++                if ($sheet.Name -ne $name -or $index -ne $position) { throw "Worksheet created but name or position differs from request" }
++            } catch {
++                throw "Worksheet creation failed; inspect workbook before retrying because a sheet may have been created: $($_.Exception.Message)"
++            }
++            Output-Json @{ success = $true; data = @{ name = $sheet.Name; index = $index; sheetName = $sheet.Name; sheetIndex = $sheet.Index } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "deleteSheet" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1450,17 +1530,23 @@
+             Output-Json @{ success = $false; error = $_.Exception.Message }
+         }
+     }
+ 
+     "switchSheet" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $wb.Sheets.Item($p.sheet)
+-        $sheet.Activate()
+-        Output-Json @{ success = $true; data = @{ activeSheet = $sheet.Name } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $name = if ($p.name) { [string]$p.name } else { [string]$p.sheet }
++            if (-not $name) { throw "Worksheet name is required" }
++            $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
++            [void]$sheet.Activate()
++            if ($excel.ActiveSheet.Name -ne $sheet.Name) { throw "Worksheet activation did not change the active sheet" }
++            Output-Json @{ success = $true; data = @{ activatedSheet = $sheet.Name; activeSheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "moveSheet" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1474,44 +1560,79 @@
+         }
+         Output-Json @{ success = $true; data = @{ movedSheet = $sheet.Name } }
+     }
+ 
+     "mergeCells" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $range = $sheet.Range($p.range)
+-        $across = if ($null -ne $p.across) { [bool]$p.across } else { $false }
+-        $range.Merge($across)
+-        Output-Json @{ success = $true; data = @{ range = $p.range } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not $p.range) { throw "Range is required" }
++            $range = $sheet.Range($p.range)
++            if ($null -eq $range) { throw "Range not found" }
++            $across = if ($null -ne $p.across) { [bool]$p.across } else { $false }
++            [void]$range.Merge($across)
++            Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "unmergeCells" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $range = $sheet.Range($p.range)
+-        $range.UnMerge()
+-        Output-Json @{ success = $true; data = @{ range = $p.range } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not $p.range) { throw "Range is required" }
++            $range = $sheet.Range($p.range)
++            if ($null -eq $range) { throw "Range not found" }
++            [void]$range.UnMerge()
++            Output-Json @{ success = $true; data = @{ range = $p.range; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setColumnWidth" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $col = $p.column
+-        if ($col -is [int]) { $col = Convert-ColumnNumberToLetter([int]$col) }
+-        $sheet.Range("${col}:${col}").ColumnWidth = $p.width
+-        Output-Json @{ success = $true; data = @{ column = $col; width = $p.width } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            $col = $p.column
++            if ($null -eq $col) { throw "Column is required" }
++            if ($col -isnot [string]) {
++                if ($null -eq $col -or [double]$col -lt 1 -or [math]::Floor([double]$col) -ne [double]$col) { throw "Column must be a positive integer" }
++                $col = Convert-ColumnNumberToLetter([int]$col)
++            }
++            if ($col -notmatch '^[A-Za-z]+(:[A-Za-z]+)?$') { throw "Invalid column address" }
++            if ($null -eq $p.width -or [double]$p.width -le 0) { throw "Width must be positive" }
++            $address = if ($col -match ':') { $col } else { "${col}:${col}" }
++            $range = $sheet.Range($address)
++            $range.ColumnWidth = $p.width
++            Output-Json @{ success = $true; data = @{ column = $col; width = $range.ColumnWidth; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "setRowHeight" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $sheet.Range("$($p.row):$($p.row)").RowHeight = $p.height
+-        Output-Json @{ success = $true; data = @{ row = $p.row; height = $p.height } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if ($null -eq $p.row -or [double]$p.row -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row) { throw "Row must be a positive integer" }
++            if ($null -eq $p.height -or [double]$p.height -le 0) { throw "Height must be positive" }
++            $range = $sheet.Range("$($p.row):$($p.row)")
++            $range.RowHeight = $p.height
++            Output-Json @{ success = $true; data = @{ row = $p.row; height = $range.RowHeight; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "autoFitColumn" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1551,16 +1672,22 @@
+         $range.Rows.AutoFit()
+         Output-Json @{ success = $true; data = @{ message = "列宽行高已自动调整" } }
+     }
+ 
+     "setNumberFormat" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        $range = $sheet.Range($p.range)
+-        if ($p.format) { $range.NumberFormat = $p.format }
+-        Output-Json @{ success = $true; data = @{ range = $p.range; format = $p.format } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            if (-not $p.range -or -not $p.format) { throw "Range and format are required" }
++            $range = $sheet.Range($p.range)
++            $range.NumberFormat = $p.format
++            Output-Json @{ success = $true; data = @{ range = $p.range; format = $range.NumberFormat; sheet = $sheet.Name } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "wrapText" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1736,22 +1863,39 @@
+         $sheet.Range("${startCol}:${endCol}").Group()
+         Output-Json @{ success = $true; data = @{ grouped = "${startCol}:${endCol}" } }
+     }
+ 
+     "freezePanes" {
+-        $excel = Get-WpsExcel
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
+-        if ($p.cell) {
+-            $sheet.Range($p.cell).Select()
+-        } elseif ($p.row -and $p.column) {
+-            $col = $p.column
+-            if ($col -is [int]) { $col = Convert-ColumnNumberToLetter([int]$col) }
+-            $sheet.Range("$col$($p.row)").Select()
+-        }
+-        $excel.ActiveWindow.FreezePanes = $true
+-        Output-Json @{ success = $true; data = @{ message = "窗格已冻结" } }
++        try {
++            $ErrorActionPreference = "Stop"
++            $excel = Get-WpsExcel
++            if ($null -eq $excel) { throw "WPS Excel not running" }
++            $sheet = Get-TargetExcelSheet $excel $p
++            $window = $excel.ActiveWindow
++            if ($null -eq $window) { throw "No active Excel window" }
++            $freeze = if ($null -ne $p.freeze) { [bool]$p.freeze } else { $true }
++            if ($freeze) {
++                if ($p.cell) {
++                    [void]$sheet.Range($p.cell).Select()
++                } elseif ($null -ne $p.row -or $null -ne $p.column) {
++                    $row = if ($null -ne $p.row) { $p.row } else { 1 }
++                    $column = if ($null -ne $p.column) { $p.column } else { 1 }
++                    if ($null -eq $row -or [double]$row -lt 1 -or [math]::Floor([double]$row) -ne [double]$row) { throw "Row must be a positive integer" }
++                    if ($null -eq $column -or [double]$column -lt 1 -or [math]::Floor([double]$column) -ne [double]$column) { throw "Column must be a positive integer" }
++                    $col = Convert-ColumnNumberToLetter([int]$column)
++                    $window.FreezePanes = $false
++                    [void]$sheet.Range("$col$row").Select()
++                }
++                $window.FreezePanes = $true
++            } else {
++                $window.FreezePanes = $false
++            }
++            if ([bool]$window.FreezePanes -ne $freeze) { throw "FreezePanes state did not match request" }
++            Output-Json @{ success = $true; data = @{ frozen = [bool]$window.FreezePanes } }
++        } catch {
++            Output-Json @{ success = $false; error = $_.Exception.Message }
++        }
+     }
+ 
+     "unfreezePanes" {
+         $excel = Get-WpsExcel
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }

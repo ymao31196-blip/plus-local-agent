@@ -7,6 +7,11 @@ import os
 from capabilities.capability_broker import CapabilityBroker
 from capabilities.capability_models import CapabilityDescriptor
 from capabilities.capability_registry import CapabilityRegistry
+from capabilities.reviewed_shell_capabilities import reviewed_shell_descriptors, register_reviewed_shell_handlers
+from capabilities.host_shell_session_capabilities import host_shell_session_descriptors, register_host_shell_session_handlers
+from capabilities.shell_interpreter_capabilities import shell_interpreter_descriptors, register_shell_interpreter_handlers
+from capabilities.sandbox_capabilities import sandbox_descriptors, register_sandbox_handlers
+from capabilities.native_capabilities import native_runtime_descriptors, register_native_runtime_handlers
 from provider.external_provider_runtime import ExternalProviderRuntime
 from hooks.external_observer_runtime import ExternalObserverRuntime
 from capabilities.observer_runtime_capabilities import (
@@ -37,6 +42,9 @@ from execution.execution_runner_capabilities import (
     execution_runner_descriptors,
     register_execution_runner_handlers,
 )
+from execution.toolchain_inspection import TOOLS, inspect_toolchains
+from runtime.browser_modes import REPORT_SCHEMA, report_mode
+from runtime.browser_finish import FINISH_SCHEMA, report_finish
 
 
 _OBJECT_OUTPUT = {"type": "object"}
@@ -81,6 +89,18 @@ def provider_runtime_descriptors() -> tuple[CapabilityDescriptor, ...]:
         "additionalProperties": False,
     }
     return (
+        _descriptor(
+            "runtime.browser_mode_report", "browser_mode_report", "Browser Companion Mode Report",
+            "Record a bounded plan or turn decision only when the user explicitly starts a PLA browser mode and supplies its exact turn challenge. Report progress while working and one final complete, continue, or blocked decision after verification. No execution or permission grant.",
+            REPORT_SCHEMA, risk_level="read", requires_confirmation=False,
+            tags=("browser", "plan", "goal", "loop", "progress", "mode"),
+        ),
+        _descriptor(
+            "runtime.browser_finish", "browser_finish", "Browser Companion Finish Notice",
+            "For an explicitly active PLA browser workflow, declare readiness for independent review or a blocker near the end of the current turn. Report only actual check counts and remaining obligations; do not use for ordinary progress. The notice is bound to this real MCP call and is not proof of success, a completion decision, or send permission. State detailed evidence and unresolved work in the normal reply.",
+            FINISH_SCHEMA, risk_level="read", requires_confirmation=False,
+            tags=("browser", "finish", "goal", "plan", "loop", "review", "acceptance"),
+        ),
         _descriptor(
             'runtime.capability_catalog', 'capability_catalog', 'Complete Capability Catalog',
             'Read the complete live registry with full tool schemas, policy and availability, including disabled tools. No search limit. Available through the stable capability_invoke surface even when a client has not discovered the standalone catalog wrapper.',
@@ -145,14 +165,14 @@ def provider_runtime_descriptors() -> tuple[CapabilityDescriptor, ...]:
             (
                 "In Desktop, install one reviewed component into private data only after "
                 "an exact SHA-256 plan review; skill-library additionally requires a "
-                "locally reviewed v0.5.0 source/wheel path. Installation never enables "
+                "locally reviewed v0.5.1 source/wheel path. Installation never enables "
                 "the Provider. Source-mode PLA retains its legacy setup mechanism."
             ),
             {"type": "object", "properties": {
                 "provider_id": {"type": "string", "minLength": 1},
                 "expected_sha256": {"type": ["string", "null"], "default": None},
                 "skill_package": {"type": ["string", "null"], "default": None,
-                                  "description": "Required local v0.5.0 source directory/wheel for skill-library only"}},
+                                  "description": "Required local v0.5.1 source directory/wheel for skill-library only"}},
              "required": ["provider_id"], "additionalProperties": False},
             risk_level="privileged",
             requires_confirmation=True,
@@ -255,7 +275,7 @@ def desktop_component_descriptors() -> tuple[CapabilityDescriptor, ...]:
             {"type": "object", "properties": {
                 "provider_id": {"type": "string"},
                 "skill_package": {"type": ["string", "null"], "default": None,
-                                  "description": "Local v0.5.0 Skill Library source or wheel; required only for skill-library"}},
+                                  "description": "Local v0.5.1 Skill Library source or wheel; required only for skill-library"}},
              "required": ["provider_id"], "additionalProperties": False},
             risk_level="read", requires_confirmation=False,
             tags=("desktop", "provider", "install", "preview"),
@@ -276,10 +296,21 @@ def register_provider_runtime_capabilities(
     broker: CapabilityBroker,
     runtime: ExternalProviderRuntime,
     observer_runtime: ExternalObserverRuntime | None = None,
+    *,
+    task_store_getter=None,
 ) -> None:
     descriptors = list(provider_runtime_descriptors())
+    descriptors.extend(native_runtime_descriptors(tasks=task_store_getter is not None))
+    descriptors.append(_descriptor("runtime.toolchain_inspect", "toolchain_inspect", "Inspect Development Toolchains",
+        "Find common installed Python, Node/npm, Git, Java, Go, .NET and compiler candidates without running anything. Reports exact executable paths and existing host/session program authorization; candidate discovery does not grant permission or modify PATH. Sandbox toolchain availability is confirmed only by launch.",
+        {"type": "object", "properties": {"programs": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": True, "items": {"type": "string", "enum": list(TOOLS)}}}, "additionalProperties": False},
+        risk_level="read", requires_confirmation=False, tags=("toolchain", "node", "java", "go", "compiler", "环境", "工具链")))
+    descriptors.extend(shell_interpreter_descriptors())
     if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
         descriptors.extend(desktop_component_descriptors())
+        descriptors.extend(reviewed_shell_descriptors())
+        descriptors.extend(host_shell_session_descriptors())
+        descriptors.extend(sandbox_descriptors())
     if observer_runtime is not None:
         descriptors.extend(external_observer_runtime_descriptors())
     descriptors.extend(runtime_lifecycle_descriptors())
@@ -293,6 +324,15 @@ def register_provider_runtime_capabilities(
         descriptors,
         enabled=True,
     )
+    register_native_runtime_handlers(broker, task_store_getter)
+    broker.register_internal_handler("runtime.toolchain_inspect", lambda args: inspect_toolchains(**args))
+    register_shell_interpreter_handlers(broker)
+    if os.environ.get("PLA_DESKTOP_RUNTIME") == "1":
+        register_reviewed_shell_handlers(broker)
+        register_host_shell_session_handlers(broker)
+        register_sandbox_handlers(broker)
+    broker.register_internal_handler("runtime.browser_mode_report", lambda args: report_mode(**args))
+    broker.register_internal_handler("runtime.browser_finish", lambda args: report_finish(**args))
     broker.register_internal_handler(
         'runtime.capability_catalog',
         lambda args: registry.catalog(args.get('provider_id')),

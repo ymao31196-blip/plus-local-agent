@@ -316,6 +316,9 @@ def test_activity_rpc_reports_current_owned_runtime_boundary(tmp_path, monkeypat
     monkeypatch.setattr(manager, "_spawn", fake_spawn)
     monkeypatch.setattr(manager, "_command", lambda _role: ["mock-runtime"])
     monkeypatch.setattr(manager, "_environment", lambda: {})
+    # This activity-boundary unit test uses fake children; Runner readiness
+    # is covered separately by the real Runner/lifecycle tests.
+    monkeypatch.setattr(manager, "_ensure_execution_runner", lambda _env: None)
     monkeypatch.setattr(manager, "_probe", healthy_probe)
     monkeypatch.setattr(manager, "status", lambda: {"runtime": "ready"})
     monkeypatch.setattr(manager_module, "terminate_owned_process_tree", lambda _: None)

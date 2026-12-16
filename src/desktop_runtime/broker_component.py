@@ -13,11 +13,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from threading import Lock
+from threading import Lock, Thread
+from typing import Callable
 
 from desktop_runtime.components import ComponentProject
 from desktop_runtime.custom_packages import package_spec
-from desktop_runtime.installer import ComponentInstaller, CORE_BUNDLE_IDS, core_bundle_plan
+from desktop_runtime.installer import ComponentInstaller, CORE_BUNDLE_IDS, core_bundle_plan, installation_conflict_ids
 
 
 class DesktopComponentBroker:
@@ -67,15 +68,13 @@ class DesktopComponentBroker:
             return [sys.executable, "component_install"]
         return [sys.executable, str(Path(__file__).with_name("entry.py")), "component_install"]
 
-    def install_start(self, provider_id: str, expected_sha256: str, enabled_providers: set[str],
+    def install_start(self, provider_id: str, expected_sha256: str, enabled_providers: set[str] | Callable[[], set[str]],
                       skill_package: str | None = None) -> dict:
         with self._lock:
             plan = self.install_preview(provider_id, skill_package)
             if plan["sha256"] != expected_sha256:
                 raise ValueError("Installation plan changed; preview again")
-            items = CORE_BUNDLE_IDS if provider_id == "starter-pack" else (provider_id,)
-            if any(item in enabled_providers for item in items):
-                raise ValueError("Disable the selected Provider before updating dependencies")
+            items = installation_conflict_ids(provider_id)
             if self._process is not None and self._process.poll() is None:
                 raise ValueError("A Desktop component installation is already running")
             if self._install_gate is not None:
@@ -84,25 +83,29 @@ class DesktopComponentBroker:
             from desktop_runtime.component_lock import ComponentInstallLock
             ownership = ComponentInstallLock(self.project.data)
             ownership.acquire()
-            log = self.project.data / "logs" / "broker-component-install.log"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            command = self._command() + [
-                "--data-dir", str(self.project.data),
-                "--resources", str(self.project.resources),
-                "--expected-plan-sha256", expected_sha256,
-            ]
-            command += ["--bundle"] if provider_id == "starter-pack" else ["--provider-id", provider_id]
-            if skill_package:
-                command += ["--skill-package", str(plan["skill_package"])]
-            # The runtime was started by Desktop using a sanitized environment.
-            environment = {key: val for key, val in os.environ.items()
-                           if not key.startswith(("PIP_", "UV_", "PYTHON", "VIRTUAL_ENV", "CONDA_"))}
-            environment["PYTHONUNBUFFERED"] = "1"
-            if not getattr(sys, "frozen", False):
-                # Source-mode acceptance needs this trusted repository src root.
-                # Never inherit arbitrary caller PYTHONPATH.
-                environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
             try:
+                # Check lifecycle only after ownership is acquired. All managed
+                # enable/reload paths use the same lock.
+                enabled = enabled_providers() if callable(enabled_providers) else enabled_providers
+                if items & enabled:
+                    raise ValueError("Disable the selected Provider before updating dependencies")
+                log = self.project.data / "logs" / "broker-component-install.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                command = self._command() + [
+                    "--data-dir", str(self.project.data),
+                    "--resources", str(self.project.resources),
+                    "--expected-plan-sha256", expected_sha256,
+                ]
+                command += ["--bundle"] if provider_id == "starter-pack" else ["--provider-id", provider_id]
+                if skill_package:
+                    command += ["--skill-package", str(plan["skill_package"])]
+                # The runtime was started by Desktop using a sanitized environment.
+                environment = {key: val for key, val in os.environ.items()
+                               if not key.startswith(("PIP_", "UV_", "PYTHON", "VIRTUAL_ENV", "CONDA_"))}
+                environment["PYTHONUNBUFFERED"] = "1"
+                if not getattr(sys, "frozen", False):
+                    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+                command += ["--installer-handoff", ownership.prepare_worker()]
                 with log.open("wb") as stream:
                     proc = subprocess.Popen(
                         command, cwd=self.project.data, env=environment,
@@ -117,8 +120,30 @@ class DesktopComponentBroker:
             self._job = provider_id
             self._plan = plan
             self._log = log
+            if callable(getattr(proc, 'wait', None)):
+                Thread(target=self._watch_installer, args=(proc,), daemon=True).start()
             return {"status": "started", "provider_id": provider_id, "job": "desktop:" + provider_id,
                     "pid": proc.pid, "sha256": expected_sha256, "activated": False}
+
+    def _watch_installer(self, process):
+        try:
+            process.wait()
+        except Exception:
+            return
+        with self._lock:
+            if self._process is process and process.poll() is not None and self._install_gate is not None:
+                self._install_gate.release()
+                self._install_gate = None
+
+    def lifecycle_gate(self):
+        """Release a finished local job's ownership before checking the shared gate."""
+        from desktop_runtime.component_lock import ComponentInstallLock
+        with self._lock:
+            if (self._install_gate is not None and self._process is not None
+                    and self._process.poll() is not None):
+                self._install_gate.release()
+                self._install_gate = None
+        return ComponentInstallLock(self.project.data)
 
     def install_status(self) -> dict:
         with self._lock:

@@ -8,6 +8,7 @@ and keeps the shared MCPClientManager synchronized without restarting PLA HTTP.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager, nullcontext
 import os
 from pathlib import Path
 from typing import Any
@@ -191,8 +192,9 @@ class ExternalProviderRuntime:
             return setup_provider_dependencies(self._project_root, provider_id)
         if expected_sha256 is None:
             return self._desktop_broker.install_preview(provider_id, skill_package)
-        active = self._manager.provider_status()
-        enabled = {name for name, details in active.items() if details.get("enabled")}
+        def enabled():
+            return {name for name, details in self._manager.provider_status().items()
+                    if details.get("enabled")}
         return self._desktop_broker.install_start(provider_id, expected_sha256, enabled, skill_package)
 
     def import_manifest(self, content: str, confirm: bool = False, expected_sha256: str | None = None) -> dict[str, Any]:
@@ -214,6 +216,18 @@ class ExternalProviderRuntime:
             raise ValueError('Desktop provider project does not match Runtime configuration')
         return project.configure_manifest(**arguments)
 
+    @asynccontextmanager
+    async def _lifecycle_guard(self):
+        async with self._lock:
+            gate = self._desktop_broker.lifecycle_gate() if self._desktop_broker else nullcontext()
+            with gate:
+                yield
+
+    def _source_recovery_pending(self, provider_id: str) -> bool:
+        return bool(self._desktop_broker and (
+                    self._desktop_broker.installer.pending_environment_recovery(provider_id)
+                    or self._desktop_broker.installer.pending_source_recovery(provider_id)))
+
     def _load_manifests(self) -> dict[str, ProviderManifest]:
         return load_provider_manifests(
             self._project_root,
@@ -234,7 +248,7 @@ class ExternalProviderRuntime:
         self._forced_enabled.intersection_update(manifests)
         self._forced_disabled.intersection_update(manifests)
         return {provider_id for provider_id in self._base_selected(manifests) | self._forced_enabled
-            if _can_start(manifests[provider_id])}
+            if _can_start(manifests[provider_id]) and not self._source_recovery_pending(provider_id)}
 
     def configure_initial(self) -> dict[str, dict[str, Any]]:
         manifests = self._load_manifests()
@@ -242,7 +256,7 @@ class ExternalProviderRuntime:
         configured: dict[str, dict[str, Any]] = {}
         for provider_id in sorted(selected):
             manifest = manifests[provider_id]
-            if not _can_start(manifest):
+            if not _can_start(manifest) or self._source_recovery_pending(provider_id):
                 continue
             configured[provider_id] = _register_manifest(
                 self._manager,
@@ -275,14 +289,16 @@ class ExternalProviderRuntime:
                  "configured": provider_id in self._active,
                  "lifecycle": lifecycle.get(provider_id),
                  "temporarily_enabled": provider_id in self._forced_enabled,
-                 "temporarily_disabled": provider_id in self._forced_disabled}
+                 "temporarily_disabled": provider_id in self._forced_disabled,
+                 **({"installation_version": self._desktop_broker.installer.receipt_status(provider_id)}
+                    if self._desktop_broker is not None else {})}
                 for provider_id, manifest in sorted(manifests.items())
             ],
         }
 
     async def rescan(self) -> dict[str, Any]:
         """Reload the manifest directory and apply add/change/remove differences."""
-        async with self._lock:
+        async with self._lifecycle_guard():
             # Parsing and selection happen before any mutation, so one invalid
             # manifest cannot partially reconfigure the current runtime.
             manifests = self._load_manifests()
@@ -381,7 +397,9 @@ class ExternalProviderRuntime:
 
     async def reload(self, provider_id: str) -> dict[str, Any]:
         """Reload one already-selected/configured provider from its manifest."""
-        async with self._lock:
+        async with self._lifecycle_guard():
+            if self._source_recovery_pending(provider_id):
+                raise ValueError("Interrupted provider installation; repair before reload")
             manifests = self._load_manifests()
             if provider_id not in manifests:
                 raise ValueError(
@@ -426,7 +444,9 @@ class ExternalProviderRuntime:
 
     async def enable(self, provider_id: str) -> dict[str, Any]:
         """Enable a manifest-backed provider for the current runtime session."""
-        async with self._lock:
+        async with self._lifecycle_guard():
+            if self._source_recovery_pending(provider_id):
+                raise ValueError("Interrupted provider installation; repair before enable")
             manifests = self._load_manifests()
             if provider_id not in manifests:
                 raise ValueError(

@@ -1,0 +1,1918 @@
+{
+  "captured_date": "2026-11-26",
+  "registry_revision": 16,
+  "batch": 3,
+  "groups": [
+    {
+      "component_id": "markitdown.conversion",
+      "provider_id": "markitdown",
+      "capabilities": [
+        {
+          "id": "markitdown.convert_to_markdown",
+          "title": "Convert Artifact to Markdown",
+          "description": "Convert one PLA artifact to Markdown using Microsoft's MarkItDown MCP. The uri argument must be a PLA artifact reference; arbitrary network URLs are not accepted.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "office.excel",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.wps_excel_add_comment",
+          "title": "Wps Excel Add Comment",
+          "description": "给单元格添加批注。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_auto_fill",
+          "title": "Wps Excel Auto Fill",
+          "description": "自动填充单元格区域。根据源区域的数据模式自动填充到目标区域。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_auto_filter",
+          "title": "Wps Excel Auto Filter",
+          "description": "对Excel指定范围应用自动筛选。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_auto_sum",
+          "title": "Wps Excel Auto Sum",
+          "description": "对指定范围的列或行自动求和，并将结果写入目标单元格。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_clean_data",
+          "title": "Wps Excel Clean Data",
+          "description": "数据清洗工具，支持多种清洗操作的组合。\n\n使用场景：\n- \"把A列的前后空格去掉\" -> 使用 trim 操作\n- \"把日期格式统一成年-月-日\" -> 使用 unify_date 操作\n- \"删除空行\" -> 使用 remove_empty_rows 操作\n\n支持的操作：\n- trim: 去除单元格前后空格\n- remove_duplicates: 删除重复行\n- unify_date: 统一日期格式为 yyyy-mm-dd\n- remove_empty_rows: 删除空行",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_clear_range",
+          "title": "Wps Excel Clear Range",
+          "description": "清除指定范围的内容、格式或全部。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_close_workbook",
+          "title": "Wps Excel Close Workbook",
+          "description": "关闭指定的Excel工作簿，可选是否保存。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_copy_range",
+          "title": "Wps Excel Copy Range",
+          "description": "复制Excel指定范围到目标位置。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_copy_sheet",
+          "title": "Wps Excel Copy Sheet",
+          "description": "复制当前工作簿中的指定工作表。可指定新名称和插入位置。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_create_chart",
+          "title": "Wps Excel Create Chart",
+          "description": "在Excel中创建图表。支持柱状图、折线图、饼图、散点图等多种类型。\n\n使用场景：\n- \"帮我用A1:B10的数据画个柱状图\" -> 创建 column_clustered\n- \"把这些数据做成折线图看趋势\" -> 创建 line\n- \"显示各部门占比\" -> 创建 pie 饼图\n- \"分析两个变量的相关性\" -> 创建 scatter 散点图\n\n支持的图表类型：\n- column_clustered: 簇状柱形图（默认，最常用）\n- column_stacked: 堆积柱形图\n- bar_clustered: 簇状条形图\n- line: 折线图\n- line_markers: 带标记的折线图\n- pie: 饼图\n- doughnut: 环形图\n- scatter: 散点图\n- area: 面积图\n- radar: 雷达图",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_create_pivot_table",
+          "title": "Wps Excel Create Pivot Table",
+          "description": "创建Excel透视表，用于数据汇总和分析。\n\n使用场景：\n- \"帮我按部门统计销售额\" -> 行字段=部门，值字段=销售额(SUM)\n- \"按月份和产品分析数量\" -> 行字段=月份，列字段=产品，值字段=数量(SUM)\n- \"统计各地区的订单数\" -> 行字段=地区，值字段=订单号(COUNT)\n\n注意事项：\n- sourceRange必须包含表头行\n- rowFields、columnFields、valueFields中的field必须是表头中的列名\n- 透视表会从destinationCell开始向右下方扩展",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_create_sheet",
+          "title": "Create WPS Worksheet",
+          "description": "在当前工作簿中创建新的工作表。可指定名称和插入位置。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_create_workbook",
+          "title": "Create WPS Workbook",
+          "description": "新建一个空白Excel工作簿。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_cell_comment",
+          "title": "Wps Excel Delete Cell Comment",
+          "description": "删除Excel单元格上的批注。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_column",
+          "title": "Wps Excel Delete Column",
+          "description": "删除指定列。可指定起始列号和删除列数。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_columns",
+          "title": "Delete WPS Columns",
+          "description": "删除Excel中指定位置的一列或多列。",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_row",
+          "title": "Wps Excel Delete Row",
+          "description": "删除指定行。可指定起始行号和删除行数。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_rows",
+          "title": "Delete WPS Rows",
+          "description": "删除Excel中指定位置的一行或多行。",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_delete_sheet",
+          "title": "Delete WPS Worksheet",
+          "description": "删除当前工作簿中的指定工作表。注意：此操作不可撤销。",
+          "available": true,
+          "risk_level": "destructive",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_diagnose_formula",
+          "title": "Wps Excel Diagnose Formula",
+          "description": "诊断公式错误，分析原因并提供修复建议。\n\n使用场景：\n- 用户说\"这个公式报错了\"\n- 用户说\"#REF! 是什么意思\"\n- 用户说\"帮我看看公式哪里有问题\"\n\n支持诊断的错误类型：\n- #REF! - 引用了不存在的单元格\n- #N/A - 查找函数未找到匹配值\n- #VALUE! - 参数类型错误\n- #NAME? - 函数名称错误\n- #DIV/0! - 除数为零\n- #NUM! - 数值问题\n- #NULL! - 交集为空",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_evaluate_formula",
+          "title": "Wps Excel Evaluate Formula",
+          "description": "计算并返回公式结果",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_export_chart_as_image",
+          "title": "Wps Excel Export Chart As Image",
+          "description": "将工作表中指定的图表导出为位图图片（PNG/JPG/JPEG/GIF/BMP）。\n\n调用底层 WPS Excel 原生接口 Chart.Export(FileName, FilterName)，最简单可靠，\n实现 1:1 像素级还原，避免通过 PDF + pdf2image 中转造成的版式/字体/坐标轴失真。\n\n支持的 format（FilterName）取值：\n- PNG（默认，推荐用于截图与无损展示）\n- JPG / JPEG（自动按 JPG 滤镜处理，体积更小）\n- GIF（限 256 色，适合简单图形）\n- BMP（无压缩位图，文件最大）\n\n使用场景：\n- \"把 Sheet1 上的 Chart 1 导出成 PNG\"\n- \"导出销售分析柱状图给我\"\n- \"把图表保存为高清图片用于报告\"\n\n注意：\n- outputPath 必须是绝对路径\n- chartName 通常为 \"Chart 1\"、\"图表 1\" 等，可通过 wps_excel_create_chart 返回值或界面查看\n- macOS 上建议输出到 ~/Downloads 等用户可写目录，避免沙箱权限拒绝",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_export_range_as_image",
+          "title": "Wps Excel Export Range As Image",
+          "description": "将工作表中指定区域导出为位图图片（PNG/JPG/JPEG/GIF/BMP）。\n\n实现原理（经典临时图表法）：\n1. Range.CopyPicture 把区域复制为位图到剪贴板\n2. 临时插入一个等尺寸 ChartObject\n3. Chart.Paste 把剪贴板位图贴入图表\n4. Chart.Export 导出图表为图片\n5. 删除临时图表\n\n效果：1:1 还原单元格内容、字体、边框、合并单元格、单元格背景色等所有视觉元素，\n避免通过 PDF + pdf2image 中转造成的版式失真。\n\n支持的 format 取值：\n- PNG（默认）/ JPG / JPEG / GIF / BMP（JPEG 在底层归一化为 JPG）\n\n使用场景：\n- \"把 A1:F20 表格导出成 PNG\"\n- \"导出当前月份的销售统计表为图片用于报告\"\n- \"把这块数据区域保存为图片粘贴到 PPT\"\n\n注意：\n- outputPath 必须是绝对路径\n- 此方法依赖剪贴板，并发或 headless 模式下可能失败，handler 内部已包含临时图表清理与异常回滚\n- range 必须为合法 A1 范围格式（如 \"A1:F20\"），不支持命名范围",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_fill_series",
+          "title": "Wps Excel Fill Series",
+          "description": "自动填充序列数据。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_find_replace",
+          "title": "Wps Excel Find Replace",
+          "description": "在Excel中查找并替换内容。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_freeze_panes",
+          "title": "Freeze WPS Panes",
+          "description": "冻结/取消冻结窗格。可指定冻结的行和列位置。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_generate_formula",
+          "title": "Wps Excel Generate Formula",
+          "description": "根据自然语言描述生成Excel公式。这是解决用户\"公式不会写\"痛点的核心工具。\n\n使用场景：\n- 用户说\"帮我写个公式查价格\" -> 生成 VLOOKUP/XLOOKUP\n- 用户说\"如果大于100就显示达标\" -> 生成 IF 公式\n- 用户说\"统计每个部门的人数\" -> 生成 COUNTIF\n- 用户说\"求这列的平均值\" -> 生成 AVERAGE\n\n调用此工具会返回当前工作表的上下文信息，包括表头、选中区域等，便于生成准确的公式。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_cell_comments",
+          "title": "Wps Excel Get Cell Comments",
+          "description": "获取Excel指定范围内的所有批注。不指定范围则获取当前工作表所有批注。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_cell_info",
+          "title": "Inspect WPS Cell",
+          "description": "获取单元格的详细信息（值、公式、格式等）。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_cell_value",
+          "title": "Read WPS Cell Value",
+          "description": "获取Excel指定单元格的值。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_formula",
+          "title": "Read WPS Cell Formula",
+          "description": "获取Excel指定单元格的公式。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_open_workbooks",
+          "title": "List Open WPS Workbooks",
+          "description": "获取当前所有已打开的Excel工作簿列表。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_selection",
+          "title": "Read WPS Spreadsheet Selection",
+          "description": "获取当前Excel中选中区域的信息，包括范围地址、行列数等。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_get_sheet_list",
+          "title": "List WPS Workbook Sheets",
+          "description": "获取当前工作簿的所有工作表列表，包含名称、索引和是否为活动工作表。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_group_rows",
+          "title": "Wps Excel Group Rows",
+          "description": "对Excel中指定范围的行进行分组，便于折叠/展开管理。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_hide_column",
+          "title": "Wps Excel Hide Column",
+          "description": "隐藏或显示指定列。可指定起始列号、列数和隐藏/显示状态。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_hide_row",
+          "title": "Wps Excel Hide Row",
+          "description": "隐藏或显示Excel指定行。可一次操作连续多行。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_hide_rows",
+          "title": "Wps Excel Hide Rows",
+          "description": "隐藏Excel中指定范围的行。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_insert_column",
+          "title": "Wps Excel Insert Column",
+          "description": "在指定位置插入列。可指定起始列号和插入列数。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_insert_columns",
+          "title": "Wps Excel Insert Columns",
+          "description": "在Excel中指定位置插入一列或多列。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_insert_excel_image",
+          "title": "Wps Excel Insert Excel Image",
+          "description": "在Excel中插入图片到指定位置。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_insert_row",
+          "title": "Wps Excel Insert Row",
+          "description": "在Excel中插入行。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_insert_rows",
+          "title": "Wps Excel Insert Rows",
+          "description": "在Excel中指定位置插入一行或多行。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_lock_cells",
+          "title": "Wps Excel Lock Cells",
+          "description": "锁定或解锁Excel指定范围的单元格（需配合工作表保护使用）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_merge_cells",
+          "title": "Merge WPS Cells",
+          "description": "合并Excel指定范围的单元格。合并后保留左上角单元格的值。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_move_sheet",
+          "title": "Wps Excel Move Sheet",
+          "description": "移动指定工作表到新的位置。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_open_workbook",
+          "title": "Open WPS Workbook",
+          "description": "打开指定路径的Excel工作簿文件。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_paste_range",
+          "title": "Wps Excel Paste Range",
+          "description": "粘贴已复制的内容到指定位置。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_protect_sheet",
+          "title": "Wps Excel Protect Sheet",
+          "description": "保护或取消保护工作表。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_protect_workbook",
+          "title": "Wps Excel Protect Workbook",
+          "description": "保护或取消保护工作簿，防止结构被修改（如添加/删除工作表）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_read_range",
+          "title": "Read WPS Spreadsheet Range",
+          "description": "读取Excel指定范围的单元格数据，返回二维数组格式的数据。",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_remove_duplicates",
+          "title": "Wps Excel Remove Duplicates",
+          "description": "删除指定范围内的重复行。可以指定根据哪些列判断重复。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_rename_sheet",
+          "title": "Wps Excel Rename Sheet",
+          "description": "重命名当前工作簿中的指定工作表。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_array_formula",
+          "title": "Wps Excel Set Array Formula",
+          "description": "为Excel指定范围设置数组公式（CSE数组公式）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_border",
+          "title": "Wps Excel Set Border",
+          "description": "设置Excel单元格边框样式，支持不同粗细、位置和颜色。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_cell_format",
+          "title": "Format WPS Spreadsheet Cells",
+          "description": "设置Excel单元格格式，包括字体、颜色、背景色、粗体、斜体、字号等。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_cell_style",
+          "title": "Wps Excel Set Cell Style",
+          "description": "应用预定义样式到Excel单元格，如标题、强调、输入、输出等内置样式。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_cell_value",
+          "title": "Set WPS Cell Value",
+          "description": "设置Excel指定单元格的值。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_column_width",
+          "title": "Set WPS Column Width",
+          "description": "设置Excel指定列的列宽。支持单列或连续多列。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_conditional_format",
+          "title": "Wps Excel Set Conditional Format",
+          "description": "设置条件格式。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_data_validation",
+          "title": "Wps Excel Set Data Validation",
+          "description": "设置Excel单元格的数据验证规则，如下拉列表、数值范围、日期范围等。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_formula",
+          "title": "Set WPS Cell Formula",
+          "description": "在指定单元格设置Excel公式。公式必须以=开头，支持所有Excel内置函数。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_hyperlink",
+          "title": "Wps Excel Set Hyperlink",
+          "description": "为Excel单元格设置超链接。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_named_range",
+          "title": "Wps Excel Set Named Range",
+          "description": "设置命名范围。为指定单元格区域创建或更新命名范围。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_number_format",
+          "title": "Set WPS Number Format",
+          "description": "设置Excel单元格的数字格式。\n\n常用格式代码：\n- #,##0.00 - 千分位+2位小数\n- 0.00% - 百分比\n- yyyy-mm-dd - 日期\n- ¥#,##0.00 - 人民币\n- $#,##0.00 - 美元\n- 0.00E+00 - 科学计数法\n- @ - 文本格式",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_print_area",
+          "title": "Wps Excel Set Print Area",
+          "description": "设置打印区域",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_row_height",
+          "title": "Set WPS Row Height",
+          "description": "设置Excel指定行的行高。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_set_zoom",
+          "title": "Wps Excel Set Zoom",
+          "description": "设置当前工作表的缩放比例（10-400%）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_show_columns",
+          "title": "Wps Excel Show Columns",
+          "description": "显示Excel中已隐藏的列。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_show_rows",
+          "title": "Wps Excel Show Rows",
+          "description": "显示Excel中已隐藏的行。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_sort_range",
+          "title": "Wps Excel Sort Range",
+          "description": "对Excel选定区域按指定列排序。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_subtotal",
+          "title": "Wps Excel Subtotal",
+          "description": "创建分类汇总。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_switch_sheet",
+          "title": "Switch WPS Worksheet",
+          "description": "切换到指定的工作表，使其成为活动工作表。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_switch_workbook",
+          "title": "Switch WPS Workbook",
+          "description": "切换到指定名称的Excel工作簿。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_text_to_columns",
+          "title": "Wps Excel Text To Columns",
+          "description": "将文本按分隔符拆分到多列。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_transpose",
+          "title": "Wps Excel Transpose",
+          "description": "转置数据（行列互换）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_unmerge_cells",
+          "title": "Unmerge WPS Cells",
+          "description": "拆分Excel中已合并的单元格，恢复为独立的单元格。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_unprotect_sheet",
+          "title": "Wps Excel Unprotect Sheet",
+          "description": "取消保护当前工作表。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_update_chart",
+          "title": "Wps Excel Update Chart",
+          "description": "更新Excel图表的属性，包括标题、颜色、图例、数据标签等。\n\n使用场景：\n- \"把图表标题改成销售报表\" -> 更新 title\n- \"隐藏图例\" -> 设置 show_legend: false\n- \"显示数据标签\" -> 设置 show_data_labels: true\n- \"改变图表类型为折线图\" -> 设置 chart_type: line\n\n注意：需要先通过 wps_excel_create_chart 创建图表，或者指定已存在图表的名称/索引",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_update_pivot_table",
+          "title": "Wps Excel Update Pivot Table",
+          "description": "更新已有透视表的配置，包括添加/移除字段、修改聚合方式等。\n\n使用场景：\n- \"给透视表加个筛选器\" -> 使用addFilterFields\n- \"把销售额改成求平均\" -> 使用updateValueFields\n- \"去掉月份这个列字段\" -> 使用removeColumnFields\n- \"刷新透视表数据\" -> 使用refresh=true\n\n支持的操作：\n- 添加/移除行字段\n- 添加/移除列字段\n- 添加/移除/更新值字段\n- 添加/移除筛选字段\n- 刷新数据",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_write_range",
+          "title": "Write WPS Spreadsheet Range",
+          "description": "向Excel指定范围写入数据。数据格式为二维数组，从指定单元格开始向右下方填充。",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_excel_zoom",
+          "title": "Wps Excel Zoom",
+          "description": "设置工作表缩放比例",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_get_active_workbook",
+          "title": "Read Active WPS Workbook",
+          "description": "获取当前打开的WPS表格工作簿信息",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_get_cell_value",
+          "title": "Wps Get Cell Value",
+          "description": "读取指定单元格的值",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_set_cell_value",
+          "title": "Wps Set Cell Value",
+          "description": "设置指定单元格的值",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "office.pdf-assets",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.pdf_extract_images",
+          "title": "Extract PDF Images",
+          "description": "Extract embedded raster images from selected PDF pages with PyMuPDF.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.pdf_render_region",
+          "title": "Render PDF Region",
+          "description": "Render a full PDF page or selected clip rectangle to PNG with PyMuPDF, including vector charts that are not embedded raster images.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "office.ppt",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.powerpoint_inspect",
+          "title": "Inspect PowerPoint Rendering Geometry",
+          "description": "Open a PPTX with local Microsoft PowerPoint COM and inspect actual shape/text geometry, including likely text overflow.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.powerpoint_render_pdf",
+          "title": "Render PowerPoint to PDF",
+          "description": "Render a PPTX to PDF with the locally installed Microsoft PowerPoint engine for full-deck QA.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.powerpoint_render_slide",
+          "title": "Render PowerPoint Slide",
+          "description": "Render one PPTX slide to PNG with the locally installed Microsoft PowerPoint engine for visual QA.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.pptx_inspect",
+          "title": "Inspect PPTX Package",
+          "description": "Inspect PPTX slides, shape counts, text previews, masters, layouts and media through ZIP/OpenXML without changing the file.",
+          "available": true,
+          "risk_level": "read",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.pptx_merge_overlay",
+          "title": "Merge Editable Overlay into PPTX",
+          "description": "Merge editable shapes, connectors and media from an overlay PPTX into a target slide using zipfile+lxml while preserving the original deck package, masters and unrelated slides.",
+          "available": true,
+          "risk_level": "write_local",
+          "requires_confirmation": false,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_get_active_presentation",
+          "title": "Wps Get Active Presentation",
+          "description": "获取当前打开的WPS演示文稿信息",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_animation",
+          "title": "Wps Ppt Add Animation",
+          "description": "为幻灯片中的形状添加动画效果。\n\n使用场景：\n- \"给第1页第2个形状加个淡入动画\"\n- \"为标题添加飞入效果\"\n- \"添加动画让元素依次出现\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_animation_preset",
+          "title": "Wps Ppt Add Animation Preset",
+          "description": "为形状添加预设入场动画效果。\n\n支持的预设：\n- fadeIn: 淡入\n- flyIn: 飞入\n- wipe: 擦除\n- zoom: 缩放\n- bounce: 弹跳\n- spin: 旋转\n\n使用场景：\n- \"给标题加个淡入效果\"\n- \"让这个形状飞入\"\n- \"添加弹跳入场动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_emphasis_animation",
+          "title": "Wps Ppt Add Emphasis Animation",
+          "description": "为形状添加强调动画效果，用于在演示时突出显示元素。\n\n支持的效果：\n- pulse: 脉冲\n- spin: 陀螺旋\n- grow: 放大/缩小\n- teeter: 跷跷板\n- colorPulse: 颜色脉冲\n\n使用场景：\n- \"让这个元素闪烁突出\"\n- \"添加脉冲强调效果\"\n- \"让图片旋转强调\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_master_element",
+          "title": "Wps Ppt Add Master Element",
+          "description": "向母版中添加新元素。\n\n支持添加文本框、形状、图片、Logo等母版级元素。\n\n使用场景：\n- \"在母版上添加公司Logo\"\n- \"给母版加个页脚\"\n- \"在母版添加水印\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_page_indicator",
+          "title": "Wps Ppt Add Page Indicator",
+          "description": "为演示文稿添加页码指示器。\n\n支持的位置：\n- bottom-right: 右下角（默认）\n- bottom-center: 底部居中\n- bottom-left: 左下角\n\n使用场景：\n- \"给PPT加上页码\"\n- \"在右下角添加页码指示\"\n- \"添加页面进度指示器\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_ppt_hyperlink",
+          "title": "Wps Ppt Add Ppt Hyperlink",
+          "description": "为幻灯片中的形状添加超链接。\n\n支持网页链接、邮件链接、幻灯片内部跳转等。\n\n使用场景：\n- \"给按钮添加链接\"\n- \"设置点击跳转到网页\"\n- \"添加邮件链接\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_slide",
+          "title": "Wps Ppt Add Slide",
+          "description": "添加新幻灯片到演示文稿。\n\n支持的布局类型：\n- title: 标题页\n- title_content: 标题+内容（最常用）\n- blank: 空白页\n- two_column: 两栏内容\n- comparison: 对比布局\n\n使用场景：\n- \"新建一页PPT\"\n- \"添加一个标题页\"\n- \"在第3页后面插入一页\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_speaker_notes",
+          "title": "Wps Ppt Add Speaker Notes",
+          "description": "添加或追加演讲者备注到指定幻灯片。\n\n使用场景：\n- \"给第1页添加演讲者备注\"\n- \"在备注中写上提示词\"\n- \"追加演讲提示到第3页\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_apply_transition_to_all",
+          "title": "Wps Ppt Apply Transition To All",
+          "description": "为所有幻灯片应用统一的切换效果。\n\n使用场景：\n- \"给所有页面加上淡出切换\"\n- \"统一设置切换效果\"\n- \"所有幻灯片用推入切换\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_close_presentation",
+          "title": "Wps Ppt Close Presentation",
+          "description": "关闭演示文稿。可指定文稿名称，不指定则关闭当前活动文稿。\n\n使用场景：\n- \"关闭这个PPT\"\n- \"关闭演示文稿不保存\"\n- \"关闭指定的PPT\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_copy_slide",
+          "title": "Wps Ppt Copy Slide",
+          "description": "复制幻灯片到指定位置。\n\n使用场景：\n- \"复制第2页幻灯片\"\n- \"把这页复制到第5页后面\"\n- \"克隆当前幻灯片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_presentation",
+          "title": "Wps Ppt Create Presentation",
+          "description": "新建空白演示文稿。\n\n使用场景：\n- \"新建一个PPT\"\n- \"创建一个演示文稿\"\n- \"打开一个新的PPT\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_delete_slide",
+          "title": "Wps Ppt Delete Slide",
+          "description": "删除指定的幻灯片。\n\n使用场景：\n- \"删除第3页幻灯片\"\n- \"把最后一页删掉\"\n- \"移除多余的页面\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_duplicate_slide",
+          "title": "Wps Ppt Duplicate Slide",
+          "description": "复制指定的幻灯片，在其后插入副本。\n\n使用场景：\n- \"复制第2页幻灯片\"\n- \"把这页再复制一份\"\n- \"克隆当前幻灯片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_export_slide_as_image",
+          "title": "Wps Ppt Export Slide As Image",
+          "description": "将指定幻灯片导出为位图图片（PNG/JPG/JPEG/GIF/BMP）。\n\n调用底层 WPS PowerPoint 原生接口 Slide.Export(FileName, FilterName, ScaleWidth, ScaleHeight)，\n实现 1:1 像素级还原，避免通过 PDF 中转再转图片造成的版式/字体/形状失真问题。\n\n支持的 format（FilterName）取值：\n- PNG（默认，推荐用于截图与无损展示）\n- JPG / JPEG（自动按 JPG 滤镜处理，体积更小）\n- GIF（限 256 色，适合简单图形）\n- BMP（无压缩位图，文件最大）\n\n使用场景：\n- \"把第3页 PPT 导出成 PNG 给我\"\n- \"导出整个演示文稿每一页为 1920x1080 的 JPG\"\n- \"把封面页保存为高清图片用于网页\"\n\n注意：\n- outputPath 必须是绝对路径\n- macOS 上建议输出到 ~/Downloads 或用户可写目录，避免沙箱权限拒绝\n- 不指定 width/height 时使用 1280x720（16:9 默认尺寸）",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_animations",
+          "title": "Wps Ppt Get Animations",
+          "description": "获取幻灯片上所有动画效果的列表。\n\n使用场景：\n- \"查看第1页有哪些动画\"\n- \"列出这页的所有动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_open_presentations",
+          "title": "Wps Ppt Get Open Presentations",
+          "description": "获取当前所有已打开的演示文稿列表。\n\n使用场景：\n- \"有哪些PPT打开着\"\n- \"列出所有演示文稿\"\n- \"查看打开的PPT\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_slide_count",
+          "title": "Wps Ppt Get Slide Count",
+          "description": "获取演示文稿中的幻灯片总数。\n\n使用场景：\n- \"一共有多少页幻灯片\"\n- \"PPT有几页\"\n- \"查看幻灯片数量\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_slide_info",
+          "title": "Wps Ppt Get Slide Info",
+          "description": "获取指定幻灯片的详细信息，包括布局、元素列表等。\n\n使用场景：\n- \"查看第3页的信息\"\n- \"这页有什么内容\"\n- \"获取幻灯片详情\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_slide_master",
+          "title": "Wps Ppt Get Slide Master",
+          "description": "获取当前演示文稿的母版信息。\n\n返回母版的布局、背景、元素等详细信息。\n\n使用场景：\n- \"查看母版信息\"\n- \"获取母版布局\"\n- \"看看母版有什么元素\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_slide_notes",
+          "title": "Wps Ppt Get Slide Notes",
+          "description": "获取指定幻灯片的备注内容。\n\n使用场景：\n- \"查看第3页的备注\"\n- \"读取演讲备注\"\n- \"这页有什么备注\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_slide_title",
+          "title": "Wps Ppt Get Slide Title",
+          "description": "获取指定幻灯片的标题。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_slides_from_file",
+          "title": "Wps Ppt Insert Slides From File",
+          "description": "从另一个 PPT 文件把整页幻灯片插入到【当前活动演示文稿】，并保留来源幻灯片的原始格式（字体/配色/版式/图片）。用于把多个 PPT 整合成一个。\n\n使用场景：\n- \"把可行性报告.pptx 的第3到5页插到当前PPT第10页后面\"\n- \"整合多个PPT：把另一个演示文稿的所有幻灯片合并进来\"\n- \"从某个PPT复制整页过来，保持原样式\"\n\n说明：\n- 先用 wps_ppt_switch_presentation 切换到【目标/接收页】演示文稿，再调用本工具\n- afterIndex 表示插入到第几页之后（0=插到最前，不填=追加到末尾）\n- slideStart/slideEnd 指定只导入来源文件的某段页码范围，不填则导入全部\n- 底层调用 WPS COM Slides.InsertFromFile，原样保留来源格式，避免AI重排导致的版式失真",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_move_slide",
+          "title": "Wps Ppt Move Slide",
+          "description": "移动幻灯片到指定位置。\n\n使用场景：\n- \"把第5页移到第2页\"\n- \"把最后一页移到开头\"\n- \"调整幻灯片顺序\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_open_presentation",
+          "title": "Wps Ppt Open Presentation",
+          "description": "打开指定路径的演示文稿文件。\n\n支持的文件格式：\n- .pptx: PowerPoint 演示文稿\n- .ppt: 旧版 PowerPoint 格式\n- .dps: WPS 演示格式\n\n使用场景：\n- \"打开桌面上的演示文稿\"\n- \"打开这个PPT文件\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_remove_animation",
+          "title": "Wps Ppt Remove Animation",
+          "description": "移除幻灯片中指定的动画效果。\n\n使用场景：\n- \"删除第1页的第2个动画\"\n- \"移除这个动画效果\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_remove_ppt_hyperlink",
+          "title": "Wps Ppt Remove Ppt Hyperlink",
+          "description": "移除幻灯片中形状的超链接。\n\n使用场景：\n- \"删除按钮的链接\"\n- \"移除超链接\"\n- \"取消链接\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_remove_slide_transition",
+          "title": "Wps Ppt Remove Slide Transition",
+          "description": "移除幻灯片的切换效果。\n\n使用场景：\n- \"取消第1页的切换效果\"\n- \"移除页面切换动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_active_target",
+          "title": "Wps Ppt Set Active Target",
+          "description": "锁定后续所有 PPT 操作的【目标演示文稿】（按文件名）。锁定后，本服务器会给所有演示类调用自动注入该文稿名，底层精确定位，**彻底避免同时打开多个 PPT 时\"活动文稿漂移\"导致改错文件**。\n\n使用场景：\n- 批量改某个 PPT 前先锁定：\"把目标锁定为 关节模组申报PPT-生成版.pptx\"\n- 传 clear=true 或留空 name 取消锁定，恢复使用当前活动文稿\n\n强烈建议：在对一个特定 PPT 做成批增改前，先调用本工具锁定它。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_animation",
+          "title": "Wps Ppt Set Animation",
+          "description": "设置幻灯片中指定元素的动画效果。\n\n支持的动画类型：\n- fadeIn: 淡入\n- flyIn: 飞入\n- wipeIn: 擦除\n- zoomIn: 缩放进入\n- bounceIn: 弹跳进入\n- spinIn: 旋转进入\n- fadeOut: 淡出\n- flyOut: 飞出\n\n使用场景：\n- \"给第1页的第2个元素添加淡入动画\"\n- \"设置飞入效果\"\n- \"给形状加个弹跳动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_animation_order",
+          "title": "Wps Ppt Set Animation Order",
+          "description": "调整动画在时间线上的播放顺序。\n\n使用场景：\n- \"把第3个动画移到第1个播放\"\n- \"调整动画顺序\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_master_background",
+          "title": "Wps Ppt Set Master Background",
+          "description": "设置母版背景样式。\n\n支持纯色、渐变、图片等背景类型。\n\n使用场景：\n- \"修改母版背景为蓝色\"\n- \"设置母版背景渐变\"\n- \"给母版换个背景图片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_ppt_date_time",
+          "title": "Wps Ppt Set Ppt Date Time",
+          "description": "设置演示文稿日期时间显示。\n\n支持的日期格式（format）：\n- \"YYYY-MM-DD\": 如 2026-03-21\n- \"YYYY/MM/DD\": 如 2026/03/21\n- \"MM/DD/YYYY\": 如 03/21/2026\n- \"DD/MM/YYYY\": 如 21/03/2026\n\n使用场景：\n- \"显示日期时间\"\n- \"设置自动更新日期\"\n- \"隐藏日期\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_ppt_footer",
+          "title": "Wps Ppt Set Ppt Footer",
+          "description": "设置演示文稿页脚文本。\n\n使用场景：\n- \"添加页脚'公司名称'\"\n- \"设置页脚为'机密文件'\"\n- \"隐藏页脚\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_notes",
+          "title": "Wps Ppt Set Slide Notes",
+          "description": "设置幻灯片的备注内容，用于演讲提示。\n\n使用场景：\n- \"给第1页添加备注\"\n- \"写一些演讲提示\"\n- \"修改备注内容\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_number",
+          "title": "Wps Ppt Set Slide Number",
+          "description": "设置幻灯片页码的显示状态和起始编号。\n\n使用场景：\n- \"显示页码\"\n- \"隐藏幻灯片编号\"\n- \"页码从第2页开始编号\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_size",
+          "title": "Wps Ppt Set Slide Size",
+          "description": "设置演示文稿的幻灯片尺寸。\n\n常用尺寸：\n- 标准(4:3): 宽960, 高720\n- 宽屏(16:9): 宽960, 高540\n- 宽屏(16:10): 宽960, 高600\n- A4横版: 宽1123, 高794\n- A4竖版: 宽794, 高1123\n\n使用场景：\n- \"把PPT改成16:9宽屏\"\n- \"设置幻灯片为A4尺寸\"\n- \"修改幻灯片大小\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_transition",
+          "title": "Wps Ppt Set Slide Transition",
+          "description": "设置幻灯片的页面切换效果。\n\n常用切换效果：\n- fade: 淡出\n- push: 推入\n- wipe: 擦除\n- split: 分割\n- reveal: 显露\n- cover: 覆盖\n- curtains: 帷幕\n- blinds: 百叶窗\n\n使用场景：\n- \"给第1页加个淡出切换\"\n- \"设置页面切换为推入效果\"\n- \"添加切换动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_transition",
+          "title": "Wps Ppt Set Transition",
+          "description": "设置幻灯片切换效果。\n\n支持的切换类型：\n- fade: 淡出\n- push: 推入\n- wipe: 擦除\n- split: 拆分\n- reveal: 揭开\n- cover: 覆盖\n- dissolve: 溶解\n- curtains: 帷幕\n\n使用场景：\n- \"给第2页设置淡出切换效果\"\n- \"设置幻灯片切换为推入\"\n- \"修改页面切换动画\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_start_slide_show",
+          "title": "Wps Ppt Start Slide Show",
+          "description": "开始幻灯片放映。\n\n可以从指定页面开始放映，默认从第1页开始。\n\n使用场景：\n- \"放映幻灯片\"\n- \"从第3页开始演示\"\n- \"开始PPT放映\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_switch_presentation",
+          "title": "Wps Ppt Switch Presentation",
+          "description": "切换到指定名称的演示文稿。\n\n使用场景：\n- \"切换到另一个PPT\"\n- \"打开那个叫xxx的演示文稿\"\n- \"切换演示文稿\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_switch_slide",
+          "title": "Wps Ppt Switch Slide",
+          "description": "切换到指定的幻灯片页面。\n\n使用场景：\n- \"切换到第5页\"\n- \"跳到最后一页\"\n- \"显示第1页\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    },
+    {
+      "component_id": "office.ppt-content",
+      "provider_id": "office",
+      "capabilities": [
+        {
+          "id": "office.wps_ppt_add_chart",
+          "title": "Wps Ppt Add Chart",
+          "description": "在幻灯片中插入图表。\n\n支持的图表类型：\n- bar: 柱形图\n- line: 折线图\n- pie: 饼图\n- scatter: 散点图\n- area: 面积图\n- doughnut: 圆环图\n\n使用场景：\n- \"在第1页插入一个柱形图\"\n- \"添加饼图展示数据\"\n- \"插入折线图显示趋势\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_shape",
+          "title": "Wps Ppt Add Shape",
+          "description": "在幻灯片中添加形状。\n\n支持的形状类型：\n- rectangle: 矩形\n- oval: 椭圆\n- triangle: 三角形\n- diamond: 菱形\n- pentagon: 五边形\n- hexagon: 六边形\n- arrow: 箭头\n- star: 星形\n- heart: 心形\n- cloud: 云形\n\n使用场景：\n- \"在第1页添加一个矩形\"\n- \"插入一个蓝色的圆形\"\n- \"添加一个带文字的箭头\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_textbox",
+          "title": "Wps Ppt Add Textbox",
+          "description": "在幻灯片中添加文本框。\n\n使用场景：\n- \"在第1页添加一个文本框\"\n- \"插入一个写着标题的文本框\"\n- \"添加文本框并设置字号\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_add_title_decoration",
+          "title": "Wps Ppt Add Title Decoration",
+          "description": "为幻灯片标题添加装饰性元素。\n\n支持的装饰样式：\n- underline: 标题下划线装饰\n- block: 色块背景装饰\n- sidebar: 侧边竖条装饰\n- bracket: 括号框装饰\n- gradient_bar: 渐变条装饰\n\n使用场景：\n- \"给标题加个装饰线\"\n- \"美化标题样式\"\n- \"添加侧边装饰条\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_align_objects",
+          "title": "Wps Ppt Align Objects",
+          "description": "对齐幻灯片中的对象。\n\n支持的对齐方式：\n- left: 左对齐\n- center: 水平居中\n- right: 右对齐\n- top: 顶部对齐\n- middle: 垂直居中\n- bottom: 底部对齐\n- distribute_h: 水平等距分布\n- distribute_v: 垂直等距分布\n\n使用场景：\n- \"把这些元素居中对齐\"\n- \"让所有对象左对齐\"\n- \"等距分布这些形状\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_align_shapes",
+          "title": "Wps Ppt Align Shapes",
+          "description": "对齐幻灯片中的多个形状。\n\n支持的对齐方式：\n- left: 左对齐\n- center: 水平居中\n- right: 右对齐\n- top: 顶部对齐\n- middle: 垂直居中\n- bottom: 底部对齐\n\n使用场景：\n- \"把这几个形状左对齐\"\n- \"让第1、3、5个形状垂直居中\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_apply_color_scheme",
+          "title": "Wps Ppt Apply Color Scheme",
+          "description": "为幻灯片应用统一配色方案。\n\n支持的配色方案：\n- ocean: 海洋蓝（#0078D4主色）\n- forest: 森林绿（#107C10主色）\n- sunset: 日落橙（#FF8C00主色）\n- lavender: 薰衣草紫（#7B68EE主色）\n- corporate: 企业蓝灰（#2B579A主色）\n- warm: 暖色调（#E74C3C主色）\n- cool: 冷色调（#3498DB主色）\n- monochrome: 单色黑白灰\n\n使用场景：\n- \"给PPT换个海洋蓝配色\"\n- \"用企业风格的配色方案\"\n- \"统一所有页面的颜色\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_auto_beautify_slide",
+          "title": "Wps Ppt Auto Beautify Slide",
+          "description": "自动美化指定的单页幻灯片。\n\n智能分析幻灯片内容并自动执行以下优化：\n- 统一字体风格\n- 优化元素间距和对齐\n- 调整文本大小和行距\n- 应用协调的配色\n- 调整形状和图片布局\n\n使用场景：\n- \"自动美化第3页\"\n- \"优化这页PPT的排版\"\n- \"一键美化当前幻灯片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_auto_layout",
+          "title": "Wps Ppt Auto Layout",
+          "description": "自动调整幻灯片中所有元素的布局。\n\n智能分析元素位置和大小，自动优化排版。\n\n使用场景：\n- \"自动排版这一页\"\n- \"整理一下布局\"\n- \"让元素自动对齐排列\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_beautify",
+          "title": "Wps Ppt Beautify",
+          "description": "一键美化幻灯片，优化排版、配色、字体和间距。\n\n支持的配色方案：\n- business: 商务风（深蓝+灰色）\n- tech: 科技风（蓝色+绿色）\n- creative: 创意风（珊瑚红+金色）\n- minimal: 简约风（黑白灰）\n\n美化包含的操作：\n- 统一字体\n- 应用配色方案\n- 对齐元素\n- 优化间距\n\n使用场景：\n- \"美化这页PPT\"\n- \"用商务风格优化一下\"\n- \"把PPT弄好看点\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_beautify_all_slides",
+          "title": "Wps Ppt Beautify All Slides",
+          "description": "批量美化演示文稿中的所有幻灯片。\n\n支持的风格：\n- business: 商务风（稳重、专业）\n- tech: 科技风（现代、简约）\n- creative: 创意风（活泼、多彩）\n- minimal: 极简风（留白、克制）\n- academic: 学术风（严谨、规范）\n\n使用场景：\n- \"把整个PPT都美化一下\"\n- \"用科技风格统一美化所有页面\"\n- \"一键优化整个演示文稿\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_3d_text",
+          "title": "Wps Ppt Create 3D Text",
+          "description": "在幻灯片中创建带有3D效果的文字。\n\n可以指定文字内容和3D样式参数。\n\n使用场景：\n- \"创建3D标题文字\"\n- \"添加立体文字效果\"\n- \"做一个炫酷的3D文字\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_donut_chart",
+          "title": "Wps Ppt Create Donut Chart",
+          "description": "在幻灯片中创建环形图。\n\n用于展示占比、分布等数据。\n\n使用场景：\n- \"创建一个环形图展示市场份额\"\n- \"做一个甜甜圈图表\"\n- \"用环形图展示各部门占比\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_flow_chart",
+          "title": "Wps Ppt Create Flow Chart",
+          "description": "在幻灯片中创建流程图。\n\nnodes 数组中每个节点包含：\n- id: 节点标识符\n- text: 节点显示文本\n- type: 节点类型（process/decision/start/end）\n\nconnections 数组中每个连接包含：\n- from: 起始节点id\n- to: 目标节点id\n- label: 连接线标签（可选）\n\n使用场景：\n- \"创建一个审批流程图\"\n- \"画一个工作流程图\"\n- \"制作决策流程图\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_gauge",
+          "title": "Wps Ppt Create Gauge",
+          "description": "在幻灯片中创建仪表盘图表。\n\n用于展示KPI、完成度等数值指标。\n\n使用场景：\n- \"创建一个仪表盘展示得分\"\n- \"添加速度计样式的图表\"\n- \"做一个KPI仪表盘\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_grid",
+          "title": "Wps Ppt Create Grid",
+          "description": "在幻灯片中创建网格布局。\n\n按行列数自动生成均匀分布的网格占位区域。\n\n使用场景：\n- \"创建一个2x3的网格布局\"\n- \"做一个九宫格\"\n- \"建立4列的网格排版\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_kpi_cards",
+          "title": "Wps Ppt Create Kpi Cards",
+          "description": "在幻灯片上创建KPI指标卡片。\n\n每个KPI卡片数据项包含：\n- title: 指标名称（如\"销售额\"、\"增长率\"）\n- value: 指标数值（如\"¥128万\"、\"+15.3%\"）\n- trend: 趋势方向（up/down/flat），可选\n- color: 卡片颜色（十六进制），可选\n\n使用场景：\n- \"创建一组KPI展示卡片\"\n- \"在第2页展示销售数据指标\"\n- \"添加业绩看板\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_mini_charts",
+          "title": "Wps Ppt Create Mini Charts",
+          "description": "在幻灯片中创建迷你图表。\n\n基于数据数组生成紧凑的sparkline风格图表。\n\n使用场景：\n- \"创建一组迷你趋势图\"\n- \"添加sparkline图表\"\n- \"用小图表展示数据趋势\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_org_chart",
+          "title": "Wps Ppt Create Org Chart",
+          "description": "在幻灯片中创建组织架构图。\n\ndata 对象格式（树形结构）：\n- name: 节点名称（如人名/职位）\n- title: 节点副标题（如部门/角色）\n- children: 子节点数组（递归结构）\n\n使用场景：\n- \"创建公司组织架构图\"\n- \"画一个部门层级图\"\n- \"生成团队架构图\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_progress_bar",
+          "title": "Wps Ppt Create Progress Bar",
+          "description": "在幻灯片中创建进度条。\n\n可以指定进度值和标签文字，生成美观的进度条可视化。\n\n使用场景：\n- \"添加一个80%的进度条\"\n- \"创建项目完成度进度条\"\n- \"做一个进度条展示KPI\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_styled_table",
+          "title": "Wps Ppt Create Styled Table",
+          "description": "在幻灯片中创建带预设样式的精美表格。\n\n表格数据格式：二维数组，第一行为表头。\n例如: [[\"姓名\",\"分数\"],[\"张三\",\"95\"],[\"李四\",\"88\"]]\n\n支持的样式：\n- blue: 蓝色主题（默认）\n- green: 绿色主题\n- orange: 橙色主题\n- gray: 灰色主题\n- dark: 深色主题\n- striped: 斑马纹样式\n\n使用场景：\n- \"创建一个蓝色主题的数据表格\"\n- \"插入带样式的表格\"\n- \"在第3页添加成绩表\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_create_timeline",
+          "title": "Wps Ppt Create Timeline",
+          "description": "在幻灯片中创建时间线。\n\nevents 数组中每个事件包含：\n- date: 日期/时间标签\n- title: 事件标题\n- description: 事件描述（可选）\n\n使用场景：\n- \"创建项目里程碑时间线\"\n- \"画一个公司发展时间线\"\n- \"制作历史大事记时间线\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_delete_ppt_image",
+          "title": "Wps Ppt Delete Ppt Image",
+          "description": "删除幻灯片中指定的图片。\n\n使用场景：\n- \"删除第2页的第1张图片\"\n- \"移除这张图片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_delete_shape",
+          "title": "Wps Ppt Delete Shape",
+          "description": "删除幻灯片中指定的形状。\n\n使用场景：\n- \"删除第2页的第3个形状\"\n- \"移除这个形状\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_delete_textbox",
+          "title": "Wps Ppt Delete Textbox",
+          "description": "删除幻灯片上指定的文本框。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_distribute_shapes",
+          "title": "Wps Ppt Distribute Shapes",
+          "description": "等距分布幻灯片中的多个形状。\n\n支持的分布方向：\n- horizontal: 水平等距分布\n- vertical: 垂直等距分布\n\n使用场景：\n- \"让这些形状水平等距排列\"\n- \"垂直均匀分布这些元素\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_duplicate_shape",
+          "title": "Wps Ppt Duplicate Shape",
+          "description": "复制幻灯片中的指定形状。\n\n使用场景：\n- \"复制这个形状\"\n- \"把第1页的第2个形状复制一份\"\n- \"克隆这个元素\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_find_ppt_text",
+          "title": "Wps Ppt Find Ppt Text",
+          "description": "在演示文稿中搜索指定文本。\n\n返回包含目标文本的幻灯片页码和形状信息。\n\n使用场景：\n- \"搜索PPT中的某段文字\"\n- \"查找包含关键词的幻灯片\"\n- \"找到所有提到xxx的位置\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_shapes",
+          "title": "Wps Ppt Get Shapes",
+          "description": "获取幻灯片中所有形状的列表信息。\n\n返回每个形状的类型、位置、大小等属性。\n\n使用场景：\n- \"这页PPT有哪些形状\"\n- \"列出第3页的所有元素\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_table_cell",
+          "title": "Wps Ppt Get Table Cell",
+          "description": "获取PPT表格中指定单元格的文本内容。\n\n使用场景：\n- \"读取表格第1行第1列的内容\"\n- \"获取单元格文本\"\n- \"查看表格数据\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_get_textboxes",
+          "title": "Wps Ppt Get Textboxes",
+          "description": "获取幻灯片上所有文本框的列表。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_group_shapes",
+          "title": "Wps Ppt Group Shapes",
+          "description": "将幻灯片中的多个形状组合为一个组。\n\n使用场景：\n- \"把这几个形状组合在一起\"\n- \"将第1、2、3个形状编组\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_image",
+          "title": "Wps Ppt Insert Image",
+          "description": "在幻灯片中插入图片。\n\n使用场景：\n- \"在第1页插入一张图片\"\n- \"添加图片到幻灯片\"\n- \"把这个图片放到PPT里\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_ppt_chart",
+          "title": "Wps Ppt Insert Ppt Chart",
+          "description": "在幻灯片中插入数据图表。\n\n支持的图表类型：\n- bar: 柱状图\n- line: 折线图\n- pie: 饼图\n- area: 面积图\n- scatter: 散点图\n- doughnut: 环形图\n- radar: 雷达图\n\n使用场景：\n- \"在第2页插入一个柱状图\"\n- \"添加销售数据的饼图\"\n- \"插入折线图展示趋势\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_ppt_image",
+          "title": "Wps Ppt Insert Ppt Image",
+          "description": "插入图片到幻灯片中。\n\n支持常见图片格式（PNG、JPG、BMP、GIF等）。\n可以指定图片的位置和大小，不指定则使用默认值。\n\n使用场景：\n- \"在第2页插入一张图片\"\n- \"把这张图片放到PPT里\"\n- \"在幻灯片右下角插入logo\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_slide_image",
+          "title": "Wps Ppt Insert Slide Image",
+          "description": "在幻灯片中插入图片。\n\n使用场景：\n- \"在第1页插入一张图片\"\n- \"添加图片到幻灯片\"\n- \"把这个图片放到PPT里\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_insert_table",
+          "title": "Wps Ppt Insert Table",
+          "description": "在幻灯片中插入表格。\n\n支持指定：\n- 表格行列数\n- 表格位置（左上角坐标）\n\n使用场景：\n- \"在第2页插入一个3行4列的表格\"\n- \"添加一个表格到当前页\"\n- \"插入数据表格\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_replace_ppt_image",
+          "title": "Wps Ppt Replace Ppt Image",
+          "description": "原位替换幻灯片中的某张图片：保留原图的位置、尺寸、旋转角度，删除旧图后在同一矩形内插入新图。用于在保持版式不变的前提下把模板里的旧图换成自己的图。\n\n使用场景：\n- \"把第5页的第2个形状（图片）换成 D:/figs/图15.png，位置大小不变\"\n- \"替换封面主视觉图，但保持原来的排版\"\n- \"把这页的配图换掉，别动版式\"\n\n说明：\n- 先用 wps_ppt_get_shapes 查到目标图片的形状索引(shapeIndex)\n- 新图会被拉伸/适配到旧图原有的位置与尺寸，从而不破坏版式",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_replace_ppt_text",
+          "title": "Wps Ppt Replace Ppt Text",
+          "description": "在演示文稿中查找并替换文本。\n\n批量替换所有匹配的文本内容。\n\n使用场景：\n- \"把PPT中所有的A替换成B\"\n- \"批量替换公司名称\"\n- \"修改所有页面的标题\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_3d_depth",
+          "title": "Wps Ppt Set 3D Depth",
+          "description": "设置幻灯片中形状的3D挤出深度。\n\n通过调整深度值使形状产生立体挤出效果。\n\n使用场景：\n- \"给形状添加3D深度\"\n- \"设置立体厚度\"\n- \"增加形状深度效果\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_3d_material",
+          "title": "Wps Ppt Set 3D Material",
+          "description": "设置幻灯片中形状的3D材质效果。\n\n支持的材质类型：\n- matte: 哑光\n- plastic: 塑料\n- metal: 金属\n- wireframe: 线框\n- soft_edge: 柔化边缘\n- flat: 平面\n- dark_edge: 暗边\n\n使用场景：\n- \"给形状设置金属材质\"\n- \"改成塑料质感\"\n- \"用哑光效果\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_3d_rotation",
+          "title": "Wps Ppt Set 3D Rotation",
+          "description": "设置幻灯片中形状的3D旋转效果。\n\n通过调整X/Y/Z轴旋转角度实现3D透视效果。\n\n使用场景：\n- \"给形状添加3D旋转效果\"\n- \"设置3D透视角度\"\n- \"让形状有立体感\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_background",
+          "title": "Wps Ppt Set Background",
+          "description": "设置幻灯片的背景颜色或背景图片。\n\n使用场景：\n- \"把第1页背景改成蓝色\"\n- \"设置幻灯片背景图片\"\n- \"修改背景颜色为#FF0000\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_background_color",
+          "title": "Wps Ppt Set Background Color",
+          "description": "设置幻灯片背景为指定颜色。\n\n使用场景：\n- \"把第1页背景改成蓝色\"\n- \"设置背景颜色为 #FF5733\"\n- \"背景换成白色\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_background_gradient",
+          "title": "Wps Ppt Set Background Gradient",
+          "description": "为幻灯片设置渐变色背景。\n\n渐变配置对象（gradient）属性：\n- type: 渐变类型（linear/radial），默认linear\n- angle: 渐变角度（0-360度），仅linear有效，默认180\n- colors: 渐变颜色数组（如 [\"#1a1a2e\", \"#16213e\", \"#0f3460\"]）\n- stops: 颜色停靠点数组（如 [0, 0.5, 1]），与colors对应\n\n使用场景：\n- \"设置蓝色渐变背景\"\n- \"给第2页加个从深到浅的渐变\"\n- \"设置PPT背景为渐变色\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_background_image",
+          "title": "Wps Ppt Set Background Image",
+          "description": "设置幻灯片背景为指定图片。\n\n使用场景：\n- \"用这张图片做背景\"\n- \"设置第2页的背景图片\"\n- \"把图片设为幻灯片背景\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_font_color",
+          "title": "Wps Ppt Set Font Color",
+          "description": "设置幻灯片中指定形状的文字颜色。\n\n使用场景：\n- \"把标题改成红色\"\n- \"设置第2页第1个文本框的文字颜色为蓝色\"\n- \"修改文字颜色\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_image_style",
+          "title": "Wps Ppt Set Image Style",
+          "description": "设置幻灯片中指定图片的样式。\n\nstyle对象属性：\n- border: 边框设置 {enabled: boolean, color: string, weight: number}\n- shadow: 阴影设置 {enabled: boolean, color: string, blur: number, offsetX: number, offsetY: number}\n- opacity: 透明度 (0-100)\n- rotation: 旋转角度 (0-360)\n- cropTop/cropBottom/cropLeft/cropRight: 裁剪比例 (0-1)\n\n使用场景：\n- \"给图片加边框\"\n- \"设置图片阴影效果\"\n- \"旋转图片45度\"\n- \"裁剪图片\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_ppt_chart_data",
+          "title": "Wps Ppt Set Ppt Chart Data",
+          "description": "更新幻灯片中已有图表的数据。\n\n使用场景：\n- \"更新第2页图表的数据\"\n- \"修改图表数据\"\n- \"替换图表中的数值\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_ppt_chart_style",
+          "title": "Wps Ppt Set Ppt Chart Style",
+          "description": "设置幻灯片中图表的样式属性。\n\n可设置的样式属性（通过 style 对象传入）：\n- colorScheme: 配色方案名称\n- showLegend: 是否显示图例\n- legendPosition: 图例位置（top/bottom/left/right）\n- showDataLabels: 是否显示数据标签\n- fontSize: 字体大小\n- title: 图表标题\n\n使用场景：\n- \"修改图表配色为蓝色系\"\n- \"显示图表的数据标签\"\n- \"把图例移到底部\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_border",
+          "title": "Wps Ppt Set Shape Border",
+          "description": "设置幻灯片中指定形状的边框样式。\n\nborder对象属性：\n- enabled: 是否启用边框 (boolean)\n- color: 边框颜色，如 \"#000000\"\n- weight: 边框粗细（磅）\n- style: 边框样式，如 \"solid\"(实线)、\"dash\"(虚线)、\"dot\"(点线)\n\n使用场景：\n- \"给形状加边框\"\n- \"设置红色虚线边框\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_fill",
+          "title": "Wps Ppt Set Shape Fill",
+          "description": "设置幻灯片中指定形状的填充颜色。\n\n使用场景：\n- \"把第1页的第2个形状填充为红色\"\n- \"修改形状背景色为#00FF00\"\n- \"设置形状的填充颜色\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_gradient",
+          "title": "Wps Ppt Set Shape Gradient",
+          "description": "设置幻灯片中指定形状的渐变填充效果。\n\ngradient对象属性：\n- type: 渐变类型，\"linear\"(线性) 或 \"radial\"(径向)\n- angle: 渐变角度（0-360，仅线性渐变）\n- stops: 渐变色标数组 [{color: \"#FF0000\", position: 0}, {color: \"#0000FF\", position: 1}]\n\n使用场景：\n- \"给形状加渐变色\"\n- \"设置从红到蓝的渐变\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_position",
+          "title": "Wps Ppt Set Shape Position",
+          "description": "设置幻灯片中指定形状的位置和大小。\n\n使用场景：\n- \"把这个形状移到左上角\"\n- \"调整形状大小\"\n- \"设置形状位置为(100, 200)\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_shadow",
+          "title": "Wps Ppt Set Shape Shadow",
+          "description": "设置幻灯片中指定形状的阴影效果。\n\nshadow对象属性：\n- enabled: 是否启用阴影 (boolean)\n- color: 阴影颜色，如 \"#000000\"\n- blur: 模糊半径（磅）\n- offsetX: 水平偏移（磅）\n- offsetY: 垂直偏移（磅）\n- opacity: 透明度 (0-1)\n\n使用场景：\n- \"给这个形状加阴影\"\n- \"设置阴影效果\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_style",
+          "title": "Wps Ppt Set Shape Style",
+          "description": "设置幻灯片中形状的样式，包括填充颜色、边框颜色和边框粗细。\n\n使用场景：\n- \"把矩形改成红色\"\n- \"设置形状的边框为蓝色\"\n- \"修改形状样式\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_text",
+          "title": "Wps Ppt Set Shape Text",
+          "description": "设置幻灯片中指定形状的文字内容。\n\n使用场景：\n- \"把第1页的第2个形状文字改成'销售额'\"\n- \"修改形状里的文字\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_transparency",
+          "title": "Wps Ppt Set Shape Transparency",
+          "description": "设置幻灯片中指定形状的透明度。\n\n使用场景：\n- \"把这个形状设为半透明\"\n- \"设置形状透明度为50%\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_shape_z_order",
+          "title": "Wps Ppt Set Shape Z Order",
+          "description": "设置形状在幻灯片中的层级顺序（Z轴排列）。\n\n支持的层级操作（order）：\n- front: 置于顶层\n- back: 置于底层\n- forward: 上移一层\n- backward: 下移一层\n\n使用场景：\n- \"把这个形状移到最前面\"\n- \"将形状置于底层\"\n- \"上移一层\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_background",
+          "title": "Wps Ppt Set Slide Background",
+          "description": "设置幻灯片背景，支持多种背景类型。\n\n支持的背景类型（background.type）：\n- solid: 纯色背景，需提供 color 字段\n- gradient: 渐变背景，需提供 colors 数组\n- image: 图片背景，需提供 imagePath 字段\n- pattern: 图案背景，需提供 pattern 和 color 字段\n\n使用场景：\n- \"给第1页设置蓝色背景\"\n- \"设置渐变背景\"\n- \"用图片做背景\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_content",
+          "title": "Wps Ppt Set Slide Content",
+          "description": "设置幻灯片的正文内容区域。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_layout",
+          "title": "Wps Ppt Set Slide Layout",
+          "description": "设置幻灯片的版式布局。\n\n支持的布局类型：\n- title: 标题页\n- title_content: 标题+内容\n- blank: 空白页\n- two_column: 两栏内容\n- comparison: 对比布局\n- section_header: 节标题\n- title_only: 仅标题\n\n使用场景：\n- \"把这页改成空白布局\"\n- \"设置为两栏内容\"\n- \"改成标题页版式\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_subtitle",
+          "title": "Wps Ppt Set Slide Subtitle",
+          "description": "设置幻灯片的副标题。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_theme",
+          "title": "Wps Ppt Set Slide Theme",
+          "description": "设置演示文稿主题。\n\n使用场景：\n- \"切换PPT主题\"\n- \"应用商务主题\"\n- \"更换演示文稿风格\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_slide_title",
+          "title": "Wps Ppt Set Slide Title",
+          "description": "设置幻灯片的标题文本。\n\n使用场景：\n- \"把第1页标题改成'年度总结'\"\n- \"设置标题为'项目进展'\"\n- \"修改幻灯片标题\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_table_cell",
+          "title": "Wps Ppt Set Table Cell",
+          "description": "设置PPT表格中指定单元格的文本内容。\n\n使用场景：\n- \"把表格第1行第2列的内容改成'销售额'\"\n- \"设置单元格文本\"\n- \"填写表格内容\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_table_cell_style",
+          "title": "Wps Ppt Set Table Cell Style",
+          "description": "设置PPT表格中指定单元格的样式。\n\n支持的样式属性（通过style对象传入）：\n- backgroundColor: 单元格背景色\n- fontName: 字体名称\n- fontSize: 字体大小（磅）\n- fontColor: 字体颜色\n- bold: 是否加粗（boolean）\n- italic: 是否斜体（boolean）\n- alignment: 文本对齐方式（left/center/right）\n- verticalAlignment: 垂直对齐方式（top/middle/bottom）\n\n使用场景：\n- \"把表格第1行第1列的背景设为蓝色\"\n- \"加粗标题单元格\"\n- \"设置单元格居中对齐\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_table_row_style",
+          "title": "Wps Ppt Set Table Row Style",
+          "description": "设置PPT表格中指定行的样式。\n\n支持的样式属性（通过style对象传入）：\n- backgroundColor: 行背景色\n- fontName: 字体名称\n- fontSize: 字体大小（磅）\n- fontColor: 字体颜色\n- bold: 是否加粗（boolean）\n- italic: 是否斜体（boolean）\n- alignment: 文本对齐方式（left/center/right）\n- height: 行高（磅）\n\n使用场景：\n- \"把表头行设为蓝色背景白色字\"\n- \"加粗第一行\"\n- \"设置表格行高\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_table_style",
+          "title": "Wps Ppt Set Table Style",
+          "description": "设置PPT表格的整体样式。\n\n支持的样式属性（通过style对象传入）：\n- borderColor: 边框颜色（如 \"#000000\"）\n- borderWidth: 边框宽度（磅）\n- backgroundColor: 背景色（如 \"#FFFFFF\"）\n- fontName: 字体名称（如 \"微软雅黑\"）\n- fontSize: 字体大小（磅）\n- fontColor: 字体颜色（如 \"#333333\"）\n- headerBackground: 表头行背景色\n- alternateRowColor: 隔行变色颜色\n\n使用场景：\n- \"设置表格为蓝色主题\"\n- \"修改表格边框和背景\"\n- \"美化表格样式\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_textbox_style",
+          "title": "Wps Ppt Set Textbox Style",
+          "description": "设置文本框样式（字体大小、颜色、粗体等）。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_set_textbox_text",
+          "title": "Wps Ppt Set Textbox Text",
+          "description": "设置指定文本框的文本内容。",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_smart_distribute",
+          "title": "Wps Ppt Smart Distribute",
+          "description": "将指定形状进行等距分布排列。\n\n自动计算间距，让选中的形状均匀分布。\n\n使用场景：\n- \"让这些形状等距排列\"\n- \"均匀分布选中的对象\"\n- \"智能排列这些元素\"",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        },
+        {
+          "id": "office.wps_ppt_unify_font",
+          "title": "Wps Ppt Unify Font",
+          "description": "统一演示文稿中所有幻灯片的字体。\n\n使用场景：\n- \"把所有页面的字体都改成微软雅黑\"\n- \"统一字体\"\n- \"换个字体\"\n\n常用字体推荐：\n- 微软雅黑：现代简洁，适合商务\n- 思源黑体：开源免费，适合各种场合\n- 黑体：传统正式\n- 宋体：适合正式文档",
+          "available": true,
+          "risk_level": "privileged",
+          "requires_confirmation": true,
+          "requires_transaction": false
+        }
+      ]
+    }
+  ]
+}

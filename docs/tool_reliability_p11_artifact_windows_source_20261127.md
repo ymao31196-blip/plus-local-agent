@@ -1,0 +1,28 @@
+# P11 - artifact publication, Windows inspection and Office output reliability
+Date: 2026-11-27. Source-only; existing provider installations/runtime not changed.
+Baseline: P10 catalog 476 capabilities / 30 components (rev18). Earlier tests are independent milestones, not full end-to-end coverage.
+
+## Implemented
+- artifact_bridge: actual bounded chunk copy; temporary filename recorded before copy; provenance/name metadata built before single metadata publication; rollback own artifact directory on publication failure, expose ID if cleanup fails. Public export API unchanged.
+- artifact_runtime: reject staged input/same staged output path twice; check source fingerprint before/after publication, snapshot size/hash/policy and MIME; cap copied bytes against remaining per-output/batch budgets; track only IDs allocated by this invocation. Rollback reports unreverted IDs and count. Unknown staging roots sanitized. Discovered shared files are copied, never deleted on provider path text alone; direct HTTP download independently removes its own random temporary file.
+- capability_broker: validate named regex group/approved root and duplicate fields before dispatch. Post-response publication errors are ArtifactPublicationError, status=indeterminate, retry_safe=false, with rollback status/count/unreverted IDs. Failure telemetry fixed artifact_publication without raw error/path. Browser remove_source=false; old true ignored at boundary. No inference of external side effects or automatic replay. Not crash-durable ACID publication: unreturned IDs can be visible before rollback, and hard process loss/concurrent filesystem changes remain residual.
+- PDF managed output requires header and terminal %%EOF, including stored snapshot. This is not full parser/visual verification. Pinned pdf-mcp watermark handler propagates exceptions; missing/invalid output caught at publication. MarkItDown converts staged file URI and returns document Markdown; exceptions propagate; no body-text failure heuristic (empty Markdown can be legitimate).
+- windows_management_provider: first-party entrypoint, exact upstream windows-management-mcp-server 0.3.1. Module-local subprocess proxy activates only for six reviewed zero-argument GPU/disk/security/update read tools (not other tools or global subprocess). Noninteractive, bounded timeout, explicit UTF-8 decoding, ErrorActionPreference and suppressed-error counter, return code and stdout/stderr presence, timeout, partial/failed/completed. Diagnostic windows_powershell_inspection. Original installed third-party package unchanged. Existing isolated interpreter list-only: 96 registrations, 24 allowlisted, zero missing, six unchanged zero-arg schemas. Packaging copies full providers directory. Real PowerShell/driver availability and optional unavailable fields unverified; uninstall remains P9 indeterminate; process-detail signature inspection not covered.
+- Office Enhancement: PPTX merge rejects source and donor as destination. PPTX merge, PowerPoint slide/PDF render and PDF region render stage new file on destination volume, validate lightweight PPTX ZIP members, PDF signature/EOF or PNG signature/IEND then replace. Old target preserved on engine/validation failure. No concurrent target hash guard added. PDF extract validates whole page selection before writes; [] means empty selection, None all. Existing multiple image writes and dual PPTX/preview require group staging. No real COM/business document operations.
+
+## Source validation
+All final tests use separate environment roots, workspace, SQLite paths.
+- final.xml: 192 passed, 0 failed, 0 skipped.
+- catalog.xml: 10 passed, 0 failed, 0 skipped.
+- Deduplicated total: 202 in 12 test modules; 30 new P11 cases.
+- Intermediate 64 passed / 3 failed from accidental materialize copy-edit scope; corrected; following 156 passed; final results authoritative. Intermediate counts not added.
+- 10 Python AST parses, 2 JSON manifest parses, targeted git diff --check exit 0.
+- Mock/isolated fixtures only (mock COM, subprocess, browser providers). No build/install/restart/commit/push, no actual desktop interaction/business files. Installed runtime unchanged.
+Reports: .test-venv/_p11_artifact_audit_20261127/final.xml and catalog.xml.
+New regressions: missing/invalid/truncated/over-budget second output, rollback failure, shared-source preservation, metadata single-write fault, bounded copy cleanup, duplicate/staged input, modified source, invalid contract before dispatch, PowerShell exit/streams/timeout and unscoped dispatch, stale Office destination/invalid PNG/page selection.
+
+## P12 priority / unresolved
+1. Office Enhancement artifact_build_overlay dual PPTX/preview and pdf_extract_images multi-image output: stage all, preserve unrelated targets, explicit rollback/partial ownership and resource bounds. Page preflight is first repair only.
+2. Skill checkout workspace/skill-library/src/skill_library: lifecycle.py apply/restore (move before state update and source_sync); publication.py apply (rename skills/ before source_sync; returns copied even if sync unsuccessful). Separate disk effects from cache/index sync; fault injection, local-applied/index-incomplete/retry safety. authoring.py hash guard/temp replace, post-publish readback/cleanup audit needed. No changes to nested repo.
+3. Windows process signature/optional WMI/Defender/BitLocker completeness and child cancellation; direct download staging cleanup reporting; crash-durable artifact ownership journal.
+4. Consolidated source stabilization then one build/install smoke only after user authorization. Do not claim all 476 individually executed or installed runtime repaired.

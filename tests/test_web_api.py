@@ -213,7 +213,13 @@ class WebApiTests(unittest.TestCase):
                 ))
                 self.assertEqual(status, 202)
                 task_id = json.loads(raw)["task_id"]
-                store.get(task_id, wait_seconds=5)
+                from runtime.ownership import CURRENT_EXECUTION_OWNER, web_execution_owner
+                owner = CURRENT_EXECUTION_OWNER.set(web_execution_owner(self.TOKEN, "local-client"))
+                try:
+                    self.assertEqual(store.get(task_id, wait_seconds=5)["status"], "completed")
+                finally:
+                    CURRENT_EXECUTION_OWNER.reset(owner)
+                self.assertEqual(store.get(task_id)["error"]["type"], "TaskNotFound")
                 status, _, raw = asyncio.run(_asgi_request(
                     app, "GET", "/web/v1/tasks/" + task_id, token=self.TOKEN
                 ))

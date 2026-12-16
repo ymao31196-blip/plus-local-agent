@@ -1,0 +1,52 @@
+/* PLA desktop palette and scoped browser presentation. */
+:host{--surface:#ffffff;--text:#1f2937;--muted:#6b7280;--line:#e5e7eb;--green:#047857;--red:#b91c1c;--amber:#92400e;--accent:#047857;--pla-wash:#d1fae5;--pla-hover:#f1f3f5;--pla-on-accent:#ffffff;--pla-font:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;color-scheme:light}
+:host([data-theme=dark]){--surface:#1f2937;--text:#f3f4f6;--muted:#aeb8c8;--line:#374151;--green:#6ee7b7;--red:#fca5a5;--amber:#fcd34d;--accent:#6ee7b7;--pla-wash:#143b31;--pla-hover:#303d4f;--pla-on-accent:#10231c;color-scheme:dark}
+@media(prefers-color-scheme:dark){:host(:not([data-theme=light])){--surface:#1f2937;--text:#f3f4f6;--muted:#aeb8c8;--line:#374151;--green:#6ee7b7;--red:#fca5a5;--amber:#fcd34d;--accent:#6ee7b7;--pla-wash:#143b31;--pla-hover:#303d4f;--pla-on-accent:#10231c;color-scheme:dark}}
+.shell{font-family:var(--pla-font)}
+.brand{color:var(--accent);font-weight:700}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mode-options{gap:3px;padding:2px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--surface) 65%,transparent)}
+.mode-option{font-family:var(--pla-font);border-radius:6px;opacity:1;color:inherit}
+.mode-option:hover:not(:disabled){background:var(--pla-hover)}
+.mode-option[aria-checked=true]{color:var(--accent);background:var(--pla-wash);border-color:transparent;font-weight:650}
+.mode-option:disabled{opacity:.44;cursor:not-allowed}
+.mode-preview{border:0;border-radius:999px;padding:3px 8px;background:var(--pla-hover);opacity:1;color:var(--muted)}
+.mode-preview[data-state=running]{background:var(--pla-wash);color:var(--accent)}
+.mode-preview[data-state=warning]{color:var(--amber)}
+.mode-action{font-family:var(--pla-font);border-radius:8px;background:var(--pla-wash);color:var(--accent);border:1px solid transparent;padding:5px 9px}
+.mode-action[data-running=true]{background:transparent;color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.pla-mode-dialog{box-sizing:border-box;width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 40px);margin:auto;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);font:400 14px/1.6 var(--pla-font);box-shadow:0 12px 40px #0003;overflow:hidden}
+.pla-mode-dialog[open]{display:flex;flex-direction:column}
+.pla-mode-dialog::backdrop{background:rgba(17,24,39,.48)}
+.pla-dialog-head{padding:18px 20px 13px;border-bottom:1px solid var(--line)}
+.pla-dialog-eyebrow{font-size:11px;font-weight:700;color:var(--accent);letter-spacing:.06em}
+.pla-dialog-head h2{margin:4px 0 0;font-size:19px;font-weight:650;line-height:1.3}
+.pla-dialog-body{padding:16px 20px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.pla-dialog-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.pla-dialog-body textarea{box-sizing:border-box;width:100%;min-height:150px;max-height:44dvh;padding:12px;resize:vertical;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;font:inherit;outline:none}
+.pla-dialog-body textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--pla-wash)}
+.pla-dialog-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding:12px 20px}
+.pla-dialog-actions button{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:600 13px/1.4 var(--pla-font);padding:8px 16px;cursor:pointer}
+.pla-dialog-actions .pla-dialog-primary{background:var(--accent);border-color:var(--accent);color:var(--pla-on-accent)}
+.pla-dialog-actions button:disabled{opacity:.45;cursor:not-allowed}
+/* Desktop spacing, responsive composer and explicit-theme contrast. */
+.shell{container-type:inline-size;line-height:1.5}
+:host([data-theme-preference=light]) .shell,:host([data-theme-preference=dark]) .shell{color:var(--text);background:var(--surface)}
+:host([data-placement=integrated][data-theme-preference=light]) .shell,:host([data-placement=integrated][data-theme-preference=dark]) .shell{border:1px solid var(--line);border-radius:8px;padding:0 8px}
+.mode-row{gap:6px 8px}
+.mode-options{max-width:100%}
+.mode-preview{display:inline-flex;align-items:center;gap:5px;max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.4;font-weight:600}
+.mode-preview::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.mode-preview[data-state=success]{color:var(--green);background:var(--pla-wash)}
+.mode-preview[data-state=warning]{background:color-mix(in srgb,var(--amber) 12%,var(--surface))}
+.mode-preview[data-state=error]{color:var(--red);background:color-mix(in srgb,var(--red) 12%,var(--surface))}
+.mode-action:hover:not(:disabled){border-color:var(--accent)}
+.mode-action[data-running=true]:hover:not(:disabled){background:color-mix(in srgb,var(--red) 8%,var(--surface));border-color:var(--red)}
+.pla-dialog-head,.pla-dialog-actions{flex:none}
+.pla-dialog-actions button:hover:not(:disabled){background:var(--pla-hover)}
+.pla-dialog-actions .pla-dialog-primary:hover:not(:disabled){filter:brightness(.92);background:var(--accent)}
+.pla-dialog-body textarea{display:block;min-height:min(150px,30dvh)}
+@container(max-width:460px){.mode-label{display:none}.mode-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));flex:1 1 100%;width:100%;gap:2px}.mode-option{padding:4px 3px;min-width:0}.mode-preview{margin-left:0;flex:0 1 auto}.task-timer{margin-left:auto}.mode-action{min-height:28px}.monitor{white-space:normal}.scope,.connection{white-space:normal}}
+@container(max-width:270px){.mode-option{gap:2px;font-size:11px}.mode-option svg{display:none}.task-timer{min-width:0}}
+@media(max-width:360px){.pla-mode-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.pla-dialog-head,.pla-dialog-body,.pla-dialog-actions{padding-left:12px;padding-right:12px}.pla-dialog-head h2{font-size:16px}}
+

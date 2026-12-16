@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import shutil
+import stat
 import subprocess
+import tempfile
+from uuid import uuid4
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 
@@ -21,7 +26,8 @@ def _run_checked(
     timeout_seconds: int,
     failure_message: str,
 ) -> tuple[subprocess.CompletedProcess[str], str, str]:
-    completed = subprocess.run(
+    from desktop_runtime.installer_process_guard import run_install_command
+    completed = run_install_command(
         argv,
         cwd=str(cwd),
         capture_output=True,
@@ -151,7 +157,12 @@ def setup_git_npm_source(
     timeout_seconds: int,
     managed_node: Path | None = None,
     managed_npm_cli: Path | None = None,
+    expected_patches: list[dict[str, str]] | None = None,
+    receipt_factory: Callable[[dict[str, Any]], bytes] | None = None,
+    receipt_writer: Callable[[Path, bytes], None] | None = None,
 ) -> dict[str, Any]:
+    if (receipt_factory is None) != (receipt_writer is None):
+        raise ValueError('Receipt factory and atomic writer must be supplied together')
     spec = load_source_spec(spec_path)
     git = shutil.which("git.exe") or shutil.which("git")
     if not git:
@@ -175,12 +186,14 @@ def setup_git_npm_source(
         npm_command = [npm]
 
     sources_dir = (root / ".provider_sources").resolve()
+    sources_dir.relative_to(root.resolve())
     sources_dir.mkdir(parents=True, exist_ok=True)
-    source_root = (sources_dir / provider).resolve()
-    source_root.relative_to(sources_dir)
+    source_root = _safe_relative(sources_dir, provider, "provider")
+    if source_root.parent != sources_dir or source_root.name.casefold() != provider.casefold():
+        raise ValueError("Provider source must be a direct private cache directory")
 
+    _recover_pending_promotion(source_root)
     repository_url = spec["repository_url"]
-    revision = spec["revision"]
     if source_root.exists():
         if not (source_root / ".git").is_dir():
             raise RuntimeError(
@@ -196,20 +209,266 @@ def setup_git_npm_source(
             raise RuntimeError(
                 "Provider source remote does not match reviewed repository_url"
             )
-    else:
-        _run_checked(
-            [
-                git,
-                "clone",
-                "--filter=blob:none",
-                "--no-checkout",
-                repository_url,
-                str(source_root),
-            ],
-            cwd=root,
-            timeout_seconds=timeout_seconds,
-            failure_message="Failed to clone provider source",
-        )
+
+    # Build in an empty sibling directory. A legacy untracked patch-created file
+    # must never participate in a new patch application, and build/patch errors
+    # must leave the previous working checkout and entrypoint intact.
+    patches = reviewed_source_patches(root, provider, spec)
+    if expected_patches is not None and patches != expected_patches:
+        raise ValueError("Provider patch content changed after installation review")
+    stage = Path(tempfile.mkdtemp(prefix=f".{provider}.stage-", dir=sources_dir))
+    backup = sources_dir / f".{provider}.backup-{uuid4().hex}"
+    try:
+        # Apply private byte-for-byte snapshots so the reviewed content cannot
+        # change between git apply --check and git apply.
+        with tempfile.TemporaryDirectory(prefix=f".{provider}.patches-", dir=sources_dir) as folder:
+            snapshot_root = Path(folder)
+            for index, record in enumerate(patches):
+                original = _safe_relative(root, record["path"], "patch path")
+                content = original.read_bytes()
+                if hashlib.sha256(content).hexdigest() != record["sha256"]:
+                    raise ValueError("Provider patch content changed during installation")
+                snapshot = snapshot_root / str(index) / Path(record["path"]).name
+                snapshot.parent.mkdir()
+                snapshot.write_bytes(content)
+            result = _build_git_npm_source(
+                root, stage, spec, git, node, npm_command, patches, snapshot_root,
+                timeout_seconds=timeout_seconds,
+            )
+        # The staged paths have already been validated. Translate them to the
+        # future target without resolving paths against the previous checkout.
+        for key in ("source_root", "package_root", "entrypoint"):
+            result[key] = str(source_root / Path(result[key]).relative_to(stage))
+        receipt_content = receipt_factory(result) if receipt_factory is not None else None
+        _promote_source(stage, source_root, backup, spec,
+                        journal=_source_promotion_journal(source_root),
+                        receipt_content=receipt_content, receipt_writer=receipt_writer)
+        return result
+    finally:
+        # Preserve all recovery evidence if rollback itself failed.
+        journal = _source_promotion_journal(source_root)
+        if stage.is_dir() and not journal.exists() and not journal.is_symlink():
+            _remove_private_checkout(stage)
+
+
+def _remove_private_checkout(tree: Path) -> None:
+    """Remove only a disposable managed tree, including Windows read-only Git objects."""
+    base = tree.resolve()
+
+    def retry_readonly(function, raw, exc_info):
+        path = Path(raw)
+        try:
+            if (not isinstance(exc_info[1], PermissionError) or path.is_symlink()
+                    or not path.resolve().is_relative_to(base)):
+                return
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+            function(raw)
+        except OSError:
+            # Leave any locked files / recovery backup for supervised cleanup.
+            pass
+
+    try:
+        shutil.rmtree(tree, onerror=retry_readonly)
+    except OSError:
+        pass
+
+
+def _source_promotion_journal(target: Path) -> Path:
+    return target.parent / f".{target.name}.promotion.json"
+
+
+def _source_receipt_path(target: Path) -> Path:
+    root = target.parent.parent
+    path = root / "receipts" / (target.name + ".json")
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError("Unsafe provider receipt path")
+    if path.exists() and not path.is_file():
+        raise ValueError("Provider receipt is not a file")
+    return path
+
+
+def _source_receipt_digest(target: Path) -> str | None:
+    path = _source_receipt_path(target)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def _write_promotion_journal(journal: Path, stage: Path, target: Path, backup: Path,
+                             *, receipt_content: bytes | None = None) -> None:
+    if journal.exists() or journal.is_symlink():
+        raise RuntimeError("Pending provider source recovery must be completed first")
+    record = {"version": 1, "stage": stage.name, "backup": backup.name,
+              "had_previous": target.exists()}
+    if receipt_content is not None:
+        record.update(version=2, receipt_before=_source_receipt_digest(target),
+                      receipt_after=hashlib.sha256(receipt_content).hexdigest())
+    # Publish only a complete journal before the first directory rename.
+    fd, temporary = tempfile.mkstemp(prefix=journal.name + ".", dir=journal.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(record, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, journal)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _recover_pending_promotion(target: Path) -> None:
+    """Restore the previous checkout after an interrupted directory swap.
+
+    Only journal-named, direct private siblings may be moved or discarded.
+    Leave ambiguous state untouched and fail closed rather than guessing.
+    """
+    journal = _source_promotion_journal(target)
+    if not journal.exists() and not journal.is_symlink():
+        return
+    try:
+        if journal.is_symlink() or not journal.is_file():
+            raise ValueError("Invalid promotion journal")
+        record = json.loads(journal.read_text(encoding="utf-8"))
+        fields = {"version", "stage", "backup", "had_previous"}
+        version = record["version"]
+        if version == 2:
+            fields |= {"receipt_before", "receipt_after"}
+        if (version not in (1, 2) or set(record) != fields
+                or type(record["had_previous"]) is not bool):
+            raise ValueError("Invalid promotion record")
+        if version == 2:
+            before, after = record["receipt_before"], record["receipt_after"]
+            if (before is not None and (not isinstance(before, str) or not re.fullmatch("[0-9a-f]{64}", before))
+                    or not isinstance(after, str) or not re.fullmatch("[0-9a-f]{64}", after)):
+                raise ValueError("Invalid receipt evidence")
+
+        def sibling(key, kind, suffix):
+            name = record[key]
+            if not isinstance(name, str) or not re.fullmatch(
+                    re.escape(f".{target.name}.{kind}-") + suffix, name):
+                raise ValueError("Invalid journal path")
+            path = target.parent / name
+            if path.is_symlink() or path.resolve() != path or (path.exists() and not path.is_dir()):
+                raise ValueError("Unsafe journal directory")
+            return path
+
+        stage = sibling("stage", "stage", r"[a-zA-Z0-9_-]+")
+        backup = sibling("backup", "backup", r"[0-9a-f]{32}")
+        if target.is_symlink() or target.resolve() != target or (target.exists() and not target.is_dir()):
+            raise ValueError("Unsafe provider target")
+        if version == 2:
+            actual = _source_receipt_digest(target)
+            promoted = (target.is_dir() and not stage.exists()
+                        and backup.exists() == record["had_previous"])
+            if actual == after and promoted and before != after:
+                # Atomic receipt publication is the commit point. Identical
+                # receipts cannot prove publication; conservatively restore the
+                # previous state in that case (the receipt remains consistent).
+                journal.unlink()
+                if backup.is_dir():
+                    _remove_private_checkout(backup)
+                return
+            if actual != before:
+                raise ValueError("Receipt differs from both recoverable transaction states")
+        if record["had_previous"]:
+            if backup.exists():
+                if target.exists():
+                    if stage.exists():
+                        raise ValueError("Ambiguous interrupted source promotion")
+                    os.replace(target, stage)
+                os.replace(backup, target)
+            elif not target.exists():
+                raise ValueError("Previous provider checkout is missing")
+        else:
+            if backup.exists() or (target.exists() and stage.exists()):
+                raise ValueError("Ambiguous interrupted first installation")
+            if target.exists():
+                os.replace(target, stage)
+        journal.unlink()
+        if stage.is_dir():
+            _remove_private_checkout(stage)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise RuntimeError(f"Interrupted provider source promotion needs recovery: {journal}") from exc
+
+
+def _promote_source(stage: Path, target: Path, backup: Path, spec: dict[str, Any],
+                    *, journal: Path | None = None,
+                    receipt_content: bytes | None = None,
+                    receipt_writer: Callable[[Path, bytes], None] | None = None) -> None:
+    """Replace a fully built checkout and optionally commit its receipt atomically."""
+    if (receipt_content is None) != (receipt_writer is None) or (receipt_content is not None and journal is None):
+        raise ValueError("Receipt transaction requires journal and atomic writer")
+    if journal is not None:
+        _write_promotion_journal(journal, stage, target, backup, receipt_content=receipt_content)
+    old_moved = new_moved = False
+    try:
+        if target.exists():
+            os.replace(target, backup)
+            old_moved = True
+        os.replace(stage, target)
+        new_moved = True
+        package = _safe_relative(target, spec["package_subdir"], "package_subdir")
+        entrypoint = _safe_relative(package, spec["entrypoint"], "entrypoint")
+        if not entrypoint.is_file():
+            raise RuntimeError("Promoted provider entrypoint is missing")
+        if receipt_content is not None:
+            receipt_writer(_source_receipt_path(target), receipt_content)
+            if _source_receipt_digest(target) != hashlib.sha256(receipt_content).hexdigest():
+                raise RuntimeError("Provider receipt publication was not verified")
+    except BaseException:
+        if receipt_content is not None:
+            # Verify durable state, not exception timing. A writer could fail
+            # after replacement; in that case the new checkout must remain.
+            _recover_pending_promotion(target)
+            raise
+        try:
+            if new_moved:
+                os.replace(target, stage)
+            if old_moved:
+                os.replace(backup, target)
+        except OSError as rollback_error:
+            raise RuntimeError(
+                f"Provider source promotion rollback failed; previous checkout preserved at {backup}"
+            ) from rollback_error
+        if journal is not None:
+            journal.unlink()
+        raise
+    # The source-only commit point is journal removal; a managed receipt
+    # transaction commits at atomic receipt publication. Cleanup is last.
+    if journal is not None:
+        journal.unlink()
+    if old_moved:
+        # The previous cache is no longer active. Cleanup failure leaves a private
+        # backup for supervised recovery; it cannot invalidate the new checkout.
+        _remove_private_checkout(backup)
+
+
+def reviewed_source_patches(root: Path, provider: str, spec: dict[str, Any]) -> list[dict[str, str]]:
+    """Review the precise ordered patch contents, not just their file names."""
+    patch_root = (root / "provider_patches" / provider).resolve()
+    records = []
+    for relative in spec["patches"]:
+        path = _safe_relative(root, relative, "patch path")
+        try:
+            path.relative_to(patch_root)
+        except ValueError as exc:
+            raise ValueError(f"patch path must stay inside provider_patches/{provider}") from exc
+        if not path.is_file():
+            raise RuntimeError(f"Provider patch is missing: {path}")
+        records.append({"path": relative, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    return records
+
+
+def _build_git_npm_source(
+    root: Path, source_root: Path, spec: dict[str, Any],
+    git: str, node: str, npm_command: list[str], patches: list[dict[str, str]],
+    snapshot_root: Path, *, timeout_seconds: int,
+) -> dict[str, Any]:
+    repository_url = spec["repository_url"]
+    revision = spec["revision"]
+    _run_checked(
+        [git, "clone", "--filter=blob:none", "--no-checkout", repository_url, str(source_root)],
+        cwd=root,
+        timeout_seconds=timeout_seconds,
+        failure_message="Failed to clone provider source into staging",
+    )
 
     _run_checked(
         [git, "-C", str(source_root), "fetch", "--depth", "1", "origin", revision],
@@ -241,17 +500,8 @@ def setup_git_npm_source(
             f"Provider revision mismatch: expected {revision}, got {actual_revision}"
         )
 
-    patch_root = (root / "provider_patches" / provider).resolve()
-    for patch_relative in spec["patches"]:
-        patch_path = _safe_relative(root, patch_relative, "patch path")
-        try:
-            patch_path.relative_to(patch_root)
-        except ValueError as exc:
-            raise ValueError(
-                f"patch path must stay inside provider_patches/{provider}"
-            ) from exc
-        if not patch_path.is_file():
-            raise RuntimeError(f"Provider patch is missing: {patch_path}")
+    for index, record in enumerate(patches):
+        patch_path = snapshot_root / str(index) / Path(record["path"]).name
         _run_checked(
             [git, "-C", str(source_root), "apply", "--check", str(patch_path)],
             cwd=root,
@@ -271,6 +521,19 @@ def setup_git_npm_source(
             timeout_seconds=timeout_seconds,
             failure_message=f"Provider patch apply failed: {patch_path.name}",
         )
+
+    # Collect patch-touched paths before npm creates build artifacts. Include
+    # untracked additions (the legacy reinstall failure) as well as tracked edits.
+    touched = set()
+    for args in (["diff", "--name-only", "--no-renames", "-z", "HEAD"],
+                 ["ls-files", "--others", "--exclude-standard", "-z"]):
+        completed, _, _ = _run_checked(
+            [git, "-C", str(source_root), *args], cwd=root,
+            timeout_seconds=timeout_seconds, failure_message="Failed to inspect patched provider files",
+        )
+        if len(completed.stdout) > 200_000:
+            raise RuntimeError("Provider patch file inventory is unexpectedly large")
+        touched.update(name for name in completed.stdout.split("\0") if name)
 
     package_root = _safe_relative(
         source_root,
@@ -317,6 +580,17 @@ def setup_git_npm_source(
     if not entrypoint.is_file():
         raise RuntimeError(f"Provider entrypoint was not built: {entrypoint}")
 
+    touched.add(entrypoint.relative_to(source_root).as_posix())
+    integrity = []
+    for relative in sorted(touched):
+        path = _safe_relative(source_root, relative, "patched file")
+        if path.exists() and not path.is_file():
+            raise RuntimeError("Patched provider path is not a regular file")
+        integrity.append({
+            "path": relative,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+        })
+
     return {
         "kind": SOURCE_KIND_GIT_NPM,
         "repository_url": repository_url,
@@ -326,4 +600,6 @@ def setup_git_npm_source(
         "entrypoint": str(entrypoint),
         "node_version": node_stdout.strip(),
         "patches": list(spec["patches"]),
+        "patch_hashes": patches,
+        "source_integrity": integrity,
     }

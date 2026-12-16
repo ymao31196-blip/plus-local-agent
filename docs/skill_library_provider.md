@@ -4,11 +4,11 @@ Skill Library是PLA的可选Provider，代码位于独立的`chatgpt-skill-libra
 
 ## Desktop一键安装（新版构建）
 
-新版PLA Desktop的安装包在构建时包含审核过的`chatgpt_skill_library-0.5.0-py3-none-any.whl`。在**组件与MCP插件**选择`skill-library`，直接点击**安装 / 修复**并审阅SHA-256计划即可；安装后仍须单独**启用并连接**，再登记自己的Skill Source。普通用户无需下载Skill Library服务端源码，也不会获得开发者的私人Skill或访问权限。
+新版PLA Desktop的安装包在构建时包含审核过的`chatgpt_skill_library-0.5.1-py3-none-any.whl`。在**组件与MCP插件**选择`skill-library`，直接点击**安装 / 修复**并审阅SHA-256计划即可；安装后仍须单独**启用并连接**，再登记自己的Skill Source。普通用户无需下载Skill Library服务端源码，也不会获得开发者的私人Skill或访问权限。
 
-安装包只包含v0.5.0服务端模块。其SHA-256固定为`869bd376af7c729172283017b36c694ad0fc128c5d54ffa7a897ce4b4d3f1eb0`，校验失败会拒绝安装。升级时先建立新的独立Python环境并完成前后校验，失败会尝试恢复旧环境；Source配置、缓存、访问授权保留在环境目录之外。高级安装依然支持指定已审阅的本地源码或Wheel。
+安装包只包含v0.5.1服务端模块。其SHA-256固定为`cbaaaeb1cf5146198a386990b7ec895e36abbd92b61a18f2dc0b5649d84333d1`，校验失败会拒绝安装。升级时先建立新的独立Python环境并完成前后校验，失败会尝试恢复旧环境；Source配置、缓存、访问授权保留在环境目录之外。高级安装依然支持指定已审阅的本地源码或Wheel。
 
-构建安装包的开发者需要一份干净的独立仓库检出（已验证的commit `13cc22435152d475e72e4cfe1aa0dc4e0657d16f`）。默认位置为`workspace/skill-library`，也可在`desktop/packaging/build.ps1`指定`-SkillLibrarySource`；构建脚本生成并校验Wheel后嵌入Desktop资源。该开发期输入**不应出现在终端用户安装流程中**。Skill Library原创部分已在独立仓库标注Apache-2.0，仍须核查所引入第三方内容的许可证。本说明描述当前待发布源码；已安装旧版Desktop不会自动获得新能力。
+构建安装包的开发者需要一份干净的独立仓库检出（已验证的commit `3075cbd05e855e43321dc9e63330cd352adfd48a`）。默认位置为`workspace/skill-library`，也可在`desktop/packaging/build.ps1`指定`-SkillLibrarySource`；构建脚本使用setuptools 79.0.1生成并校验Wheel后嵌入Desktop资源；也可使用`-SkillLibraryWheel`参数指向已审核的精确版本Wheel，避免生成器差异。该开发期输入**不应出现在终端用户安装流程中**。Skill Library原创部分已在独立仓库标注Apache-2.0，仍须核查所引入第三方内容的许可证。本说明描述当前待发布源码；已安装旧版Desktop不会自动获得新能力。
 
 RC16候选版的Desktop把「Skill列表」与「Skills管理」合并为唯一「Skill Library」主导航入口。列表直接提供查看正文、单项启停、筛选、同步来源以及「仅刷新缓存」；「管理来源与权限」二级页面提供本地/GitHub来源登记、自动生成来源ID、重复来源识别、来源同步、整体启停、移除登记与独立读写授权。移除来源会删除其服务端登记、缓存与单项启停记录，但不会删除原始文件或远端仓库；保存权限后需重新连接Provider生效。来源草稿在当前WebView本地存储中保留，上次未填写的字段保持空白并显示提示占位。
 
@@ -19,11 +19,11 @@ GUI不再展示17项MCP接口的参数表单。ChatGPT仍可调用原有的`prep
 原有PLA源码部署与Desktop安装方式不同。`setup_providers.ps1 -Provider skill-library`负责安装Provider的Python依赖；独立Skill Library Python包可以按以下方式安装：
 
 1. 将已取得访问权限的Skill Library源码放到`workspace/skill-library`，保留`src/skill_library/server.py`。PLA入口会在该位置加载源码。
-2. 运行`setup_skill_library.ps1`，向`.provider_envs/skill-library/Scripts/python.exe`安装Skill Library 0.5.0包。PLA入口会在没有本地源码目录时使用已安装的包。
+2. 运行`setup_skill_library.ps1`，向`.provider_envs/skill-library/Scripts/python.exe`安装Skill Library 0.5.1包。PLA入口会在没有本地源码目录时使用已安装的包。
 
 不要把仅有`SKILL.md`的个人Skills仓库当成Skill Library服务端源码。它们属于用户随后登记的**Source**。
 
-已取得Skill Library代码访问权限的用户，可从独立仓库克隆对应`v0.5.0`标签到`workspace/skill-library`，然后执行`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\setup_skill_library.ps1`。也可以提供已获得的本地Wheel：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\setup_skill_library.ps1 -SourcePath C:\\path\\chatgpt_skill_library-0.5.0-py3-none-any.whl`。只检查本地来源可使用`-ValidateOnly`。PLA主安装器支持`-SkillLibraryPackage <本地源码目录或Wheel路径>`，省去独立执行安装脚本的步骤。两种方式都不会自动开放任何本地Skill读写权限。独立仓库如处于私有状态，用户需要自行获得合法代码访问权限；不能假设所有GitHub访问者都能下载。
+独立仓库的v0.5.1标签完成发布后，已取得Skill Library代码访问权限的用户可从独立仓库克隆对应`v0.5.1`标签到`workspace/skill-library`，然后执行`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\setup_skill_library.ps1`。也可以提供已获得的本地Wheel：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\setup_skill_library.ps1 -SourcePath C:\\path\\chatgpt_skill_library-0.5.1-py3-none-any.whl`。只检查本地来源可使用`-ValidateOnly`。PLA主安装器支持`-SkillLibraryPackage <本地源码目录或Wheel路径>`，省去独立执行安装脚本的步骤。两种方式都不会自动开放任何本地Skill读写权限。独立仓库如处于私有状态，用户需要自行获得合法代码访问权限；不能假设所有GitHub访问者都能下载。
 
 ## 配置
 
@@ -75,9 +75,11 @@ v0.5首次GitHub上传：先通过`skill-library.publish-plan`确定来源和仓
 
 ## Skill主动发现与执行路径
 
-对于论文润色、学术报告、复杂文档编辑或其他可能有对应Skill的任务，ChatGPT应优先考虑调用`skill-library.find(query=..., include_best_content=true)`。一次调用返回已启用来源的匹配元数据，以及排名第一Skill的`loaded`正文与完整来源标识。ChatGPT需要自行检查候选相关性：当`loaded.content`已经存在，并且`loaded.ref`等于所选Skill的`ref`时，直接应用已返回的内容，**不要再次调用`skill-library.load`读取相同的ref**。仅在`loaded`不存在、选择了另一个ref或明确需要重新读取时才调用`load`。旧调用省略`include_best_content`时保持原返回结构。简单问题无需机械搜索。Skill属于建议性工作流程，不会获得额外权限。
+新本地任务先调用`capability_search`发现组件与相关Skill摘要，选择后通过`capability_invoke`调用`skill-library.load`并传递来源限定ref。旧Provider若没有元数据接口，可回退到`skill-library.find(query=..., include_best_content=true)`；若find已返回所选ref的完整正文，直接复用，不要重复load。简单问题无需机械搜索。Skill属于建议性工作流程，不会获得额外权限。
 
-PLA只暴露新版多来源的17个工具；旧单来源工具仍保留在Skill Library独立服务端以兼容直接访问服务端的旧客户端，但不经PLA路由。旧缓存不会被删除。ChatGPT客户端是否主动触发仍取决于模型决策，应在新会话中验证。
+PLA暴露新版多来源的17个既有工具及1个只读元数据目录，共18项工具；旧单来源工具仍保留在Skill Library独立服务端以兼容直接访问服务端的旧客户端，但不经PLA路由。旧缓存不会被删除。
+
+顶层`capability_search`调用组件发现机制时，已连接的Skill Library可通过`skill-library.metadata`返回当前启用Skill的匹配描述和来源限定ref。通过`component_expand`展开Skill组件可浏览首批元数据，后续分页使用metadata接口的next_offset与revision。完整正文仍通过`skill-library.load`按需读取；元数据不执行脚本，不扩展权限。该功能沿用独立服务的既有工具，v0.5.1增加生命周期持久化恢复和互斥。ChatGPT自主触发需在重连后的新会话中验证。
 
 ## Skill发现性能与独立验收
 
@@ -87,6 +89,6 @@ Skill Library采用受控的独立Python stdio Provider。基准测试表明：P
 
 ## 升级与验证
 
-安装或更换Skill Library服务端后，通过PLA的`runtime.provider_reload`重新发现17项工具，然后运行`runtime.provider_status`或`provider_doctor`确认健康状态；更改独立Provider时无需重启整套PLA。若报缺少`skill_library`模块，先检查独立包是否实际安装在Provider运行环境中。
+安装或更换Skill Library服务端后，通过PLA的`runtime.provider_reload`重新发现18项工具，然后运行`runtime.provider_status`或`provider_doctor`确认健康状态；更改独立Provider时无需重启整套PLA。若报缺少`skill_library`模块，先检查独立包是否实际安装在Provider运行环境中。
 
 重要限制：配置与身份隔离是**按服务部署实例**实现的。不能将同一个无多租户隔离的Provider实例公开给彼此不信任的不同用户。

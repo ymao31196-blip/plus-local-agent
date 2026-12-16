@@ -1,0 +1,3379 @@
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -17,9 +17,10 @@
+ 
+ # ==================== COM Object Getters ====================
+ 
+-function Get-WpsExcel {
++function Get-WpsExcel([switch]$ExistingOnly) {
+     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Ket.Application') }
+     catch {
++        if ($ExistingOnly) { return $null }
+         try {
+             $app = New-Object -ComObject 'Ket.Application'
+             if ($app) { return $app }
+@@ -39,19 +40,10 @@
+     }
+ }
+ 
+-# Resolve an explicitly requested worksheet without falling back to another sheet.
+-function Get-TargetExcelSheet($excel, $p) {
+-    $wb = $excel.ActiveWorkbook
+-    if ($null -eq $wb) { throw "No active workbook" }
+-    if ($null -ne $p.sheet -and [string]::IsNullOrWhiteSpace([string]$p.sheet)) { throw "Worksheet name must not be empty" }
+-    $sheet = if ($null -ne $p.sheet) { $wb.Sheets.Item([string]$p.sheet) } else { $excel.ActiveSheet }
+-    if ($null -eq $sheet) { throw "Worksheet not found or no active worksheet" }
+-    return $sheet
+-}
+-
+-function Get-WpsWord {
++function Get-WpsWord([switch]$ExistingOnly) {
+     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Kwps.Application') }
+     catch {
++        if ($ExistingOnly) { return $null }
+         try {
+             $app = New-Object -ComObject 'Kwps.Application'
+             if ($app) { return $app }
+@@ -71,9 +63,10 @@
+     }
+ }
+ 
+-function Get-WpsPpt {
++function Get-WpsPpt([switch]$ExistingOnly) {
+     try { return [System.Runtime.InteropServices.Marshal]::GetActiveObject('Kwpp.Application') }
+     catch {
++        if ($ExistingOnly) { return $null }
+         try {
+             $app = New-Object -ComObject Kwpp.Application
+             try { $app.Visible = $true } catch {}
+@@ -97,15 +90,184 @@
+     }
+ }
+ 
+-# 解析目标演示文稿：优先按 presentationName 精确定位（避免多文稿打开时 ActivePresentation 漂移），
+-# 未提供则回退到当前活动文稿；提供了但找不到则返回 $null（让调用方报明确错误，而不是误改其它文稿）。
+-function Get-TargetPres($ppt, $p) {
+-    if ($null -eq $ppt) { return $null }
+-    if ($null -ne $p.presentationName) {
+-        if ([string]::IsNullOrWhiteSpace([string]$p.presentationName)) { return $null }
+-        try { return $ppt.Presentations.Item([string]$p.presentationName) } catch { return $null }
+-    }
+-    return $ppt.ActivePresentation
++# Resolve a document from its app collection without relying on mutable global focus.
++function Test-OfficeIdentity($left, $right) {
++    if ($null -eq $left -or $null -eq $right) { return $false }
++    if ([object]::ReferenceEquals($left, $right)) { return $true }
++    # One COM apartment per bridge request; compare canonical IUnknown identity.
++    if ([Runtime.InteropServices.Marshal]::IsComObject($left) -and [Runtime.InteropServices.Marshal]::IsComObject($right)) {
++        $a = [IntPtr]::Zero; $b = [IntPtr]::Zero
++        try {
++            $a = [Runtime.InteropServices.Marshal]::GetIUnknownForObject($left)
++            $b = [Runtime.InteropServices.Marshal]::GetIUnknownForObject($right)
++            return ($a -eq $b)
++        } finally {
++            if ($a -ne [IntPtr]::Zero) { [void][Runtime.InteropServices.Marshal]::Release($a) }
++            if ($b -ne [IntPtr]::Zero) { [void][Runtime.InteropServices.Marshal]::Release($b) }
++        }
++    }
++    return $false
++}
++
++function Test-OfficeSelector($item, [string]$selector) {
++    $key = $selector.Replace('/', '\')
++    return ([string]::Equals([string]$item.Name, $key, [StringComparison]::OrdinalIgnoreCase) -or
++        [string]::Equals(([string]$item.FullName).Replace('/', '\'), $key, [StringComparison]::OrdinalIgnoreCase))
++}
++
++function Resolve-OfficeTarget($collection, $selector, [string]$kind) {
++    if ($null -eq $collection -or [int]$collection.Count -eq 0) { throw "No open $kind document" }
++    if ($null -eq $selector) {
++        if ($collection.Count -ne 1) { throw "Ambiguous $kind target: multiple documents are open. Specify targetDocument using exact name or full path." }
++        return ,$collection.Item(1)
++    }
++    if ($selector -isnot [string] -or [string]::IsNullOrWhiteSpace($selector)) { throw "targetDocument must be a non-empty exact name or full path" }
++    $matches = @()
++    for ($i = 1; $i -le $collection.Count; $i++) {
++        $item = $collection.Item($i)
++        if (Test-OfficeSelector $item $selector) { $matches += ,$item }
++    }
++    if ($matches.Count -ne 1) { throw "Office target missing or ambiguous: $selector. Use the open-document list and an exact full path." }
++    return ,$matches[0]
++}
++
++function Get-OfficeTargetSelector($legacy) {
++    $selector = $script:BridgeParams.targetDocument
++    if ($null -ne $legacy) {
++        if ($legacy -isnot [string] -or [string]::IsNullOrWhiteSpace($legacy)) { throw "Invalid legacy document name" }
++        if ($null -ne $selector -and -not [string]::Equals(([string]$selector).Replace('/', '\'), $legacy.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase)) {
++            throw "Conflicting document selectors: targetDocument and legacy name"
++        }
++        $selector = $legacy
++    }
++    return $selector
++}
++
++function Remember-OfficeTarget($item, [string]$kind) {
++    if ($null -eq $item) { throw "No $kind document" }
++    $script:BridgeTarget = @{ appType = $kind; name = [string]$item.Name; path = [string]$item.FullName }
++    return ,$item
++}
++
++function Get-TargetWorkbook($excel, $legacy = $null, [switch]$DiscoverActive) {
++    if ($null -eq $excel) { throw "WPS Excel not accessible; open a workbook first" }
++    if ($null -ne $script:BoundWorkbook) { return ,$script:BoundWorkbook }
++    $selector = Get-OfficeTargetSelector $legacy
++    $item = if ($DiscoverActive -and $null -eq $selector) { $excel.ActiveWorkbook } else { Resolve-OfficeTarget $excel.Workbooks $selector "Excel" }
++    $script:BoundWorkbook = Remember-OfficeTarget $item "excel"
++    return ,$script:BoundWorkbook
++}
++
++function Get-TargetDocument($word, $legacy = $null, [switch]$DiscoverActive) {
++    if ($null -eq $word) { throw "WPS Word not accessible; open a document first" }
++    if ($null -ne $script:BoundDocument) { return ,$script:BoundDocument }
++    $selector = Get-OfficeTargetSelector $legacy
++    $item = if ($DiscoverActive -and $null -eq $selector) { $word.ActiveDocument } else { Resolve-OfficeTarget $word.Documents $selector "Word" }
++    $script:BoundDocument = Remember-OfficeTarget $item "word"
++    return ,$script:BoundDocument
++}
++
++function Get-TargetPres($ppt, $p, $legacy = $null, [switch]$DiscoverActive) {
++    if ($null -eq $ppt) { throw "WPS PPT not accessible; open a presentation first" }
++    if ($null -ne $script:BoundPresentation) { return ,$script:BoundPresentation }
++    if ($null -eq $legacy) { $legacy = $p.presentationName }
++    $selector = Get-OfficeTargetSelector $legacy
++    $item = if ($DiscoverActive -and $null -eq $selector) { $ppt.ActivePresentation } else { Resolve-OfficeTarget $ppt.Presentations $selector "PPT" }
++    $script:BoundPresentation = Remember-OfficeTarget $item "ppt"
++    return ,$script:BoundPresentation
++}
++
++function Get-TargetExcelSheet($excel, $p) {
++    $wb = Get-TargetWorkbook $excel
++    $selector = $p.sheet
++    if ($null -eq $selector -or ($selector -is [int] -and $selector -eq 0)) {
++        $sheet = $wb.ActiveSheet
++    } else {
++        if ($selector -isnot [string] -or [string]::IsNullOrWhiteSpace($selector)) { throw "Worksheet name must be non-empty" }
++        $sheet = $wb.Sheets.Item($selector)
++    }
++    if ($null -eq $sheet) { throw "Worksheet not found or no active worksheet in target workbook" }
++    return ,$sheet
++}
++
++# UI-dependent operations require exactly one target window, with the expected owner.
++# No global active-window fallback for an explicitly selected document.
++function Get-TargetExcelWindow($excel, $sheet) {
++    $wb = Get-TargetWorkbook $excel
++    if ($wb.Windows.Count -ne 1) { throw "Excel target requires exactly one workbook window" }
++    $window = $wb.Windows.Item(1)
++    if (-not (Test-OfficeIdentity $window.ActiveSheet $sheet)) { throw "Target sheet is not active in its workbook window" }
++    return ,$window
++}
++
++function Get-TargetExcelSelection($excel, $sheet) {
++    $window = Get-TargetExcelWindow $excel $sheet
++    if (-not (Test-OfficeIdentity $excel.ActiveWorkbook (Get-TargetWorkbook $excel))) { throw "Activate the target workbook before using its current selection" }
++    $sel = $window.RangeSelection
++    if ($null -eq $sel -or -not (Test-OfficeIdentity $sel.Parent $sheet)) { throw "Excel selection does not belong to target sheet" }
++    return ,$sel
++}
++
++function Get-TargetWordRange($word, $doc) {
++    if ($doc.Windows.Count -ne 1) { throw "Word target requires exactly one document window for cursor/selection operations" }
++    if (-not (Test-OfficeIdentity $word.ActiveDocument $doc)) { throw "Activate the target Word document before using its cursor or selection" }
++    $range = $doc.Windows.Item(1).Selection.Range.Duplicate
++    if ($null -eq $range -or -not (Test-OfficeIdentity $range.Document $doc)) { throw "Word selection does not belong to target document" }
++    return ,$range
++}
++
++function Get-TargetPptWindow($pres) {
++    if ($pres.Windows.Count -ne 1) { throw "PPT target requires exactly one presentation window" }
++    $window = $pres.Windows.Item(1)
++    if ($null -eq $window -or -not (Test-OfficeIdentity $window.Presentation $pres)) { throw "PPT window does not belong to target presentation" }
++    return ,$window
++}
++
++function Get-TargetPptSlideIndex($pres, $index) {
++    if ($null -ne $index) { return $index }
++    $window = Get-TargetPptWindow $pres
++    return $window.Selection.SlideRange.SlideIndex
++}
++
++function Get-SharedOfficeApplication($p) {
++    $kind = $p.appType
++    if ($null -ne $kind -and $kind -notin @("excel", "word", "ppt")) { throw "appType must be excel, word or ppt" }
++    $apps = @()
++    if ($null -eq $kind -or $kind -eq "excel") {
++        $app = Get-WpsExcel -ExistingOnly
++        if ($null -ne $app -and $app.Workbooks.Count -gt 0) { $apps += @{kind="excel";app=$app} }
++    }
++    if ($null -eq $kind -or $kind -eq "word") {
++        $app = Get-WpsWord -ExistingOnly
++        if ($null -ne $app -and $app.Documents.Count -gt 0) { $apps += @{kind="word";app=$app} }
++    }
++    if ($null -eq $kind -or $kind -eq "ppt") {
++        $app = Get-WpsPpt -ExistingOnly
++        if ($null -ne $app -and $app.Presentations.Count -gt 0) { $apps += @{kind="ppt";app=$app} }
++    }
++    if ($apps.Count -ne 1) { throw "No unique open Office application. Specify appType and targetDocument; discovery does not launch applications." }
++    return $apps[0]
++}
++
++function Get-SharedOfficeDocument($entry, $p) {
++    switch ($entry.kind) {
++        "excel" { return ,(Get-TargetWorkbook $entry.app) }
++        "word" { return ,(Get-TargetDocument $entry.app) }
++        "ppt" { return ,(Get-TargetPres $entry.app $p) }
++    }
++}
++
++function Get-SharedOfficeSelection($entry, $doc, $p) {
++    switch ($entry.kind) {
++        "excel" { return ,(Get-TargetExcelSelection $entry.app (Get-TargetExcelSheet $entry.app $p)) }
++        "word" { return ,(Get-TargetWordRange $entry.app $doc) }
++        "ppt" {
++            if (-not (Test-OfficeIdentity $entry.app.ActivePresentation $doc)) { throw "Activate the target presentation before using its selection" }
++            $range = (Get-TargetPptWindow $doc).Selection.TextRange
++            if ($null -eq $range) { throw "PPT selection has no text" }
++            return ,$range
++        }
++    }
+ }
+ 
+ # 在一个 TextFrame 内查找替换：先精确匹配(保留原换行)；多行 find 未命中时，把 \r\n/\r/\v 与 \n 规范化后再匹配并写回。返回是否发生替换。
+@@ -288,11 +450,16 @@
+ 
+ $ErrorActionPreference = "Stop"
+ $script:BridgeResponse = $null
++$script:BridgeTarget = $null
++$script:BoundWorkbook = $null
++$script:BoundDocument = $null
++$script:BoundPresentation = $null
+ try {
+     if ($ParamsFromStdin) { $Params = [Console]::In.ReadToEnd() }
+     if ($Params.TrimStart() -notmatch '^\{') { throw "Params must be a JSON object" }
+     $p = ConvertFrom-Json -InputObject $Params -ErrorAction Stop
+     if ($null -eq $p -or $p -isnot [pscustomobject]) { throw "Params must be a JSON object" }
++    $script:BridgeParams = $p
+     & {
+ switch ($Action) {
+ 
+@@ -306,165 +473,55 @@
+     }
+ 
+     "getAppInfo" {
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel) {
+-            $hasSelection = $false
+-            try { $hasSelection = ($null -ne $excel.Selection) } catch {}
+-            Output-Json @{ success = $true; data = @{ appType = "excel"; appName = $excel.Name; hasSelection = $hasSelection } }
+-            exit
+-        }
+-        $word = Get-WpsWord
+-        if ($null -ne $word) {
+-            $hasSelection = $false
+-            try { $hasSelection = ($null -ne $word.Selection) } catch {}
+-            Output-Json @{ success = $true; data = @{ appType = "word"; appName = $word.Name; hasSelection = $hasSelection } }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt) {
+-            $hasSelection = $false
+-            try { $hasSelection = ($null -ne $ppt.ActiveWindow.Selection) } catch {}
+-            Output-Json @{ success = $true; data = @{ appType = "ppt"; appName = $ppt.Name; hasSelection = $hasSelection } }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No WPS application running" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $hasSelection = $false
++        try { $hasSelection = ($null -ne (Get-SharedOfficeSelection $entry $doc $p)) } catch {}
++        Output-Json @{ success = $true; data = @{ appType = $entry.kind; appName = $entry.app.Name; hasSelection = $hasSelection; name = $doc.Name; path = $doc.FullName } }
+     }
+ 
+     "getSelectedText" {
+-        $word = Get-WpsWord
+-        if ($null -ne $word) {
+-            try {
+-                $text = $word.Selection.Text
+-                Output-Json @{ success = $true; data = @{ text = $text.Trim() } }
+-            } catch {
+-                Output-Json @{ success = $false; error = "Word selection not available" }
+-            }
+-            exit
+-        }
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel) {
+-            try {
+-                $sel = $excel.Selection
+-                $text = if ($sel -is [string]) { $sel } else { $sel.Text }
+-                Output-Json @{ success = $true; data = @{ text = [string]$text } }
+-            } catch {
+-                Output-Json @{ success = $false; error = "Excel selection not available" }
+-            }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt) {
+-            try {
+-                $sel = $ppt.ActiveWindow.Selection
+-                if ($sel -and $sel.TextRange) {
+-                    $text = $sel.TextRange.Text
+-                    Output-Json @{ success = $true; data = @{ text = [string]$text } }
+-                } else {
+-                    Output-Json @{ success = $false; error = "PPT selection has no text" }
+-                }
+-            } catch {
+-                Output-Json @{ success = $false; error = "PPT selection not available" }
+-            }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No WPS application running" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $selection = Get-SharedOfficeSelection $entry $doc $p
++        if ($entry.kind -eq "excel" -and $selection.Count -ne 1) { throw "Selected text requires exactly one Excel cell" }
++        Output-Json @{ success = $true; data = @{ text = [string]$selection.Text } }
+     }
+ 
+     "setSelectedText" {
+-        $text = if ($null -ne $p.text) { [string]$p.text } else { "" }
+-        $word = Get-WpsWord
+-        if ($null -ne $word) {
+-            try {
+-                $word.Selection.Text = $text
+-                Output-Json @{ success = $true }
+-            } catch {
+-                Output-Json @{ success = $false; error = "Word selection not available" }
+-            }
+-            exit
+-        }
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel) {
+-            try {
+-                $sel = $excel.Selection
+-                $sel.Value2 = $text
+-                Output-Json @{ success = $true }
+-            } catch {
+-                Output-Json @{ success = $false; error = "Excel selection not available" }
+-            }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt) {
+-            try {
+-                $sel = $ppt.ActiveWindow.Selection
+-                if ($sel -and $sel.TextRange) {
+-                    $sel.TextRange.Text = $text
+-                    Output-Json @{ success = $true }
+-                } else {
+-                    Output-Json @{ success = $false; error = "PPT selection has no text" }
+-                }
+-            } catch {
+-                Output-Json @{ success = $false; error = "PPT selection not available" }
+-            }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No WPS application running" }
++        if ($null -eq $p.text -or $p.text -isnot [string]) { throw "text must be a string" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $selection = Get-SharedOfficeSelection $entry $doc $p
++        if ($entry.kind -eq "excel") {
++            if ($selection.Count -ne 1) { throw "Selected text requires exactly one Excel cell" }
++            $selection.Value2 = $p.text
++        } else {
++            $selection.Text = $p.text
++        }
++        Output-Json @{ success = $true }
+     }
+ 
+     "save" {
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel -and $null -ne $excel.ActiveWorkbook) {
+-            $excel.ActiveWorkbook.Save()
+-            Output-Json @{ success = $true; app = "excel" }
+-            exit
+-        }
+-        $word = Get-WpsWord
+-        if ($null -ne $word -and $null -ne $word.ActiveDocument) {
+-            $word.ActiveDocument.Save()
+-            Output-Json @{ success = $true; app = "word" }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt -and $null -ne $ppt.ActivePresentation) {
+-            $ppt.ActivePresentation.Save()
+-            Output-Json @{ success = $true; app = "ppt" }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No active document" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        [void]$doc.Save()
++        Output-Json @{ success = $true; app = $entry.kind; data = @{ appType=$entry.kind; path=$doc.FullName } }
+     }
+ 
+     "saveAs" {
+         $path = $p.path
+-        if (-not $path) { Output-Json @{ success = $false; error = "Path required" }; exit }
+-        $appType = if ($p.appType) { $p.appType } else { Get-AppTypeByExtension $path }
+-        if ($appType -eq 'excel') {
+-            $excel = Get-WpsExcel
+-            if ($null -eq $excel -or $null -eq $excel.ActiveWorkbook) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-            $format = Get-ExcelFileFormat $p.format
+-            if ($null -ne $format) { $excel.ActiveWorkbook.SaveAs($path, $format) }
+-            else { $excel.ActiveWorkbook.SaveAs($path) }
+-            Output-Json @{ success = $true; data = @{ path = $path; appType = "excel" } }
+-            exit
+-        }
+-        if ($appType -eq 'word') {
+-            $word = Get-WpsWord
+-            if ($null -eq $word -or $null -eq $word.ActiveDocument) { Output-Json @{ success = $false; error = "No active document" }; exit }
+-            $format = Get-WordSaveFormat $p.format
+-            if ($null -ne $format) { $word.ActiveDocument.SaveAs($path, $format) }
+-            else { $word.ActiveDocument.SaveAs($path) }
+-            Output-Json @{ success = $true; data = @{ path = $path; appType = "word" } }
+-            exit
+-        }
+-        if ($appType -eq 'ppt') {
+-            $ppt = Get-WpsPpt
+-            if ($null -eq $ppt -or $null -eq $ppt.ActivePresentation) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+-            $format = Get-PptSaveFormat $p.format
+-            if ($null -ne $format) { $ppt.ActivePresentation.SaveAs($path, $format) }
+-            else { $ppt.ActivePresentation.SaveAs($path) }
+-            Output-Json @{ success = $true; data = @{ path = $path; appType = "ppt" } }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "Unknown app type" }
++        if (-not $path) { throw "Path required" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $format = switch ($entry.kind) {
++            "excel" { Get-ExcelFileFormat $p.format }
++            "word" { Get-WordSaveFormat $p.format }
++            "ppt" { Get-PptSaveFormat $p.format }
++        }
++        if ($null -ne $format) { [void]$doc.SaveAs($path, $format) }
++        else { [void]$doc.SaveAs($path) }
++        Output-Json @{ success = $true; data = @{ path = $doc.FullName; outputPath=$doc.FullName; appType = $entry.kind } }
+     }
+ 
+     "openFile" {
+@@ -510,77 +567,40 @@
+     }
+ 
+     "convertToPDF" {
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel -and $null -ne $excel.ActiveWorkbook) {
+-            $wb = $excel.ActiveWorkbook
+-            $sourcePath = $wb.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, 'pdf') }
+-            $wb.ExportAsFixedFormat(0, $outputPath)
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "excel" } }
+-            exit
+-        }
+-        $word = Get-WpsWord
+-        if ($null -ne $word -and $null -ne $word.ActiveDocument) {
+-            $doc = $word.ActiveDocument
+-            $sourcePath = $doc.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, 'pdf') }
+-            $doc.ExportAsFixedFormat($outputPath, 17)
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "word" } }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt -and $null -ne $ppt.ActivePresentation) {
+-            $pres = Get-TargetPres $ppt $p
+-            $sourcePath = $pres.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, 'pdf') }
+-            $pres.SaveAs($outputPath, 32)
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "ppt" } }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No active document" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $sourcePath = $doc.FullName
++        $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, 'pdf') }
++        switch ($entry.kind) {
++            "excel" { [void]$doc.ExportAsFixedFormat(0, $outputPath) }
++            "word" { [void]$doc.ExportAsFixedFormat($outputPath, 17) }
++            "ppt" { [void]$doc.SaveAs($outputPath, 32) }
++        }
++        Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = $entry.kind } }
+     }
+ 
+     "convertFormat" {
+         $targetFormat = $p.targetFormat
+-        if (-not $targetFormat) { Output-Json @{ success = $false; error = "targetFormat required" }; exit }
+-        $excel = Get-WpsExcel
+-        if ($null -ne $excel -and $null -ne $excel.ActiveWorkbook) {
+-            $wb = $excel.ActiveWorkbook
+-            $sourcePath = $wb.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, $targetFormat) }
+-            $format = Get-ExcelFileFormat $targetFormat
+-            if ($null -ne $format) { $wb.SaveAs($outputPath, $format) } else { $wb.SaveAs($outputPath) }
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "excel"; targetFormat = $targetFormat } }
+-            exit
+-        }
+-        $word = Get-WpsWord
+-        if ($null -ne $word -and $null -ne $word.ActiveDocument) {
+-            $doc = $word.ActiveDocument
+-            $sourcePath = $doc.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, $targetFormat) }
+-            $format = Get-WordSaveFormat $targetFormat
+-            if ($null -ne $format) { $doc.SaveAs($outputPath, $format) } else { $doc.SaveAs($outputPath) }
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "word"; targetFormat = $targetFormat } }
+-            exit
+-        }
+-        $ppt = Get-WpsPpt
+-        if ($null -ne $ppt -and $null -ne $ppt.ActivePresentation) {
+-            $pres = Get-TargetPres $ppt $p
+-            $sourcePath = $pres.FullName
+-            $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, $targetFormat) }
+-            $format = Get-PptSaveFormat $targetFormat
+-            if ($null -ne $format) { $pres.SaveAs($outputPath, $format) } else { $pres.SaveAs($outputPath) }
+-            Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = "ppt"; targetFormat = $targetFormat } }
+-            exit
+-        }
+-        Output-Json @{ success = $false; error = "No active document" }
++        if (-not $targetFormat) { throw "targetFormat required" }
++        $entry = Get-SharedOfficeApplication $p
++        $doc = Get-SharedOfficeDocument $entry $p
++        $sourcePath = $doc.FullName
++        $outputPath = if ($p.outputPath) { $p.outputPath } else { [System.IO.Path]::ChangeExtension($sourcePath, $targetFormat) }
++        $format = switch ($entry.kind) {
++            "excel" { Get-ExcelFileFormat $targetFormat }
++            "word" { Get-WordSaveFormat $targetFormat }
++            "ppt" { Get-PptSaveFormat $targetFormat }
++        }
++        if ($null -eq $format) { throw "Unsupported format for the selected application" }
++        [void]$doc.SaveAs($outputPath, $format)
++        Output-Json @{ success = $true; data = @{ sourcePath = $sourcePath; outputPath = $outputPath; appType = $entry.kind; targetFormat = $targetFormat } }
+     }
+ 
+     # ==================== Excel Basic ====================
+     "getActiveWorkbook" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel -DiscoverActive
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $sheets = @()
+         for ($i = 1; $i -le $wb.Sheets.Count; $i++) { $sheets += $wb.Sheets.Item($i).Name }
+@@ -588,7 +608,7 @@
+     }
+ 
+     "getCellValue" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+@@ -607,7 +627,7 @@
+     "setCellValue" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if ($null -eq $p.row -or [double]$p.row -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row) { throw "Row must be a positive integer" }
+@@ -622,7 +642,7 @@
+     }
+ 
+     "getRangeData" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+@@ -644,7 +664,7 @@
+     "setRangeData" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not $p.range) { throw "Range is required" }
+@@ -676,11 +696,11 @@
+     }
+ 
+     "diagnoseFormula" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $cell = $sheet.Range($p.cell)
+         $value = $cell.Value2
+         $formula = $cell.Formula
+@@ -711,11 +731,11 @@
+     }
+ 
+     "cleanData" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = if ($p.sheet) { $wb.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $opsResult = @()
+         foreach ($op in $p.operations) {
+@@ -763,12 +783,12 @@
+     }
+ 
+     "createPivotTable" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $sourceRange = Get-RangeFromAddress $wb $p.sourceRange
+-        $destSheet = if ($p.destinationSheet) { $wb.Sheets.Item($p.destinationSheet) } else { $excel.ActiveSheet }
++        $destSheet = Get-TargetExcelSheet $excel @{ sheet = $p.destinationSheet }
+         $destCell = $destSheet.Range($p.destinationCell)
+         $pivotName = if ($p.tableName) { $p.tableName } else { "PivotTable" + [Guid]::NewGuid().ToString("N").Substring(0, 6) }
+         $cache = $wb.PivotCaches().Create(1, $sourceRange)
+@@ -803,11 +823,11 @@
+     }
+ 
+     "updatePivotTable" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $table = $null
+         if ($p.pivotTableName) {
+             try { $table = $sheet.PivotTables($p.pivotTableName) } catch {}
+@@ -886,7 +906,7 @@
+     "setFormula" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not ([string]$p.formula).StartsWith("=")) { throw "Formula must start with =" }
+@@ -915,7 +935,7 @@
+     "setCellFormat" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not $p.range) { throw "Range is required" }
+@@ -958,7 +978,7 @@
+     }
+ 
+     "setCellStyle" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if (-not $p.range -or [string]::IsNullOrWhiteSpace([string]$p.style)) { throw "Range and named style are required" }
+@@ -968,7 +988,7 @@
+     }
+ 
+     "setBorder" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -994,9 +1014,9 @@
+     }
+ 
+     "copyFormat" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $sourceRange = $sheet.Range($p.source)
+         $targetRange = $sheet.Range($p.target)
+         $sourceRange.Copy()
+@@ -1006,18 +1026,18 @@
+     }
+ 
+     "clearFormats" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $range.ClearFormats()
+         Output-Json @{ success = $true; data = @{ range = $p.range } }
+     }
+ 
+     "addConditionalFormat" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $formatType = if ($p.type) { $p.type } else { "cellValue" }
+         if ($formatType -eq "cellValue") {
+@@ -1045,9 +1065,9 @@
+     }
+ 
+     "removeConditionalFormat" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         if ($p.index) {
+             $range.FormatConditions.Item([int]$p.index).Delete()
+@@ -1058,9 +1078,9 @@
+     }
+ 
+     "getConditionalFormats" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $formats = @()
+         $count = $range.FormatConditions.Count
+@@ -1072,7 +1092,7 @@
+     }
+ 
+     "addDataValidation" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -1107,25 +1127,25 @@
+     }
+ 
+     "removeDataValidation" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $range.Validation.Delete()
+         Output-Json @{ success = $true; data = @{ range = $p.range } }
+     }
+ 
+     "getDataValidations" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $validation = $range.Validation
+         Output-Json @{ success = $true; data = @{ range = $p.range; type = $validation.Type; formula1 = $validation.Formula1; formula2 = $validation.Formula2; inputTitle = $validation.InputTitle; inputMessage = $validation.InputMessage } }
+     }
+ 
+     "getFormula" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+@@ -1142,7 +1162,7 @@
+     }
+ 
+     "setArrayFormula" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -1151,7 +1171,7 @@
+     }
+ 
+     "getCellInfo" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+@@ -1172,9 +1192,9 @@
+     }
+ 
+     "refreshLinks" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $links = $wb.LinkSources(1)
+         if ($links) {
+@@ -1188,9 +1208,9 @@
+     }
+ 
+     "consolidate" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $destRange = $sheet.Range($p.destination)
+         $funcMap = @{ sum = 9; count = 2; average = 1; max = 4; min = 5 }
+         $func = $funcMap[$p.function]
+@@ -1200,13 +1220,13 @@
+     }
+ 
+     "calculateSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         if ($p.all) {
+             $excel.Calculate()
+             Output-Json @{ success = $true; data = @{ calculated = "all" } }
+         } else {
+-            $sheet = $excel.ActiveSheet
++            $sheet = Get-TargetExcelSheet $excel $p
+             $sheet.Calculate()
+             Output-Json @{ success = $true; data = @{ calculated = $sheet.Name } }
+         }
+@@ -1214,11 +1234,11 @@
+ 
+     # ==================== Excel Advanced ====================
+     "getExcelContext" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $usedRange = $sheet.UsedRange
+         $headers = @()
+         if ($usedRange.Rows.Count -gt 0) {
+@@ -1230,16 +1250,16 @@
+         $sheets = @(); for ($i = 1; $i -le $wb.Sheets.Count; $i++) { $sheets += $wb.Sheets.Item($i).Name }
+         Output-Json @{ success = $true; data = @{
+             workbookName = $wb.Name; currentSheet = $sheet.Name; allSheets = $sheets
+-            selectedCell = $excel.Selection.Address(); headers = $headers; usedRange = $usedRange.Address(); usedRangeAddress = $usedRange.Address()
++            selectedCell = (Get-TargetExcelSelection $excel $sheet).Address(); headers = $headers; usedRange = $usedRange.Address(); usedRangeAddress = $usedRange.Address()
+         }}
+     }
+ 
+     "getContext" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $usedRange = $sheet.UsedRange
+         $headers = @()
+         if ($usedRange.Rows.Count -gt 0) {
+@@ -1251,12 +1271,12 @@
+         $sheets = @(); for ($i = 1; $i -le $wb.Sheets.Count; $i++) { $sheets += $wb.Sheets.Item($i).Name }
+         Output-Json @{ success = $true; data = @{
+             workbookName = $wb.Name; currentSheet = $sheet.Name; allSheets = $sheets
+-            selectedCell = $excel.Selection.Address(); headers = $headers; usedRangeAddress = $usedRange.Address(); usedRange = $usedRange.Address()
++            selectedCell = (Get-TargetExcelSelection $excel $sheet).Address(); headers = $headers; usedRangeAddress = $usedRange.Address(); usedRange = $usedRange.Address()
+         }}
+     }
+ 
+     "sortRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+ 
+@@ -1269,7 +1289,7 @@
+     }
+ 
+     "autoFilter" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -1284,9 +1304,9 @@
+     }
+ 
+     "createChart" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.dataRange)
+         $chartType = $p.chartType
+         if ($null -eq $chartType) {
+@@ -1309,9 +1329,9 @@
+     }
+ 
+     "updateChart" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = if ($p.sheet) { $excel.ActiveWorkbook.Sheets.Item($p.sheet) } else { $excel.ActiveSheet }
++        $sheet = Get-TargetExcelSheet $excel $p
+         $chartObj = $null
+         if ($p.chartName) {
+             try { $chartObj = $sheet.ChartObjects($p.chartName) } catch {}
+@@ -1368,7 +1388,7 @@
+     }
+ 
+     "exportChartAsImage" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $outputPath = if ($p.outputPath) { $p.outputPath } else { $p.path }
+@@ -1384,7 +1404,7 @@
+     }
+ 
+     "exportRangeAsImage" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $outputPath = if ($p.outputPath) { $p.outputPath } else { $p.path }
+@@ -1412,7 +1432,7 @@
+     }
+ 
+     "removeDuplicates" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -1427,9 +1447,9 @@
+     "createSheet" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+-            $wb = $excel.ActiveWorkbook
++            $wb = Get-TargetWorkbook $excel
+             if ($null -eq $wb) { throw "No active workbook" }
+             $name = [string]$p.name
+             if (-not $name -or $name.Length -gt 31 -or $name -match '[\/:?*\[\]]' -or $name.StartsWith("'") -or $name.EndsWith("'")) { throw "Invalid worksheet name" }
+@@ -1461,9 +1481,9 @@
+     }
+ 
+     "deleteSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { throw "No active workbook" }
+         $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
+         if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
+@@ -1486,9 +1506,9 @@
+     }
+ 
+     "renameSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { throw "No active workbook" }
+         $name = if ($null -ne $p.oldName) { [string]$p.oldName } else { [string]$p.sheet }
+         if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
+@@ -1510,9 +1530,9 @@
+     }
+ 
+     "copySheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { throw "No active workbook" }
+         $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
+         if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
+@@ -1546,13 +1566,13 @@
+     }
+ 
+     "getSheetList" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+-            $wb = $excel.ActiveWorkbook
++            $wb = Get-TargetWorkbook $excel
+             if ($null -eq $wb) { throw "No active workbook" }
+-            $activeName = $excel.ActiveSheet.Name
++            $activeName = $wb.ActiveSheet.Name
+             $sheets = @()
+             for ($i = 1; $i -le $wb.Sheets.Count; $i++) {
+                 $sheet = $wb.Sheets.Item($i)
+@@ -1568,13 +1588,13 @@
+     "switchSheet" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $name = if ($p.name) { [string]$p.name } else { [string]$p.sheet }
+             if (-not $name) { throw "Worksheet name is required" }
+             $sheet = Get-TargetExcelSheet $excel @{ sheet = $name }
+             [void]$sheet.Activate()
+-            if ($excel.ActiveSheet.Name -ne $sheet.Name) { throw "Worksheet activation did not change the active sheet" }
++            if (-not (Test-OfficeIdentity $excel.ActiveSheet $sheet)) { throw "Worksheet activation did not change the active sheet" }
+             Output-Json @{ success = $true; data = @{ activatedSheet = $sheet.Name; activeSheet = $sheet.Name } }
+         } catch {
+             Output-Json @{ success = $false; error = $_.Exception.Message }
+@@ -1582,9 +1602,9 @@
+     }
+ 
+     "moveSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { throw "No active workbook" }
+         $name = if ($null -ne $p.name) { [string]$p.name } else { [string]$p.sheet }
+         if ([string]::IsNullOrWhiteSpace($name)) { throw "Worksheet name is required" }
+@@ -1603,7 +1623,7 @@
+     "mergeCells" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not $p.range) { throw "Range is required" }
+@@ -1620,7 +1640,7 @@
+     "unmergeCells" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not $p.range) { throw "Range is required" }
+@@ -1636,7 +1656,7 @@
+     "setColumnWidth" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             $col = $p.column
+@@ -1659,7 +1679,7 @@
+     "setRowHeight" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if ($null -eq $p.row -or [double]$p.row -lt 1 -or [math]::Floor([double]$p.row) -ne [double]$p.row) { throw "Row must be a positive integer" }
+@@ -1673,9 +1693,9 @@
+     }
+ 
+     "autoFitColumn" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         if ($p.range) {
+             $sheet.Range($p.range).Columns.AutoFit()
+         } elseif ($p.column) {
+@@ -1689,9 +1709,9 @@
+     }
+ 
+     "autoFitRow" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         if ($p.range) {
+             $sheet.Range($p.range).Rows.AutoFit()
+         } elseif ($p.row) {
+@@ -1703,9 +1723,9 @@
+     }
+ 
+     "autoFitAll" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = if ($p.range) { $sheet.Range($p.range) } else { $sheet.UsedRange }
+         $range.Columns.AutoFit()
+         $range.Rows.AutoFit()
+@@ -1715,7 +1735,7 @@
+     "setNumberFormat" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+             if (-not $p.range -or -not $p.format) { throw "Range and format are required" }
+@@ -1728,9 +1748,9 @@
+     }
+ 
+     "wrapText" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $wrap = if ($null -ne $p.wrap) { [bool]$p.wrap } else { $true }
+         $range.WrapText = $wrap
+@@ -1738,24 +1758,25 @@
+     }
+ 
+     "setPrintArea" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         if ($p.range) { $sheet.PageSetup.PrintArea = $p.range } else { $sheet.PageSetup.PrintArea = "" }
+         Output-Json @{ success = $true; data = @{ printArea = if ($p.range) { $p.range } else { "cleared" } } }
+     }
+ 
+     "getSelection" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         try {
+             $ErrorActionPreference = "Stop"
+-            $sel = $excel.Selection
++            $targetSheet = Get-TargetExcelSheet $excel $p
++            $sel = Get-TargetExcelSelection $excel $targetSheet
+             if ($null -eq $sel) { throw "No selection" }
+             $addr = $sel.Address()
+             $rows = $sel.Rows.Count
+             $columns = $sel.Columns.Count
+-            $sheet = $excel.ActiveSheet.Name
++            $sheet = $targetSheet.Name
+             if (-not $addr -or -not $sheet -or $rows -lt 1 -or $columns -lt 1) { throw "No valid cell range selection" }
+             # Retain existing rows/columns for callers and match the TS contract.
+             Output-Json @{ success = $true; data = @{ address = $addr; sheet = $sheet; rowCount = $rows; columnCount = $columns; rows = $rows; columns = $columns } }
+@@ -1765,7 +1786,7 @@
+     }
+ 
+     "clearRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if (-not $p.range) { throw "Range is required" }
+@@ -1782,7 +1803,7 @@
+     }
+ 
+     "insertRows" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
+@@ -1794,7 +1815,7 @@
+     }
+ 
+     "insertColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $inputCol = if ($null -ne $p.column) { $p.column } else { $p.startColumn }
+@@ -1809,7 +1830,7 @@
+     }
+ 
+     "deleteRows" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $start = Get-PositiveInt $(if ($null -ne $p.row) { $p.row } else { $p.startRow }) "Start row"
+@@ -1821,7 +1842,7 @@
+     }
+ 
+     "deleteColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $inputCol = if ($null -ne $p.column) { $p.column } else { $p.startColumn }
+@@ -1836,7 +1857,7 @@
+     }
+ 
+     "hideRows" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $hidden = $true
+@@ -1855,9 +1876,9 @@
+     }
+ 
+     "hideColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $cols = if ($p.columns) { $p.columns } elseif ($p.column) { @($p.column) } else { @() }
+         if ($cols.Count -eq 0) { Output-Json @{ success = $false; error = "column/columns required" }; exit }
+         $hidden = @()
+@@ -1871,7 +1892,7 @@
+     }
+ 
+     "showRows" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $hidden = $false
+@@ -1890,7 +1911,7 @@
+     }
+ 
+     "showColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $startInput = if ($null -ne $p.startColumn) { $p.startColumn } elseif ($null -ne $p.column) { $p.column } else { throw "Start column required" }
+@@ -1905,7 +1926,7 @@
+     }
+ 
+     "groupRows" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $start = Get-PositiveInt $p.startRow "Start row"
+@@ -1916,9 +1937,9 @@
+     }
+ 
+     "groupColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         if (-not $p.startColumn -or -not $p.endColumn) { Output-Json @{ success = $false; error = "startColumn/endColumn required" }; exit }
+         $startCol = $p.startColumn
+         $endCol = $p.endColumn
+@@ -1931,24 +1952,30 @@
+     "freezePanes" {
+         try {
+             $ErrorActionPreference = "Stop"
+-            $excel = Get-WpsExcel
++            $excel = Get-WpsExcel -ExistingOnly
+             if ($null -eq $excel) { throw "WPS Excel not running" }
+             $sheet = Get-TargetExcelSheet $excel $p
+-            $window = $excel.ActiveWindow
++            $window = Get-TargetExcelWindow $excel $sheet
+             if ($null -eq $window) { throw "No active Excel window" }
+             $freeze = if ($null -ne $p.freeze) { [bool]$p.freeze } else { $true }
+             if ($freeze) {
+                 if ($p.cell) {
+-                    [void]$sheet.Range($p.cell).Select()
++                    $cell = $sheet.Range($p.cell)
++                    if ($cell.Count -ne 1) { throw "Freeze anchor must be one cell" }
++                    $row = [int]$cell.Row; $column = [int]$cell.Column
+                 } elseif ($null -ne $p.row -or $null -ne $p.column) {
+-                    $row = if ($null -ne $p.row) { $p.row } else { 1 }
+-                    $column = if ($null -ne $p.column) { $p.column } else { 1 }
+-                    if ($null -eq $row -or [double]$row -lt 1 -or [math]::Floor([double]$row) -ne [double]$row) { throw "Row must be a positive integer" }
+-                    if ($null -eq $column -or [double]$column -lt 1 -or [math]::Floor([double]$column) -ne [double]$column) { throw "Column must be a positive integer" }
+-                    $col = Convert-ColumnNumberToLetter([int]$column)
+-                    $window.FreezePanes = $false
+-                    [void]$sheet.Range("$col$row").Select()
++                    $row = if ($null -ne $p.row) { Get-PositiveInt $p.row "Row" } else { 1 }
++                    $column = if ($null -ne $p.column) { Get-PositiveInt $p.column "Column" } else { 1 }
++                } else {
++                    $cell = Get-TargetExcelSelection $excel $sheet
++                    if ($cell.Count -ne 1) { throw "Freeze requires an explicit cell or one selected cell" }
++                    $row = [int]$cell.Row; $column = [int]$cell.Column
+                 }
++                if ($row -gt $sheet.Rows.Count -or $column -gt $sheet.Columns.Count) { throw "Freeze anchor lies outside worksheet" }
++                if (-not (Test-OfficeIdentity $window.ActiveSheet $sheet)) { throw "Target worksheet changed before freeze" }
++                $window.FreezePanes = $false
++                $window.SplitRow = $row - 1
++                $window.SplitColumn = $column - 1
+                 $window.FreezePanes = $true
+             } else {
+                 $window.FreezePanes = $false
+@@ -1961,16 +1988,18 @@
+     }
+ 
+     "unfreezePanes" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $excel.ActiveWindow.FreezePanes = $false
++        $sheet = Get-TargetExcelSheet $excel $p
++        $window = Get-TargetExcelWindow $excel $sheet
++        $window.FreezePanes = $false
+         Output-Json @{ success = $true; data = @{ message = "窗格冻结已取消" } }
+     }
+ 
+     "findInSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $searchRange = if ($p.range) { $sheet.Range($p.range) } else { $sheet.UsedRange }
+         $results = @()
+         $lookAt = if ($p.matchCase) { 1 } else { 2 }
+@@ -1989,9 +2018,9 @@
+     }
+ 
+     "replaceInSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $searchRange = if ($p.range) { $sheet.Range($p.range) } else { $sheet.UsedRange }
+         $lookAt = if ($p.matchCase) { 1 } else { 2 }
+         $replaced = $searchRange.Replace($p.searchText, $p.replaceText, $lookAt)
+@@ -1999,7 +2028,7 @@
+     }
+ 
+     "copyRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if (-not $p.source -or -not $p.destination) { throw "Source and destination are required" }
+@@ -2010,7 +2039,7 @@
+     }
+ 
+     "pasteRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $destRange = $sheet.Range($p.destination)
+@@ -2027,7 +2056,7 @@
+     }
+ 
+     "fillSeries" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if ($p.sourceRange -or $p.targetRange) {
+@@ -2055,7 +2084,7 @@
+     }
+ 
+     "transpose" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $sourceName = if ($p.source) { $p.source } else { $p.sourceRange }
+@@ -2071,7 +2100,7 @@
+     }
+ 
+     "textToColumns" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -2087,7 +2116,7 @@
+     }
+ 
+     "subtotal" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -2103,11 +2132,11 @@
+     }
+ 
+     "createNamedRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+         $addr = $range.Address()
+         $wb.Names.Add($p.name, "=" + $sheet.Name + "!" + $addr)
+@@ -2115,18 +2144,18 @@
+     }
+ 
+     "deleteNamedRange" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $wb.Names.Item($p.name).Delete()
+         Output-Json @{ success = $true; data = @{ deletedName = $p.name } }
+     }
+ 
+     "getNamedRanges" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $names = @()
+         for ($i = 1; $i -le $wb.Names.Count; $i++) {
+@@ -2137,9 +2166,9 @@
+     }
+ 
+     "addCellComment" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = $excel.ActiveSheet
++        $sheet = Get-TargetExcelSheet $excel $p
+         $cell = $sheet.Range($p.cell)
+         if ($cell.Comment) { $cell.Comment.Delete() }
+         $cell.AddComment($p.text)
+@@ -2148,7 +2177,7 @@
+     }
+ 
+     "deleteCellComment" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $cell = $sheet.Range($p.cell)
+@@ -2157,7 +2186,7 @@
+     }
+ 
+     "getCellComments" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $wanted = if ($p.range) { $sheet.Range($p.range) } else { $null }
+@@ -2172,7 +2201,7 @@
+     }
+ 
+     "protectSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $password = if ($p.password) { $p.password } else { "" }
+@@ -2181,7 +2210,7 @@
+     }
+ 
+     "unprotectSheet" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $password = if ($p.password) { $p.password } else { "" }
+@@ -2190,9 +2219,9 @@
+     }
+ 
+     "protectWorkbook" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.ActiveWorkbook
++        $wb = Get-TargetWorkbook $excel
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+         $password = if ($p.password) { $p.password } else { "" }
+         $structure = if ($null -ne $p.structure) { [bool]$p.structure } else { $true }
+@@ -2201,15 +2230,14 @@
+     }
+ 
+     "insertExcelImage" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $path = [string]$p.path
+         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Image file not found" }
+         if ($p.cell) { $anchor = $sheet.Range($p.cell) }
+         else {
+-            if ($excel.ActiveSheet.Name -ne $sheet.Name) { throw "An explicit cell is required when targeting a non-active sheet" }
+-            $anchor = $excel.ActiveCell
++            $anchor = Get-TargetExcelSelection $excel $sheet
+         }
+         if ($null -eq $anchor -or $anchor.Count -ne 1) { throw "Single image anchor cell is required" }
+         $width = if ($null -ne $p.width) { [double]$p.width * 0.75 } else { -1 }
+@@ -2220,7 +2248,7 @@
+     }
+ 
+     "setHyperlink" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $address = if ($null -ne $p.url) { [string]$p.url } else { [string]$p.address }
+@@ -2233,7 +2261,7 @@
+     }
+ 
+     "lockCells" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $sheet = Get-TargetExcelSheet $excel $p
+         $range = $sheet.Range($p.range)
+@@ -2250,28 +2278,29 @@
+     }
+ 
+     "getOpenWorkbooks" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+         $workbooks = @()
+         for ($i = 1; $i -le $excel.Workbooks.Count; $i++) {
+             $wb = $excel.Workbooks.Item($i)
+-            $workbooks += @{ name = $wb.Name; path = $wb.FullName; sheets = $wb.Sheets.Count; active = ($wb.Name -eq $excel.ActiveWorkbook.Name) }
++            $workbooks += @{ name = $wb.Name; path = $wb.FullName; sheets = $wb.Sheets.Count; active = (Test-OfficeIdentity $wb $excel.ActiveWorkbook) }
+         }
+         Output-Json @{ success = $true; data = @{ workbooks = $workbooks; count = $workbooks.Count } }
+     }
+ 
+     "switchWorkbook" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = $excel.Workbooks.Item($(if ($p.name) { $p.name } else { $p.index }))
++        $wb = Get-TargetWorkbook $excel $p.name
+         $wb.Activate()
++        if (-not (Test-OfficeIdentity $excel.ActiveWorkbook $wb)) { throw "Workbook activation did not match target" }
+         Output-Json @{ success = $true; data = @{ name = $wb.Name; path = $wb.FullName } }
+     }
+ 
+     "closeWorkbook" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = if ($p.name) { $excel.Workbooks.Item($p.name) } else { $excel.ActiveWorkbook }
++        $wb = Get-TargetWorkbook $excel $p.name
+         if ($null -eq $wb) { Output-Json @{ success = $false; error = "No workbook" }; exit }
+         $name = $wb.Name
+         $saveChanges = if ($null -ne $p.saveChanges) { [bool]$p.saveChanges } else { $true }
+@@ -2289,9 +2318,9 @@
+ 
+     # ==================== Word ====================
+     "getActiveDocument" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word -DiscoverActive
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         Output-Json @{ success = $true; data = @{
+             name = $doc.Name; path = $doc.FullName
+@@ -2300,22 +2329,22 @@
+     }
+ 
+     "generateTOC" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $position = if ($p.position) { $p.position } else { "start" }
+         $levels = if ($p.levels) { [int]$p.levels } else { 3 }
+         $includePageNumbers = if ($null -ne $p.includePageNumbers) { [bool]$p.includePageNumbers } else { $true }
+-        $range = if ($position -eq "cursor") { $word.Selection.Range } else { $doc.Range(0, 0) }
++        $range = if ($position -eq "cursor") { (Get-TargetWordRange $word $doc) } else { $doc.Range(0, 0) }
+         $doc.TablesOfContents.Add($range, $true, 1, $levels, $false, "", $true, $true, $includePageNumbers, $true)
+         Output-Json @{ success = $true; data = @{ levels = $levels; position = $position; includePageNumbers = $includePageNumbers } }
+     }
+ 
+     "getDocumentText" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $text = $doc.Content.Text
+         if ($text.Length -gt 10000) { $text = $text.Substring(0, 10000) + "...(truncated)" }
+@@ -2323,21 +2352,22 @@
+     }
+ 
+     "getOpenDocuments" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+         $documents = @()
+         for ($i = 1; $i -le $word.Documents.Count; $i++) {
+             $docItem = $word.Documents.Item($i)
+-            $documents += @{ name = $docItem.Name; path = $docItem.FullName; paragraphs = $docItem.Paragraphs.Count; active = ($word.ActiveDocument.Name -eq $docItem.Name) }
++            $documents += @{ name = $docItem.Name; path = $docItem.FullName; paragraphs = $docItem.Paragraphs.Count; active = (Test-OfficeIdentity $docItem $word.ActiveDocument) }
+         }
+         Output-Json @{ success = $true; data = @{ documents = $documents; count = $documents.Count } }
+     }
+ 
+     "switchDocument" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $docItem = $word.Documents.Item($(if ($p.name) { $p.name } else { $p.index }))
++        $docItem = Get-TargetDocument $word $p.name
+         $docItem.Activate()
++        if (-not (Test-OfficeIdentity $word.ActiveDocument $docItem)) { throw "Document activation did not match target" }
+         Output-Json @{ success = $true; data = @{ name = $docItem.Name; path = $docItem.FullName } }
+     }
+ 
+@@ -2350,9 +2380,9 @@
+     }
+ 
+     "closeDocument" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $docItem = if ($p.name) { $word.Documents.Item($p.name) } else { $word.ActiveDocument }
++        $docItem = Get-TargetDocument $word $p.name
+         if ($null -eq $docItem) { Output-Json @{ success = $false; error = "No document" }; exit }
+         $name = $docItem.Name
+         $saveChanges = if ($null -ne $p.saveChanges) { [bool]$p.saveChanges } else { $true }
+@@ -2361,27 +2391,26 @@
+     }
+ 
+     "insertText" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $position = if ($p.position) { $p.position } else { "cursor" }
+         switch ($position) {
+-            "start" { $range = $doc.Range(0, 0); $range.InsertBefore($p.text) }
+-            "end" { $range = $doc.Range($doc.Content.End - 1, $doc.Content.End - 1); $range.InsertAfter($p.text) }
+-            default { $word.Selection.TypeText($p.text) }
+-        }
+-        if ($p.style) {
+-            try { $word.Selection.Range.Style = $p.style } catch {}
+-        }
++            "start" { $range = $doc.Range(0, 0); [void]$range.InsertBefore($p.text) }
++            "end" { $range = $doc.Range($doc.Content.End - 1, $doc.Content.End - 1); [void]$range.InsertAfter($p.text) }
++            "cursor" { $range = Get-TargetWordRange $word $doc; $range.Text = [string]$p.text }
++            default { throw "Invalid text insertion position" }
++        }
++        if ($p.style) { $range.Style = $p.style }
+         Output-Json @{ success = $true; data = @{ position = $position; textLength = $p.text.Length } }
+     }
+ 
+     "setFont" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
+-        $range = if ($p.range -eq "all") { $doc.Content } else { $word.Selection.Range }
++        $doc = Get-TargetDocument $word
++        $range = if ($p.range -eq "all") { $doc.Content } else { (Get-TargetWordRange $word $doc) }
+         if ($p.fontName) { $range.Font.Name = $p.fontName }
+         if ($p.fontSize) { $range.Font.Size = $p.fontSize }
+         if ($null -ne $p.bold) { $range.Font.Bold = $p.bold }
+@@ -2397,9 +2426,9 @@
+     }
+ 
+     "findReplace" {
+-        $word = Get-WpsWord
+-        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
+-        $doc = $word.ActiveDocument
++        $word = Get-WpsWord -ExistingOnly
++        if ($null -eq $word) { throw "WPS Word not accessible" }
++        $doc = Get-TargetDocument $word
+         $findText = [string]$p.findText
+         if ([string]::IsNullOrWhiteSpace($findText)) { throw "Find text is required" }
+         $replaceMode = if ($null -ne $p.replaceMode) { [bool]$p.replaceMode } else { $null -ne $p.replaceText }
+@@ -2431,12 +2460,12 @@
+     }
+ 
+     "insertTable" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $rows = if ($p.rows) { [int]$p.rows } else { 3 }
+         $cols = if ($p.cols) { [int]$p.cols } else { 3 }
+-        $range = $word.Selection.Range
++        $range = (Get-TargetWordRange $word $doc)
+         $table = $doc.Tables.Add($range, $rows, $cols)
+         if ($p.data) {
+             for ($r = 0; $r -lt [Math]::Min($p.data.Count, $rows); $r++) {
+@@ -2450,11 +2479,11 @@
+     }
+ 
+     "setParagraph" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+-        $range = if ($p.range -eq "all") { $doc.Content } else { $word.Selection.Range }
++        $range = if ($p.range -eq "all") { $doc.Content } else { (Get-TargetWordRange $word $doc) }
+         $para = $range.ParagraphFormat
+         if ($null -ne $p.alignment) {
+             $alignMap = @{ left = 0; center = 1; right = 2; justify = 3 }
+@@ -2475,9 +2504,9 @@
+     }
+ 
+     "setPageSetup" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $ps = $doc.PageSetup
+         if ($null -ne $p.topMargin) { $ps.TopMargin = [double]$p.topMargin * 28.35 }
+@@ -2497,21 +2526,21 @@
+     }
+ 
+     "insertPageBreak" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $breakType = if ($p.type) { $p.type } else { "page" }
+         $breakTypeMap = @{ page = 7; column = 8; section = 2; sectionContinuous = 3 }
+         $bt = $breakTypeMap[$breakType]
+         if ($null -eq $bt) { $bt = 7 }
+-        $word.Selection.InsertBreak($bt)
++        [void](Get-TargetWordRange $word $doc).InsertBreak($bt)
+         Output-Json @{ success = $true; data = @{ type = $breakType } }
+     }
+ 
+     "insertHeader" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $section = $doc.Sections.Item(1)
+         $header = $section.Headers.Item(1)
+         $header.Range.Text = if ($p.text) { $p.text } else { "" }
+@@ -2523,9 +2552,9 @@
+     }
+ 
+     "insertFooter" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $section = $doc.Sections.Item(1)
+         $footer = $section.Footers.Item(1)
+         $footer.Range.Text = if ($p.text) { $p.text } else { "" }
+@@ -2542,10 +2571,10 @@
+     }
+ 
+     "insertHyperlink" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
+-        $range = $word.Selection.Range
++        $doc = Get-TargetDocument $word
++        $range = (Get-TargetWordRange $word $doc)
+         $url = if ($p.url) { $p.url } else { $p.address }
+         $text = if ($p.text) { $p.text } elseif ($p.displayText) { $p.displayText } else { $url }
+         if ($range.Text -and $range.Text.Trim() -ne "") {
+@@ -2558,19 +2587,19 @@
+     }
+ 
+     "insertBookmark" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if (-not $p.name) { Output-Json @{ success = $false; error = "name required" }; exit }
+-        $range = $word.Selection.Range
++        $range = (Get-TargetWordRange $word $doc)
+         $doc.Bookmarks.Add($p.name, $range)
+         Output-Json @{ success = $true; data = @{ name = $p.name } }
+     }
+ 
+     "getBookmarks" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $bookmarks = @()
+         for ($i = 1; $i -le $doc.Bookmarks.Count; $i++) {
+             $bm = $doc.Bookmarks.Item($i)
+@@ -2580,9 +2609,9 @@
+     }
+ 
+     "getDocumentParagraphs" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $startIdx = if ($null -ne $p.startParagraph) { [int]$p.startParagraph } else { 1 }
+         $endIdx = if ($null -ne $p.endParagraph) { [int]$p.endParagraph } else { [Math]::Min($doc.Paragraphs.Count, $startIdx + 49) }
+@@ -2601,9 +2630,9 @@
+     }
+ 
+     "findInDocument" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         if (-not $p.findText) { Output-Json @{ success = $false; error = "findText required" }; exit }
+         $matchCase = if ($null -ne $p.matchCase) { [bool]$p.matchCase } else { $false }
+@@ -2637,9 +2666,9 @@
+     }
+ 
+     "smartFillField" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         if (-not $p.keyword) { Output-Json @{ success = $false; error = "keyword required" }; exit }
+         if ($null -eq $p.value) { Output-Json @{ success = $false; error = "value required（空字符串将清除该字段内容）" }; exit }
+@@ -2760,9 +2789,9 @@
+     }
+ 
+     "replaceBookmarkContent" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         if (-not $p.name) { Output-Json @{ success = $false; error = "name required" }; exit }
+         if ($null -eq $p.text) { Output-Json @{ success = $false; error = "text required" }; exit }
+@@ -2781,20 +2810,20 @@
+     }
+ 
+     "addComment" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $text = if ($p.text) { $p.text } else { $p.comment }
+         if (-not $text) { Output-Json @{ success = $false; error = "text required" }; exit }
+-        $range = $word.Selection.Range
++        $range = (Get-TargetWordRange $word $doc)
+         $doc.Comments.Add($range, $text)
+         Output-Json @{ success = $true }
+     }
+ 
+     "getComments" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $comments = @()
+         for ($i = 1; $i -le $doc.Comments.Count; $i++) {
+             $c = $doc.Comments.Item($i)
+@@ -2804,20 +2833,20 @@
+     }
+ 
+     "getDocumentStats" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $stats = @{ name = $doc.Name; path = $doc.FullName; pages = $doc.ComputeStatistics(2); words = $doc.ComputeStatistics(0); characters = $doc.ComputeStatistics(3); paragraphs = $doc.ComputeStatistics(4); lines = $doc.ComputeStatistics(1) }
+         Output-Json @{ success = $true; data = $stats }
+     }
+ 
+     "insertImage" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         $path = if ($p.path) { $p.path } else { $p.filePath }
+         if (-not $path) { Output-Json @{ success = $false; error = "path required" }; exit }
+-        $range = $word.Selection.Range
++        $range = (Get-TargetWordRange $word $doc)
+         $shape = $doc.InlineShapes.AddPicture($path, $false, $true, $range)
+         if ($p.width) { $shape.Width = $p.width }
+         if ($p.height) { $shape.Height = $p.height }
+@@ -2826,14 +2855,14 @@
+     }
+ 
+     "applyStyle" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         if ($p.range -and $null -ne $p.range.start -and $null -ne $p.range.end) {
+             $range = $doc.Range([int]$p.range.start, [int]$p.range.end)
+         } else {
+-            $range = $word.Selection.Range
++            $range = (Get-TargetWordRange $word $doc)
+         }
+         $range.Style = $p.styleName
+         Output-Json @{ success = $true; data = @{ affectedText = $range.Text } }
+@@ -2841,9 +2870,9 @@
+ 
+     # ==================== Word: Proofreading ====================
+     "enableTrackChanges" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $enable = if ($null -ne $p.enable) { [bool]$p.enable } else { $true }
+         $doc.TrackRevisions = $enable
+@@ -2851,9 +2880,9 @@
+     }
+ 
+     "getTrackChangesStatus" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         $revisionCount = 0
+         try { $revisionCount = $doc.Revisions.Count } catch {}
+@@ -2861,9 +2890,9 @@
+     }
+ 
+     "replaceRange" {
+-        $word = Get-WpsWord
++        $word = Get-WpsWord -ExistingOnly
+         if ($null -eq $word) { Output-Json @{ success = $false; error = "WPS Word not running" }; exit }
+-        $doc = $word.ActiveDocument
++        $doc = Get-TargetDocument $word
+         if ($null -eq $doc) { Output-Json @{ success = $false; error = "No active document" }; exit }
+         if ($null -eq $p.startPos -or $null -eq $p.endPos) { Output-Json @{ success = $false; error = "startPos and endPos required" }; exit }
+         if ($null -eq $p.text) { Output-Json @{ success = $false; error = "text required" }; exit }
+@@ -2880,9 +2909,9 @@
+ 
+     # ==================== PPT ====================
+     "getActivePresentation" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p -DiscoverActive
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+         $slides = @()
+         for ($i = 1; $i -le $pres.Slides.Count; $i++) {
+@@ -2908,9 +2937,9 @@
+     }
+ 
+     "closePresentation" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = if ($p.name) { $ppt.Presentations.Item($p.name) } else { $ppt.ActivePresentation }
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p $p.name
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No presentation" }; exit }
+         $name = $pres.Name
+         $pres.Close()
+@@ -2918,26 +2947,27 @@
+     }
+ 
+     "getOpenPresentations" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $presentations = @()
+         for ($i = 1; $i -le $ppt.Presentations.Count; $i++) {
+             $presItem = $ppt.Presentations.Item($i)
+-            $presentations += @{ name = $presItem.Name; path = $presItem.FullName; slideCount = $presItem.Slides.Count }
++            $presentations += @{ name = $presItem.Name; path = $presItem.FullName; slideCount = $presItem.Slides.Count; active = (Test-OfficeIdentity $presItem $ppt.ActivePresentation) }
+         }
+         Output-Json @{ success = $true; data = @{ presentations = $presentations; count = $presentations.Count } }
+     }
+ 
+     "switchPresentation" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $presItem = $ppt.Presentations.Item($(if ($p.name) { $p.name } else { $p.index }))
+-        $presItem.Windows.Item(1).Activate()
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $presItem = Get-TargetPres $ppt $p $p.name
++        (Get-TargetPptWindow $presItem).Activate()
++        if (-not (Test-OfficeIdentity $ppt.ActivePresentation $presItem)) { throw "Presentation activation did not match target" }
+         Output-Json @{ success = $true; data = @{ name = $presItem.Name } }
+     }
+ 
+     "deleteSlide" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -2947,7 +2977,7 @@
+     }
+ 
+     "duplicateSlide" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -2961,7 +2991,7 @@
+ 
+     "insertSlidesFromFile" {
+         # 从另一个 PPT 文件把整页幻灯片插入当前演示文稿，保留来源格式（跨PPT整合）
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -2984,7 +3014,7 @@
+     }
+ 
+     "moveSlide" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -2995,7 +3025,7 @@
+     }
+ 
+     "getSlideCount" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3003,7 +3033,7 @@
+     }
+ 
+     "getSlideInfo" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3040,17 +3070,17 @@
+     }
+ 
+     "switchSlide" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+         $index = if ($p.index) { $p.index } else { $p.slideIndex }
+-        $ppt.ActiveWindow.View.GotoSlide($index)
++        [void](Get-TargetPptWindow $pres).View.GotoSlide($index)
+         Output-Json @{ success = $true; data = @{ currentSlide = $index } }
+     }
+ 
+     "setSlideLayout" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3064,7 +3094,7 @@
+     }
+ 
+     "getSlideNotes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3077,7 +3107,7 @@
+     }
+ 
+     "setSlideNotes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3089,7 +3119,7 @@
+     }
+ 
+     "slide.add" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $layouts = @{ title = 1; title_content = 2; blank = 12; two_column = 3; comparison = 34 }
+@@ -3114,7 +3144,7 @@
+     }
+ 
+     "addSlide" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $layouts = @{ title = 1; title_content = 2; blank = 12; two_column = 3; comparison = 34 }
+@@ -3139,7 +3169,7 @@
+     }
+ 
+     "setSlideSize" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3152,7 +3182,7 @@
+     }
+ 
+     "setFontColor" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3172,10 +3202,10 @@
+     }
+ 
+     "addTextBox" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { $ppt.ActiveWindow.Selection.SlideRange.SlideIndex }
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p
++        $slideIndex = Get-TargetPptSlideIndex $pres $p.slideIndex
+         $slide = $pres.Slides.Item($slideIndex)
+         $left = if ($p.left) { $p.left } else { 100 }
+         $top = if ($p.top) { $p.top } else { 100 }
+@@ -3189,7 +3219,7 @@
+     }
+ 
+     "deleteTextBox" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3200,7 +3230,7 @@
+     }
+ 
+     "getTextBoxes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3218,7 +3248,7 @@
+     }
+ 
+     "setTextBoxText" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3229,7 +3259,7 @@
+     }
+ 
+     "setTextBoxStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3252,7 +3282,7 @@
+     }
+ 
+     "setSlideTitle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3262,7 +3292,7 @@
+     }
+ 
+     "getSlideTitle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3273,7 +3303,7 @@
+     }
+ 
+     "setSlideSubtitle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3292,7 +3322,7 @@
+     }
+ 
+     "setSlideContent" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3311,7 +3341,7 @@
+     }
+ 
+     "addShape" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3333,7 +3363,7 @@
+     }
+ 
+     "deleteShape" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3344,7 +3374,7 @@
+     }
+ 
+     "getShapes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3358,7 +3388,7 @@
+     }
+ 
+     "setShapeStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3377,7 +3407,7 @@
+     }
+ 
+     "setShapeText" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3388,7 +3418,7 @@
+     }
+ 
+     "setShapePosition" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3402,7 +3432,7 @@
+     }
+ 
+     "insertPptImage" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3416,7 +3446,7 @@
+     }
+ 
+     "deletePptImage" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3428,7 +3458,7 @@
+ 
+     "replacePptImage" {
+         # 原位替换图片：保留原图位置/尺寸/旋转，删除旧图后在同一矩形插入新图（换图不动版式）
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+@@ -3450,7 +3480,7 @@
+     }
+ 
+     "setImageStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3465,7 +3495,7 @@
+     }
+ 
+     "exportSlideAsImage" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No target presentation (presentationName not found or no active presentation)" }; exit }
+@@ -3497,7 +3527,7 @@
+     }
+ 
+     "insertPptTable" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3513,7 +3543,7 @@
+     }
+ 
+     "setPptTableCell" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3540,7 +3570,7 @@
+     }
+ 
+     "getPptTableCell" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3571,7 +3601,7 @@
+     }
+ 
+     "setPptTableStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3585,7 +3615,7 @@
+     }
+ 
+     "setPptTableCellStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3621,7 +3651,7 @@
+     }
+ 
+     "setPptTableRowStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3660,7 +3690,7 @@
+     }
+ 
+     "setShapeShadow" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3679,7 +3709,7 @@
+     }
+ 
+     "setBackgroundGradient" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3699,7 +3729,7 @@
+     }
+ 
+     "setShapeGradient" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3718,7 +3748,7 @@
+     }
+ 
+     "setShapeBorder" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3733,7 +3763,7 @@
+     }
+ 
+     "setShapeTransparency" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3744,7 +3774,7 @@
+     }
+ 
+     "setShapeRoundness" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3755,7 +3785,7 @@
+     }
+ 
+     "setShapeFullStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3769,7 +3799,7 @@
+     }
+ 
+     "alignShapes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3783,7 +3813,7 @@
+     }
+ 
+     "distributeShapes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3797,7 +3827,7 @@
+     }
+ 
+     "groupShapes" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3808,7 +3838,7 @@
+     }
+ 
+     "duplicateShape" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3819,7 +3849,7 @@
+     }
+ 
+     "setShapeZOrder" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3833,7 +3863,7 @@
+     }
+ 
+     "insertPptChart" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3847,7 +3877,7 @@
+     }
+ 
+     "addAnimation" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3858,7 +3888,7 @@
+     }
+ 
+     "setSlideTransition" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3868,7 +3898,7 @@
+     }
+ 
+     "setSlideBackground" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3885,7 +3915,7 @@
+     }
+ 
+     "slide.unifyFont" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $fontName = if ($p.fontName) { $p.fontName } else { "微软雅黑" }
+@@ -3915,7 +3945,7 @@
+     }
+ 
+     "addConnector" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3929,7 +3959,7 @@
+     }
+ 
+     "addArrow" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -3943,7 +3973,7 @@
+     }
+ 
+     "applyColorScheme" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $schemeKey = if ($p.scheme) { $p.scheme } elseif ($p.colorScheme) { $p.colorScheme } else { "business" }
+@@ -3968,10 +3998,10 @@
+     }
+ 
+     "autoBeautifySlide" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { $ppt.ActiveWindow.Selection.SlideRange.SlideIndex }
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p
++        $slideIndex = Get-TargetPptSlideIndex $pres $p.slideIndex
+         $slide = $pres.Slides.Item($slideIndex)
+         $schemes = @{ business = @{ title = 0x2F5496; body = 0x333333 }; tech = @{ title = 0x00B0F0; body = 0x404040 }; creative = @{ title = 0xFF6B6B; body = 0x4A4A4A }; minimal = @{ title = 0x000000; body = 0x666666 } }
+         $schemeKey = if ($p.style) { $p.style } else { "business" }
+@@ -3992,7 +4022,7 @@
+     }
+ 
+     "createKpiCards" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4035,7 +4065,7 @@
+     }
+ 
+     "createStyledTable" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4095,7 +4125,7 @@
+     }
+ 
+     "addTitleDecoration" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4113,7 +4143,7 @@
+     }
+ 
+     "addPageIndicator" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4133,7 +4163,7 @@
+     }
+ 
+     "beautifyAllSlides" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $schemeKey = if ($p.style) { $p.style } else { "business" }
+@@ -4158,7 +4188,7 @@
+     }
+ 
+     "createProgressBar" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4199,7 +4229,7 @@
+     }
+ 
+     "createGauge" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4241,7 +4271,7 @@
+     }
+ 
+     "createMiniCharts" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4288,7 +4318,7 @@
+     }
+ 
+     "createDonutChart" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4331,7 +4361,7 @@
+     }
+ 
+     "autoLayout" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4390,7 +4420,7 @@
+     }
+ 
+     "smartDistribute" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4446,7 +4476,7 @@
+     }
+ 
+     "createGrid" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4481,7 +4511,7 @@
+     }
+ 
+     "addAnimationPreset" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4511,7 +4541,7 @@
+     }
+ 
+     "addEmphasisAnimation" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4530,7 +4560,7 @@
+     }
+ 
+     "createFlowChart" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4595,7 +4625,7 @@
+     }
+ 
+     "createOrgChart" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4651,7 +4681,7 @@
+     }
+ 
+     "createTimeline" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4705,7 +4735,7 @@
+     }
+ 
+     "getSlideMaster" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $master = $pres.SlideMaster
+@@ -4718,7 +4748,7 @@
+     }
+ 
+     "setMasterBackground" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $master = $pres.SlideMaster
+@@ -4737,7 +4767,7 @@
+     }
+ 
+     "addMasterElement" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $master = $pres.SlideMaster
+@@ -4767,7 +4797,7 @@
+     }
+ 
+     "set3DRotation" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -4790,7 +4820,7 @@
+     }
+ 
+     "set3DDepth" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -4808,7 +4838,7 @@
+     }
+ 
+     "set3DMaterial" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -4828,7 +4858,7 @@
+     }
+ 
+     "create3DText" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -4866,7 +4896,7 @@
+     }
+ 
+     "setPptChartData" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4887,7 +4917,7 @@
+     }
+ 
+     "setPptChartStyle" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4905,7 +4935,7 @@
+     }
+ 
+     "removeAnimation" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4920,7 +4950,7 @@
+     }
+ 
+     "getAnimations" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4935,7 +4965,7 @@
+     }
+ 
+     "setAnimationOrder" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4947,7 +4977,7 @@
+     }
+ 
+     "removeSlideTransition" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -4957,7 +4987,7 @@
+     }
+ 
+     "applyTransitionToAll" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $transitionMap = @{ none = 0; fade = 1; push = 2; wipe = 3; split = 4; reveal = 5; random = 6 }
+@@ -4971,7 +5001,7 @@
+     }
+ 
+     "setBackgroundColor" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $colorValue = Convert-HexColorToRgbInt([string]$p.color)
+@@ -4994,7 +5024,7 @@
+     }
+ 
+     "setBackgroundImage" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -5005,7 +5035,7 @@
+     }
+ 
+     "addPptHyperlink" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -5018,7 +5048,7 @@
+     }
+ 
+     "removePptHyperlink" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+@@ -5029,7 +5059,7 @@
+     }
+ 
+     "setSlideNumber" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -ne $p.visible) { $pres.SlideMaster.HeadersFooters.SlideNumber.Visible = $p.visible }
+@@ -5037,7 +5067,7 @@
+     }
+ 
+     "setPptFooter" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $pres.SlideMaster.HeadersFooters.Footer.Visible = $true
+@@ -5046,7 +5076,7 @@
+     }
+ 
+     "setPptDateTime" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $pres.SlideMaster.HeadersFooters.DateAndTime.Visible = if ($p.visible -ne $null) { $p.visible } else { $true }
+@@ -5058,7 +5088,7 @@
+     }
+ 
+     "findPptText" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $results = @()
+@@ -5080,7 +5110,7 @@
+     }
+ 
+     "replacePptText" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { Output-Json @{ success = $false; error = "No target presentation" }; exit }
+@@ -5101,7 +5131,7 @@
+     }
+ 
+     "startSlideShow" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $pres.SlideShowSettings.Run()
+@@ -5109,14 +5139,21 @@
+     }
+ 
+     "endSlideShow" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        if ($ppt.SlideShowWindows.Count -gt 0) { $ppt.SlideShowWindows.Item(1).View.Exit() }
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p
++        $matches = @()
++        for ($i = 1; $i -le $ppt.SlideShowWindows.Count; $i++) {
++            $window = $ppt.SlideShowWindows.Item($i)
++            if (Test-OfficeIdentity $window.Presentation $pres) { $matches += ,$window }
++        }
++        if ($matches.Count -ne 1) { throw "No unique slideshow window for target presentation" }
++        [void]$matches[0].View.Exit()
+         Output-Json @{ success = $true }
+     }
+ 
+     "unifyFont" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $fontName = if ($p.fontName) { $p.fontName } else { "微软雅黑" }
+@@ -5137,7 +5174,7 @@
+     }
+ 
+     "slide.beautify" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+         $pres = Get-TargetPres $ppt $p
+         $schemes = @{
+@@ -5155,7 +5192,7 @@
+         if ($slideIndex -eq "all") {
+             for ($i = 1; $i -le $pres.Slides.Count; $i++) { $slides += $pres.Slides.Item($i) }
+         } else {
+-            $target = if ($slideIndex) { [int]$slideIndex } else { $ppt.ActiveWindow.Selection.SlideRange.SlideIndex }
++            $target = Get-TargetPptSlideIndex $pres $slideIndex
+             $slides += $pres.Slides.Item($target)
+         }
+         $ops = @(
+@@ -5183,10 +5220,10 @@
+     }
+ 
+     "beautifySlide" {
+-        $ppt = Get-WpsPpt
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { $ppt.ActiveWindow.Selection.SlideRange.SlideIndex }
++        $ppt = Get-WpsPpt -ExistingOnly
++        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
++        $pres = Get-TargetPres $ppt $p
++        $slideIndex = Get-TargetPptSlideIndex $pres $p.slideIndex
+         $slide = $pres.Slides.Item($slideIndex)
+         $schemes = @{
+             business = @{ title = 0x2F5496; body = 0x333333 }
+@@ -5212,7 +5249,7 @@
+     }
+ 
+     "findReplaceExcel" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if ([string]::IsNullOrEmpty([string]$p.find) -or $null -eq $p.replace) { throw "Find and replacement are required" }
+@@ -5223,7 +5260,7 @@
+     }
+ 
+     "addExcelComment" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+         if (-not $p.cell -or [string]::IsNullOrWhiteSpace([string]$p.comment)) { throw "Cell and comment are required" }
+@@ -5236,12 +5273,12 @@
+     }
+ 
+     "setZoom" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+ 
+         if ($null -eq $p.percent -or [double]$p.percent -lt 10 -or [double]$p.percent -gt 400 -or [math]::Floor([double]$p.percent) -ne [double]$p.percent) { throw "Zoom must be an integer from 10 to 400" }
+-        $window = $excel.ActiveWindow
++        $window = Get-TargetExcelWindow $excel $sheet
+         if ($null -eq $window) { throw "No active Excel window" }
+         $window.Zoom = [int]$p.percent
+         if ([int]$window.Zoom -ne [int]$p.percent) { throw "Zoom state did not match request" }
+@@ -5249,7 +5286,7 @@
+     }
+ 
+     "evaluateFormula" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+ 
+@@ -5262,7 +5299,7 @@
+     }
+ 
+     "autoSum" {
+-        $excel = Get-WpsExcel
++        $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { throw "WPS Excel not running" }
+         $sheet = Get-TargetExcelSheet $excel $p
+ 
+@@ -5276,7 +5313,7 @@
+     }
+ 
+     "setSlideTheme" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -5288,7 +5325,7 @@
+     }
+ 
+     "setShapeFill" {
+-        $ppt = Get-WpsPpt
++        $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { throw "WPS PPT not running" }
+         $pres = Get-TargetPres $ppt $p
+         if ($null -eq $pres) { throw "No target presentation" }
+@@ -5313,9 +5350,9 @@
+     }
+ 
+     "setTextColor" {
+-        $word = Get-WpsWord
+-        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
+-        $doc = $word.ActiveDocument
++        $word = Get-WpsWord -ExistingOnly
++        if ($null -eq $word) { throw "WPS Word not accessible" }
++        $doc = Get-TargetDocument $word
+         $colorName = ([string]$p.color).Trim().ToLowerInvariant()
+         $namedColors = @{ red = "#FF0000"; blue = "#0000FF"; green = "#008000"; black = "#000000"; white = "#FFFFFF"; yellow = "#FFFF00"; gray = "#808080"; grey = "#808080" }
+         if ($namedColors.ContainsKey($colorName)) { $colorName = $namedColors[$colorName] }
+@@ -5323,21 +5360,21 @@
+         $rgb = Convert-HexColorToRgbInt $colorName
+         if ($null -eq $rgb) { throw "Invalid color" }
+ 
+-        $range = $word.Selection.Range
++        $range = (Get-TargetWordRange $word $doc)
+         if ($null -eq $range) { throw "No Word selection" }
+         $range.Font.Color = $rgb
+         Output-Json @{ success = $true; data = @{ color = $colorName } }
+     }
+ 
+     "insertSectionBreak" {
+-        $word = Get-WpsWord
+-        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
+-        $doc = $word.ActiveDocument
++        $word = Get-WpsWord -ExistingOnly
++        if ($null -eq $word) { throw "WPS Word not accessible" }
++        $doc = Get-TargetDocument $word
+ 
+         $breakType = if ($p.breakType) { [string]$p.breakType } else { "nextPage" }
+         $breakMap = @{ nextPage = 2; continuous = 3; evenPage = 4; oddPage = 5 }
+         if (-not $breakMap.ContainsKey($breakType)) { throw "Invalid section break type" }
+-        $range = $word.Selection.Range.Duplicate
++        $range = (Get-TargetWordRange $word $doc)
+         if ($null -eq $range) { throw "No Word selection" }
+         # Preserve existing selected text by collapsing before insertion.
+         [void]$range.Collapse(0)
+@@ -5346,16 +5383,16 @@
+     }
+ 
+     "setLineSpacing" {
+-        $word = Get-WpsWord
+-        if ($null -eq $word -or $null -eq $word.ActiveDocument) { throw "No active Word document" }
+-        $doc = $word.ActiveDocument
++        $word = Get-WpsWord -ExistingOnly
++        if ($null -eq $word) { throw "WPS Word not accessible" }
++        $doc = Get-TargetDocument $word
+ 
+         if ($null -eq $p.lineSpacing -or [double]$p.lineSpacing -le 0) { throw "Line spacing must be positive" }
+         if ($null -ne $p.paragraphIndex) {
+             if ([double]$p.paragraphIndex -lt 0 -or [math]::Floor([double]$p.paragraphIndex) -ne [double]$p.paragraphIndex -or [double]$p.paragraphIndex -ge $doc.Paragraphs.Count) { throw "Invalid zero-based paragraph index" }
+             $format = $doc.Paragraphs.Item([int]$p.paragraphIndex + 1).Range.ParagraphFormat
+         } else {
+-            $format = $word.Selection.Range.ParagraphFormat
++            $format = (Get-TargetWordRange $word $doc).ParagraphFormat
+         }
+         if ($null -eq $format) { throw "No target paragraph" }
+         # wdLineSpaceMultiple = 5; 12 points represents one line.
+@@ -5376,6 +5413,7 @@
+     if ($null -eq $script:BridgeResponse) {
+         $script:BridgeResponse = @{ success = $false; error = "Bridge produced no response" }
+     }
++    if ($null -ne $script:BridgeTarget) { $script:BridgeResponse.target = $script:BridgeTarget }
+     try {
+         $json = ConvertTo-Json -InputObject $script:BridgeResponse -Depth 10 -Compress -WarningAction SilentlyContinue
+     } catch {
+--- /dev/null
++++ b/wps-office-mcp/src/client/office-target.ts
+@@ -0,0 +1,90 @@
++import { AsyncLocalStorage } from 'async_hooks';
++import type { ToolDefinition, ToolCallResult } from '../types/tools';
++
++type Target = { appType: string; name: string; path: string };
++type TargetContext = { targetDocument?: string; appType?: string; resolved?: Target };
++const context = new AsyncLocalStorage<TargetContext>();
++const windows = process.platform === 'win32';
++
++const noTarget = new Set([
++  'wps_common_ping', 'wps_common_wire_check', 'wps_word_proofread_basic',
++  'wps_ppt_set_active_target',
++  'wps_excel_open_workbook', 'wps_excel_create_workbook', 'wps_excel_get_open_workbooks',
++  'wps_word_open_document', 'wps_word_create_document', 'wps_word_get_open_documents',
++  'wps_ppt_open_presentation', 'wps_ppt_create_presentation', 'wps_ppt_get_open_presentations',
++]);
++
++function targetable(name: string): boolean {
++  return !noTarget.has(name) && /^wps_(excel|word|ppt|common|convert)_/.test(name);
++}
++
++function shared(name: string): boolean {
++  return /^wps_(common|convert)_/.test(name);
++}
++
++// At publication time add one optional selector without modifying every upstream handler.
++export function officeTargetDefinition(definition: ToolDefinition): ToolDefinition {
++  if (!windows || !targetable(definition.name)) return definition;
++  const properties = { ...definition.inputSchema.properties };
++  properties.targetDocument = {
++    type: 'string',
++    description: 'Windows: exact open document name or full path; full path preferred. Required if several documents of the app are open. Never falls back to another document. For cursor/window actions, the target must have a unique suitable window.',
++  };
++  if (shared(definition.name)) {
++    properties.appType = {
++      type: 'string', enum: ['excel', 'word', 'ppt'],
++      description: 'Windows: source Office application; required if several Office apps have open documents. Output file extension is not a source selector.',
++    };
++  }
++  return {
++    ...definition,
++    description: definition.description + '\nWindows multi-document use: carry targetDocument on each call. No process-wide target lock.',
++    inputSchema: { ...definition.inputSchema, properties },
++  };
++}
++
++export async function withOfficeTarget(
++  name: string, args: Record<string, unknown>, handler: () => Promise<ToolCallResult>,
++): Promise<ToolCallResult> {
++  if (!windows || !targetable(name)) return handler();
++  const selector = args.targetDocument;
++  if (selector !== undefined && (typeof selector !== 'string' || selector.trim() === '')) {
++    throw new Error('targetDocument must be a non-empty exact document name or full path');
++  }
++  const appType = shared(name) ? args.appType : undefined;
++  if (appType !== undefined && (typeof appType !== 'string' || !['excel','word','ppt'].includes(appType))) {
++    throw new Error('appType must be excel, word or ppt');
++  }
++  const state: TargetContext = { targetDocument: selector as string | undefined, appType: appType as string | undefined };
++  return context.run(state, async () => {
++    const result = await handler();
++    if (result.success && state.resolved) {
++      result.content = [...result.content, { type: 'text',
++        text: 'Office target: ' + state.resolved.appType + ' / ' + (state.resolved.path || state.resolved.name) }];
++    }
++    return result;
++  });
++}
++
++export function applyOfficeTarget(params: Record<string, unknown>): Record<string, unknown> {
++  const state = context.getStore();
++  if (!windows || !state) return params;
++  const output = { ...params };
++  for (const [key, value] of Object.entries({targetDocument: state.targetDocument, appType: state.appType})) {
++    if (value === undefined) continue;
++    if (output[key] !== undefined && output[key] !== value) throw new Error('Conflicting Office selector: ' + key);
++    output[key] = value;
++  }
++  return output;
++}
++
++export function recordOfficeTarget(result: unknown): void {
++  const state = context.getStore();
++  if (!windows || !state || typeof result !== 'object' || !result) return;
++  const target = (result as {target?: Target}).target;
++  if (!target || typeof target.name !== 'string' || typeof target.path !== 'string' || typeof target.appType !== 'string') return;
++  state.resolved = target;
++  // Pin subsequent bridge steps inside this tool call to the resolved document.
++  state.targetDocument = target.path || target.name;
++  state.appType = target.appType;
++}
+--- a/wps-office-mcp/src/client/wps-client.ts
++++ b/wps-office-mcp/src/client/wps-client.ts
+@@ -26,6 +26,7 @@
+ import { log, logRequest, logResponse } from '../utils/logger';
+ import { errorUtils } from '../utils/error';
+ import { macPollServer } from './mac-poll-server';
++import { applyOfficeTarget, recordOfficeTarget } from './office-target';
+ 
+ // 平台判断
+ const PLATFORM = os.platform();
+@@ -193,10 +194,16 @@
+    */
+   async invokeAction<T = unknown>(action: string, params: Record<string, unknown> = {}): Promise<WpsApiResponse<T>> {
+     const startTime = Date.now();
++    if (!USE_POLL) params = applyOfficeTarget(params);
+     logRequest(action, params);
+ 
+     try {
+       const result = await execWpsAction(action, params) as WpsApiResponse<T>;
++      if (!USE_POLL) {
++        recordOfficeTarget(result);
++        // Do not let convenience helpers turn a failed target lookup into empty data.
++        if (!result.success) throw new Error(result.error || "Windows Office bridge rejected the action");
++      }
+       const duration = Date.now() - startTime;
+       logResponse(action, result.success, duration);
+ 
+@@ -344,7 +351,7 @@
+   ): Promise<WpsApiResponse<T>> {
+     let finalParams: Record<string, unknown> = params || {};
+     // 锁定目标文稿后，为演示类调用自动注入 presentationName（已显式传入则不覆盖）
+-    if (appType === WpsAppType.PRESENTATION && pptTargetName && finalParams.presentationName === undefined) {
++    if (USE_POLL && appType === WpsAppType.PRESENTATION && pptTargetName && finalParams.presentationName === undefined) {
+       finalParams = { ...finalParams, presentationName: pptTargetName };
+     }
+     // Windows has one COM action namespace; shared action names must be app-specific.
+--- a/wps-office-mcp/src/server/tool-registry.ts
++++ b/wps-office-mcp/src/server/tool-registry.ts
+@@ -18,6 +18,7 @@
+   ListToolsResponse,
+ } from '../types/tools';
+ import { createChildLogger } from '../utils/logger';
++import { officeTargetDefinition, withOfficeTarget } from '../client/office-target';
+ import {
+   ToolNotFoundError,
+   ToolExecutionError,
+@@ -71,7 +72,7 @@
+     }
+ 
+     // 注册Tool
+-    this.tools.set(name, { definition, handler });
++    this.tools.set(name, { definition: officeTargetDefinition(definition), handler });
+ 
+     // 添加到分类
+     const toolCategory = category || ToolCategory.COMMON;
+@@ -166,7 +167,7 @@
+       this.validateArguments(tool.definition, args);
+ 
+       // 执行handler
+-      const result = await tool.handler(args);
++      const result = await withOfficeTarget(name, args, () => tool.handler(args));
+ 
+       const duration = Date.now() - startTime;
+       logger.info(`Tool executed: ${name}`, { id, duration, success: result.success });
+--- a/wps-office-mcp/src/tools/ppt/presentation.ts
++++ b/wps-office-mcp/src/tools/ppt/presentation.ts
+@@ -729,7 +729,9 @@
+  */
+ export const setActiveTargetDefinition: ToolDefinition = {
+   name: 'wps_ppt_set_active_target',
+-  description: `锁定后续所有 PPT 操作的【目标演示文稿】（按文件名）。锁定后，本服务器会给所有演示类调用自动注入该文稿名，底层精确定位，**彻底避免同时打开多个 PPT 时"活动文稿漂移"导致改错文件**。
++  description: process.platform === 'win32'
++    ? 'Validate an exact open PPT name or full path and return the target for subsequent calls. Windows does not maintain a shared lock; supply targetDocument on every subsequent tool call.'
++    : `锁定后续所有 PPT 操作的【目标演示文稿】（按文件名）。锁定后，本服务器会给所有演示类调用自动注入该文稿名，底层精确定位，**彻底避免同时打开多个 PPT 时"活动文稿漂移"导致改错文件**。
+ 
+ 使用场景：
+ - 批量改某个 PPT 前先锁定："把目标锁定为 关节模组申报PPT-生成版.pptx"
+@@ -757,6 +759,33 @@
+   args: Record<string, unknown>
+ ): Promise<ToolCallResult> => {
+   const { name, clear } = args as { name?: string; clear?: boolean };
++
++  if (process.platform === 'win32') {
++    if (clear || !name) {
++      return { id: uuidv4(), success: true, content: [
++        { type: 'text', text: 'Windows has no process-wide PPT target lock. Specify targetDocument on each call when multiple presentations are open.' },
++      ] };
++    }
++    try {
++      const resp = await wpsClient.executeMethod<{ presentations: Array<{ name: string; path: string }> }>(
++        'getOpenPresentations', {}
++      );
++      const exact = (value: string) => value.replace(/\//g, '\\').toLowerCase();
++      const matches = (resp.data?.presentations || []).filter(item =>
++        exact(item.name) === exact(name) || exact(item.path || '') === exact(name));
++      if (!resp.success || matches.length !== 1) {
++        return { id: uuidv4(), success: false, content: [{ type: 'text', text: 'PPT target missing or ambiguous; use exact full path.' }],
++          error: resp.error || 'PPT target missing or ambiguous' };
++      }
++      const target = matches[0].path || matches[0].name;
++      return { id: uuidv4(), success: true, content: [
++        { type: 'text', text: 'Validated PPT targetDocument: ' + target + '\nPass this value on every subsequent PPT tool call. No shared state was changed.' },
++      ] };
++    } catch (error) {
++      const msg = error instanceof Error ? error.message : String(error);
++      return { id: uuidv4(), success: false, content: [{ type: 'text', text: msg }], error: msg };
++    }
++  }
+ 
+   if (clear || !name) {
+     setPptTarget(undefined);

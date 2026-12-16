@@ -1,0 +1,220 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 7,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 61,
+      "query": "Copy a project folder to another authorized local directory",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 15,
+          "match_terms": [
+            "folder",
+            "directory"
+          ]
+        },
+        {
+          "component_id": "core.transactions",
+          "score": 7,
+          "match_terms": [
+            "project"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 62,
+      "query": "Download a public dataset from its official HTTPS URL",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 13,
+          "match_terms": [
+            "https",
+            "download"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 63,
+      "query": "使用指定Python解释器运行本地脚本并读取标准输出",
+      "components": [
+        {
+          "component_id": "runtime.process",
+          "score": 6,
+          "match_terms": [
+            "python"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 64,
+      "query": "在指定Conda环境中运行pytest并检查测试结果",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 65,
+      "query": "查看本机CPU、GPU和内存实时使用率",
+      "components": [
+        {
+          "component_id": "windows-management.system",
+          "score": 12,
+          "match_terms": [
+            "cpu",
+            "gpu",
+            "内存",
+            "使用率"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 66,
+      "query": "找出当前占用指定TCP端口的进程",
+      "components": [
+        {
+          "component_id": "core.network",
+          "score": 6,
+          "match_terms": [
+            "tcp",
+            "端口"
+          ]
+        },
+        {
+          "component_id": "runtime.process",
+          "score": 3,
+          "match_terms": [
+            "进程"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 67,
+      "query": "检查Windows系统服务的运行状态",
+      "components": [
+        {
+          "component_id": "windows-management.system",
+          "score": 13,
+          "match_terms": [
+            "windows",
+            "系统",
+            "服务"
+          ]
+        },
+        {
+          "component_id": "windows.other",
+          "score": 7,
+          "match_terms": [
+            "windows"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 68,
+      "query": "提交一个耗时的后台任务并查询执行进度",
+      "components": [
+        {
+          "component_id": "runtime.tasks",
+          "score": 4,
+          "match_terms": [
+            "后台任务"
+          ]
+        },
+        {
+          "component_id": "core.git",
+          "score": 3,
+          "match_terms": [
+            "提交"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 69,
+      "query": "取消当前正在运行的持久化后台任务",
+      "components": [
+        {
+          "component_id": "runtime.tasks",
+          "score": 4,
+          "match_terms": [
+            "后台任务"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    },
+    {
+      "case_id": 70,
+      "query": "检查并重启PLA本地运行时服务",
+      "components": [
+        {
+          "component_id": "runtime.lifecycle",
+          "score": 6,
+          "match_terms": [
+            "运行时",
+            "重启"
+          ]
+        },
+        {
+          "component_id": "windows-management.system",
+          "score": 3,
+          "match_terms": [
+            "服务"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "pla-desktop-e2e-skill",
+          "ref": "desktop-e2e-20261010:pla-desktop-e2e-skill",
+          "score": 6
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": null
+    }
+  ]
+}

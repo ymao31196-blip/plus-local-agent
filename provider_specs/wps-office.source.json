@@ -8,6 +8,15 @@
   "node_min_major": 18,
   "patches": [
     "provider_patches/wps-office/windows-com-compat.patch",
-    "provider_patches/wps-office/windows-ppt-actions.patch"
+    "provider_patches/wps-office/windows-ppt-actions.patch",
+    "provider_patches/wps-office/windows-excel-readback.patch",
+    "provider_patches/wps-office/windows-excel-writeback.patch",
+    "provider_patches/wps-office/windows-bridge-contract.patch",
+    "provider_patches/wps-office/windows-excel-target-contract.patch",
+    "provider_patches/wps-office/windows-document-target-contract.patch",
+    "provider_patches/wps-office/windows-write-integrity-contract.patch",
+    "provider_patches/wps-office/windows-batch-operation-contract.patch",
+    "provider_patches/wps-office/windows-legacy-tool-contract.patch",
+    "provider_patches/wps-office/windows-pivot-creation-contract.patch"
   ]
 }

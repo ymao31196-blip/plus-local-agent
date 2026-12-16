@@ -1,0 +1,325 @@
+{
+  "benchmark_id": "pla-discovery-golden-v1",
+  "batch": 4,
+  "captured_date": "2026-11-26",
+  "runtime": "installed PLA Desktop via PLA_TEST",
+  "results": [
+    {
+      "case_id": 31,
+      "query": "Export one selected worksheet from an Excel workbook to CSV",
+      "components": [
+        {
+          "component_id": "office.excel",
+          "score": 14,
+          "match_terms": [
+            "excel",
+            "worksheet"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 32,
+      "query": "制作储能SOC变化的柱状图并标注上下限",
+      "components": [],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": null,
+      "fallback": "Retry with a shorter domain term or an empty query to browse components."
+    },
+    {
+      "case_id": 33,
+      "query": "把表格数据整理成汇报图表，再放进PPT",
+      "components": [
+        {
+          "component_id": "office.ppt",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "汇报"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 6,
+          "match_terms": [
+            "ppt",
+            "图表"
+          ]
+        },
+        {
+          "component_id": "office.excel",
+          "score": 3,
+          "match_terms": [
+            "表格"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 34,
+      "query": "把几个PDF文件合并成一个文件",
+      "components": [
+        {
+          "component_id": "pdf.documents",
+          "score": 8,
+          "match_terms": [
+            "pdf",
+            "pdf文件"
+          ]
+        },
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文件"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 35,
+      "query": "给PDF报告添加文字水印",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 36,
+      "query": "提取PDF报告第3页的正文文本",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 3,
+          "match_terms": [
+            "文本"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 37,
+      "query": "把一份PDF技术报告转换成Markdown",
+      "components": [
+        {
+          "component_id": "markitdown.conversion",
+          "score": 8,
+          "match_terms": [
+            "markdown"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "github-markdown-authoring",
+          "ref": "my-skills:github-markdown-authoring",
+          "score": 10
+        },
+        {
+          "name": "scientific-diagram-composer",
+          "ref": "my-skills:scientific-diagram-composer",
+          "score": 3
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 38,
+      "query": "从PDF中截取指定图表区域并保存为图片",
+      "components": [
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "office.ppt-content",
+          "score": 3,
+          "match_terms": [
+            "图表"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 39,
+      "query": "提取PDF论文中的图片并插入Word文档",
+      "components": [
+        {
+          "component_id": "office.word",
+          "score": 10,
+          "match_terms": [
+            "word",
+            "文档",
+            "论文"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "document-asset-retrieval",
+          "ref": "my-skills:document-asset-retrieval",
+          "score": 4
+        }
+      ],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "office-routine",
+        "preferred_provider": "office"
+      },
+      "fallback": null
+    },
+    {
+      "case_id": 40,
+      "query": "Compress a large PDF file while keeping its pages readable",
+      "components": [
+        {
+          "component_id": "core.files",
+          "score": 4,
+          "match_terms": [
+            "file"
+          ]
+        },
+        {
+          "component_id": "office.pdf-assets",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        },
+        {
+          "component_id": "pdf.documents",
+          "score": 3,
+          "match_terms": [
+            "pdf"
+          ]
+        }
+      ],
+      "skills": [],
+      "skill_status": "ready",
+      "routing_advice": {
+        "rule_id": "pdf-general",
+        "preferred_provider": "markitdown"
+      },
+      "fallback": null
+    }
+  ]
+}

@@ -157,6 +157,14 @@ def test_source_provider_uses_fixed_git_and_npm_commands(tmp_path, monkeypatch):
 
     def fake_run(argv, **kwargs):
         calls.append((argv, kwargs))
+        if argv[0] == executables["git.exe"] and argv[1] == "clone":
+            stage = Path(argv[-1])
+            (stage / '.git').mkdir()
+            for fixture in package_root.rglob('*'):
+                if fixture.is_file():
+                    dest = stage / 'wps-office-mcp' / fixture.relative_to(package_root)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(fixture.read_bytes())
         if argv[0] == executables["git.exe"] and argv[-3:] == ["remote", "get-url", "origin"]:
             return SimpleNamespace(returncode=0, stdout=repository_url + "\n", stderr="")
         if argv[0] == executables["git.exe"] and argv[-2:] == ["rev-parse", "HEAD"]:
@@ -177,21 +185,27 @@ def test_source_provider_uses_fixed_git_and_npm_commands(tmp_path, monkeypatch):
     assert result["source"]["revision"] == revision
     assert result["source"]["patches"] == [patch_relative]
     argvs = [argv for argv, _kwargs in calls]
+    stage = next(argv[-1] for argv in argvs if argv[1] == 'clone')
+    assert stage != str(source_root.resolve())
+    assert result['source']['source_root'] == str(source_root.resolve())
+    snapshot = next(argv[-1] for argv in argvs if argv[1:4] == ['-C', stage, 'apply'])
+    assert Path(snapshot).name == patch_path.name
+    assert snapshot != str(patch_path.resolve())
     assert [
         executables["git.exe"],
         "-C",
-        str(source_root.resolve()),
+        stage,
         "apply",
         "--check",
-        str(patch_path.resolve()),
+        snapshot,
     ] in argvs
     assert [
         executables["git.exe"],
         "-C",
-        str(source_root.resolve()),
+        stage,
         "apply",
         "--whitespace=nowarn",
-        str(patch_path.resolve()),
+        snapshot,
     ] in argvs
     assert [
         executables["npm.cmd"],

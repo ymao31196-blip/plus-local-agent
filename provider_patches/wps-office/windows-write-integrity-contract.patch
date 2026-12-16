@@ -1,0 +1,630 @@
+diff --git a/wps-office-mcp/scripts/wps-com.ps1 b/wps-office-mcp/scripts/wps-com.ps1
+--- a/wps-office-mcp/scripts/wps-com.ps1
++++ b/wps-office-mcp/scripts/wps-com.ps1
+@@ -376,6 +376,43 @@
+     return $letter
+ }
+ 
++
++# P7: fail-closed range/shape preflight and explicit write outcome reporting.
++function Get-LocalRectangularRange($sheet, $address) {
++    if ($address -isnot [string] -or $address -notmatch '^\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?$') {
++        throw "Expected one local rectangular A1 range"
++    }
++    $range = $sheet.Range($address)
++    if ($null -eq $range -or $range.Areas.Count -ne 1 -or -not (Test-OfficeIdentity $range.Parent $sheet)) { throw "Range does not belong to the selected worksheet" }
++    return ,$range
++}
++
++function Test-RecognizedDateFormat([string]$format) {
++    # Only an already date-formatted cell is evidence of date intent. Ignore quoted,
++    # escaped and bracketed literals; never guess whether an ordinary number is a date.
++    $tokens = $format -replace '"[^"]*"', '' -replace '\\.', '' -replace '\[[^\]]*\]', '' -replace '_.', '' -replace '\*.', ''
++    return ($tokens -match '(?i)y' -or ($tokens -match '(?i)d' -and $tokens -match '(?i)m'))
++}
++
++function Get-PptShapeById($slide, $id) {
++    $found = $null
++    for ($i = 1; $i -le $slide.Shapes.Count; $i++) {
++        $item = $slide.Shapes.Item($i)
++        if ($item.Id -eq $id) {
++            if ($null -ne $found) { throw "Duplicate PPT shape identity" }
++            $found = $item
++        }
++    }
++    return ,$found
++}
++
++function Assert-PptPictureGeometry($pic, $left, $top, $width, $height, $rotation) {
++    foreach ($prop in @('Left','Top','Width','Height','Rotation')) {
++        $expected = switch ($prop) { 'Left' {$left} 'Top' {$top} 'Width' {$width} 'Height' {$height} 'Rotation' {$rotation} }
++        if ($null -eq $pic.$prop -or [math]::Abs([double]$pic.$prop - [double]$expected) -gt 0.1) { throw "Replacement picture $prop readback mismatch" }
++    }
++}
++
+ function Convert-HexColorToRgbInt([string]$hex) {
+     if (-not $hex) { return $null }
+     $hex = $hex.Trim()
+@@ -730,58 +767,122 @@
+         Output-Json @{ success = $true; data = @{ cell = $p.cell; formula = $formula; currentValue = $value; errorType = $errorType; diagnosis = $diagnosis; suggestion = $suggestion; precedents = $precedents } }
+     }
+ 
+-    "cleanData" {
+-        $excel = Get-WpsExcel -ExistingOnly
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $wb = Get-TargetWorkbook $excel
+-        if ($null -eq $wb) { Output-Json @{ success = $false; error = "No active workbook" }; exit }
+-        $sheet = Get-TargetExcelSheet $excel $p
+-        $range = $sheet.Range($p.range)
+-        $opsResult = @()
+-        foreach ($op in $p.operations) {
+-            $success = $true
+-            $message = ""
+-            switch ($op) {
+-                "trim" {
+-                    foreach ($cell in $range) {
+-                        if ($cell.Value2 -is [string]) { $cell.Value2 = $cell.Value2.Trim() }
+-                    }
+-                    $message = "已去除前后空格"
+-                }
+-                "remove_duplicates" {
+-                    $colCount = $range.Columns.Count
+-                    $cols = @()
+-                    for ($i = 1; $i -le $colCount; $i++) { $cols += $i }
+-                    $range.RemoveDuplicates($cols, 1)
+-                    $message = "已删除重复行"
+-                }
+-                "unify_date" {
+-                    foreach ($cell in $range) {
+-                        try {
+-                            if ($cell.Value2) {
+-                                $dt = [DateTime]::FromOADate($cell.Value2)
+-                                $cell.Value2 = $dt.ToString("yyyy-MM-dd")
+-                            }
+-                        } catch {}
+-                    }
+-                    $message = "已统一日期格式"
+-                }
+-                "remove_empty_rows" {
+-                    for ($i = $range.Rows.Count; $i -ge 1; $i--) {
+-                        $row = $range.Rows.Item($i)
+-                        $isEmpty = $true
+-                        foreach ($cell in $row.Cells) { if ($cell.Value2) { $isEmpty = $false; break } }
+-                        if ($isEmpty) { $row.Delete() }
+-                    }
+-                    $message = "已删除空行"
+-                }
+-                default { $success = $false; $message = "不支持的操作" }
+-            }
+-            $opsResult += @{ operation = $op; success = $success; message = $message }
+-        }
+-        Output-Json @{ success = $true; data = @{ range = $p.range; operations = $opsResult; message = "cleanData completed" } }
+-    }
+-
++    "cleanData" {
++        $excel = Get-WpsExcel -ExistingOnly
++        $sheet = Get-TargetExcelSheet $excel $p
++        if ($p.operations -isnot [array] -or $p.operations.Count -eq 0) { throw "operations must be a nonempty array" }
++        $allowed = @("trim", "remove_duplicates", "unify_date", "remove_empty_rows")
++        foreach ($op in $p.operations) {
++            if ($op -isnot [string] -or $op -cnotin $allowed) { throw "Unsupported cleaning operation: $op" }
++        }
++        $range = Get-LocalRectangularRange $sheet $p.range
++        if ($null -eq $range.MergeCells -or $range.MergeCells -ne $false) { throw "Cleaning merged or mixed merged ranges is unsafe" }
++        $structural = "remove_empty_rows" -cin $p.operations
++        if ($structural) {
++            # Native xlShiftUp also shifts cells below the selected rectangle. Refuse
++            # if any used rows exist below it (conservative even for other columns).
++            $used = $sheet.UsedRange
++            if (($used.Row + $used.Rows.Count - 1) -gt ($range.Row + $range.Rows.Count - 1) -or $range.Column -gt $used.Column -or ($range.Column + $range.Columns.Count - 1) -lt ($used.Column + $used.Columns.Count - 1)) {
++                throw "Removing empty rows could shift or misalign data outside the selected range; include the used column width and bottom row"
++            }
++        }
++        if ("remove_duplicates" -cin $p.operations) {
++            # RemoveDuplicates compares values and can discard formula-bearing rows.
++            if ($null -eq $range.HasFormula -or $range.HasFormula -ne $false) { throw "Remove duplicates on a formula-bearing range is unsafe; use a values-only copy" }
++        }
++        $completed = @()
++        $opsResult = @()
++        $writeAttempted = $false
++        $stage = ""
++        $changed = 0
++        try {
++            foreach ($op in $p.operations) {
++                $stage = $op
++                $changed = 0; $skipped = 0; $verified = $true
++                switch ($op) {
++                    "trim" {
++                        for ($r=1; $r -le $range.Rows.Count; $r++) {
++                            for ($c=1; $c -le $range.Columns.Count; $c++) {
++                                $cell = $range.Cells.Item($r,$c)
++                                if ($null -eq $cell.HasFormula -or $cell.HasFormula -ne $false) { $skipped++; continue }
++                                $value = $cell.Value2
++                                if ($value -isnot [string]) { $skipped++; continue }
++                                $trimmed = $value.Trim()
++                                if ($trimmed -ceq $value) { continue }
++                                $format = $cell.NumberFormat
++                                if ($format -isnot [string]) { throw "Cannot preserve cell number format" }
++                                $writeAttempted = $true
++                                # Force literal text: a trimmed number or '=' prefix must
++                                # not become a number/formula through COM auto-conversion.
++                                try {
++                                    $cell.NumberFormat = "@"
++                                    if ($cell.NumberFormat -ne "@") { throw "Cannot establish literal-text format" }
++                                    $cell.Value2 = $trimmed
++                                } finally {
++                                    $cell.NumberFormat = $format
++                                }
++                                $observed = $cell.Value2
++                                if ($cell.HasFormula -ne $false -or $cell.NumberFormat -cne $format -or
++                                    (-not ($trimmed -eq "" -and $null -eq $observed) -and
++                                    ($observed -isnot [string] -or $observed -cne $trimmed))) { throw "Trim readback mismatch" }
++                                $changed++
++                            }
++                        }
++                    }
++                    "unify_date" {
++                        for ($r=1; $r -le $range.Rows.Count; $r++) {
++                            for ($c=1; $c -le $range.Columns.Count; $c++) {
++                                $cell = $range.Cells.Item($r,$c)
++                                $value = $cell.Value2
++                                $format = $cell.NumberFormat
++                                if ($null -eq $cell.HasFormula -or $cell.HasFormula -ne $false -or
++                                    $value -isnot [ValueType] -or $value -is [bool] -or $format -isnot [string] -or
++                                    -not (Test-RecognizedDateFormat $format)) { $skipped++; continue }
++                                if ($value -isnot [double] -and $value -isnot [single] -and $value -isnot [decimal] -and $value -isnot [int] -and $value -isnot [long]) { $skipped++; continue }
++                                if ($format -ceq "yyyy-mm-dd") { continue }
++                                $writeAttempted = $true
++                                $cell.NumberFormat = "yyyy-mm-dd"
++                                if ($cell.NumberFormat -ine "yyyy-mm-dd" -or $null -eq $cell.Value2 -or
++                                    $cell.Value2.GetType() -ne $value.GetType() -or $cell.Value2 -ne $value -or $cell.HasFormula -ne $false) { throw "Date format or underlying value readback mismatch" }
++                                $changed++
++                            }
++                        }
++                    }
++                    "remove_duplicates" {
++                        $writeAttempted = $true
++                        [void]$range.RemoveDuplicates([object[]]@(1..$range.Columns.Count), 1)
++                        $verified = $false
++                    }
++                    "remove_empty_rows" {
++                        for ($r=$range.Rows.Count; $r -ge 1; $r--) {
++                            $row = $range.Rows.Item($r)
++                            $isEmpty = $true
++                            for ($c=1; $c -le $range.Columns.Count; $c++) {
++                                $cell = $row.Cells.Item(1,$c)
++                                # Only truly blank, non-formula cells are empty; 0, false,
++                                # whitespace, empty-looking formulas and errors are data.
++                                if ($null -eq $cell.HasFormula -or $cell.HasFormula -ne $false -or $null -ne $cell.Value2) { $isEmpty = $false; break }
++                            }
++                            if ($isEmpty) {
++                                $writeAttempted = $true
++                                [void]$row.Delete(-4162) # xlShiftUp
++                                $changed++
++                            }
++                        }
++                        $verified = $false
++                    }
++                }
++                $completed += $op
++                $message = if ($verified) { "Verified changes: $changed; skipped cells: $skipped" } elseif ($op -eq "remove_duplicates") { "Native duplicate removal completed (header row retained); number of removed rows not verified" } else { "Native deletion acknowledged for $changed blank rows; resulting row contents not independently verified" }
++                $opsResult += @{ operation=$op; success=$true; message=$message; changedCount=$(if ($op -ne "remove_duplicates") {$changed} else {$null}); skippedCount=$skipped; readbackVerified=$verified }
++            }
++            Output-Json @{ success=$true; data=@{range=$p.range; operations=$opsResult; message="cleanData completed"} }
++        } catch {
++            $state = if ($writeAttempted) {"may be partially changed; inspect before retry (no automatic rollback)"} else {"no write attempted"}
++            Output-Json @{ success=$false; error="Cleaning failed at $stage after completed operations [$($completed -join ', ')], $changed acknowledged/verified changes in current operation; $state. $($_.Exception.Message)"; data=@{completedOperations=$completed; failedOperation=$stage; writeAttempted=$writeAttempted; operations=$opsResult} }
++        }
++    }
++
+     "createPivotTable" {
+         $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -1328,65 +1429,115 @@
+         Output-Json @{ success = $true; data = @{ chartName = $chartObj.Name; chartIndex = $chartObj.Index; dataRange = $p.dataRange; chartType = $chartTypeName; position = @{ left = $left; top = $top; width = $width; height = $height } } }
+     }
+ 
+-    "updateChart" {
+-        $excel = Get-WpsExcel -ExistingOnly
+-        if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+-        $sheet = Get-TargetExcelSheet $excel $p
+-        $chartObj = $null
+-        if ($p.chartName) {
+-            try { $chartObj = $sheet.ChartObjects($p.chartName) } catch {}
+-        }
+-        if ($null -eq $chartObj -and $p.chartIndex) {
+-            try { $chartObj = $sheet.ChartObjects().Item([int]$p.chartIndex) } catch {}
+-        }
+-        if ($null -eq $chartObj) { Output-Json @{ success = $false; error = "Chart not found" }; exit }
+-        $updated = @()
+-        if ($null -ne $p.title) {
+-            if ($p.title -eq "") { $chartObj.Chart.HasTitle = $false }
+-            else { $chartObj.Chart.HasTitle = $true; $chartObj.Chart.ChartTitle.Text = $p.title }
+-            $updated += "title"
+-        }
+-        if ($null -ne $p.chartType) {
+-            $chartObj.Chart.ChartType = $p.chartType
+-            $updated += "chartType"
+-        }
+-        if ($null -ne $p.showLegend) {
+-            $chartObj.Chart.HasLegend = [bool]$p.showLegend
+-            $updated += "showLegend"
+-        }
+-        if ($null -ne $p.legendPosition) {
+-            $legendMap = @{ bottom = -4107; top = -4160; left = -4131; right = -4152 }
+-            $pos = $legendMap[$p.legendPosition]
+-            if ($pos) { $chartObj.Chart.Legend.Position = $pos; $updated += "legendPosition" }
+-        }
+-        if ($null -ne $p.showDataLabels) {
+-            if ($p.showDataLabels) {
+-                $chartObj.Chart.ApplyDataLabels()
+-            } else {
+-                try {
+-                    $series = $chartObj.Chart.SeriesCollection()
+-                    for ($i = 1; $i -le $series.Count; $i++) {
+-                        try { $series.Item($i).DataLabels().Delete() } catch {}
+-                    }
+-                } catch {}
+-            }
+-            $updated += "showDataLabels"
+-        }
+-        if ($p.dataRange) {
+-            $chartObj.Chart.SetSourceData($sheet.Range($p.dataRange))
+-            $updated += "dataRange"
+-        }
+-        if ($p.colors -and $p.colors.Count -gt 0) {
+-            $series = $chartObj.Chart.SeriesCollection()
+-            for ($i = 1; $i -le $series.Count -and $i -le $p.colors.Count; $i++) {
+-                $color = Convert-HexColorToRgbInt($p.colors[$i - 1])
+-                if ($null -ne $color) { $series.Item($i).Format.Fill.ForeColor.RGB = $color }
+-            }
+-            $updated += "colors"
+-        }
+-        Output-Json @{ success = $true; data = @{ chartName = $chartObj.Name; updatedProperties = $updated } }
+-    }
+-
++    "updateChart" {
++        $excel = Get-WpsExcel -ExistingOnly
++        $sheet = Get-TargetExcelSheet $excel $p
++        $hasName = $null -ne $p.chartName
++        $hasIndex = $null -ne $p.chartIndex
++        if ($hasName -eq $hasIndex) { throw "Specify exactly one chartName or chartIndex" }
++        if ($hasName) {
++            if ($p.chartName -isnot [string] -or [string]::IsNullOrWhiteSpace($p.chartName)) { throw "Invalid chart name" }
++            $chartObj = $sheet.ChartObjects().Item($p.chartName)
++            if ($null -eq $chartObj -or $chartObj.Name -ine $p.chartName) { throw "Chart name did not match" }
++        } else {
++            if ($p.chartIndex -isnot [ValueType] -or $p.chartIndex -is [bool] -or $p.chartIndex -lt 1 -or [math]::Floor([double]$p.chartIndex) -ne $p.chartIndex) { throw "Invalid chart index" }
++            $chartObj = $sheet.ChartObjects().Item([int]$p.chartIndex)
++        }
++        if ($null -eq $chartObj) { throw "Chart not found" }
++        $chart = $chartObj.Chart
++        $legendMap = @{ bottom=-4107; top=-4160; left=-4131; right=-4152 }
++        $requested = @('dataRange','chartType','title','showLegend','legendPosition','showDataLabels','colors') | Where-Object { $null -ne $p.$_ }
++        if (@($requested).Count -eq 0) { throw "No chart properties requested" }
++        if ($null -ne $p.title -and $p.title -isnot [string]) { throw "title must be a string" }
++        foreach ($flag in @('showLegend','showDataLabels')) {
++            if ($null -ne $p.$flag -and $p.$flag -isnot [bool]) { throw "$flag must be boolean" }
++        }
++        if ($null -ne $p.chartType -and ($p.chartType -isnot [ValueType] -or $p.chartType -is [bool] -or $p.chartType -notin @(51,52,57,4,65,5,-4120,-4169,1,-4151))) { throw "Unsupported chart type" }
++        if ($null -ne $p.legendPosition) {
++            if ($p.legendPosition -isnot [string] -or -not $legendMap.ContainsKey($p.legendPosition)) { throw "Invalid legend position" }
++            if ($p.showLegend -eq $false -or ($null -eq $p.showLegend -and -not $chart.HasLegend)) { throw "Cannot position a hidden legend; request showLegend=true" }
++        }
++        $source = $null
++        if ($null -ne $p.dataRange) { $source = Get-LocalRectangularRange $sheet $p.dataRange }
++        $rgb = @()
++        if ($null -ne $p.colors) {
++            if ($p.colors -isnot [array] -or $p.colors.Count -eq 0) { throw "colors must be a nonempty array" }
++            foreach ($color in $p.colors) {
++                if ($color -isnot [string] -or $color -notmatch '^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$') { throw "Invalid chart color: $color" }
++                $rgb += Convert-HexColorToRgbInt $color
++            }
++        }
++        if ($null -eq $source -and $null -eq $p.chartType -and ($rgb.Count -gt 0 -or $null -ne $p.showDataLabels)) {
++            $series = $chart.SeriesCollection()
++            if ($series.Count -lt $rgb.Count -or $series.Count -lt 1) { throw "Requested series updates exceed available series" }
++        }
++
++        $updated = @(); $verified = @(); $stage = ""
++        $writeAttempted = $false
++        try {
++            # Layout changes can reset title, legend, labels and series. Apply first.
++            if ($null -ne $source) {
++                $stage="dataRange"; $writeAttempted=$true
++                [void]$chart.SetSourceData($source)
++                $updated += $stage # Native acknowledgement only; no universal source-range readback.
++            }
++            if ($null -ne $p.chartType) {
++                $stage="chartType"; $writeAttempted=$true
++                $chart.ChartType = $p.chartType
++                if ($chart.ChartType -ne $p.chartType) { throw "Chart type readback mismatch" }
++                $updated += $stage; $verified += $stage
++            }
++            if ($null -ne $p.title) {
++                $stage="title"; $writeAttempted=$true
++                $chart.HasTitle = ($p.title -ne "")
++                if ($p.title -ne "") { $chart.ChartTitle.Text = $p.title }
++                if ($chart.HasTitle -ne ($p.title -ne "") -or ($p.title -ne "" -and $chart.ChartTitle.Text -cne $p.title)) { throw "Chart title readback mismatch" }
++                $updated += $stage; $verified += $stage
++            }
++            if ($null -ne $p.showLegend) {
++                $stage="showLegend"; $writeAttempted=$true
++                $chart.HasLegend = $p.showLegend
++                if ($chart.HasLegend -ne $p.showLegend) { throw "Legend visibility readback mismatch" }
++                $updated += $stage; $verified += $stage
++            }
++            if ($null -ne $p.legendPosition) {
++                $stage="legendPosition"; $writeAttempted=$true
++                if (-not $chart.HasLegend) { throw "Legend is not visible" }
++                $chart.Legend.Position = $legendMap[$p.legendPosition]
++                if ($chart.Legend.Position -ne $legendMap[$p.legendPosition]) { throw "Legend position readback mismatch" }
++                $updated += $stage; $verified += $stage
++            }
++            if ($null -ne $p.showDataLabels) {
++                $stage="showDataLabels"
++                $series = $chart.SeriesCollection()
++                if ($series.Count -lt 1) { throw "No series available for label update" }
++                for ($i=1; $i -le $series.Count; $i++) {
++                    $item = $series.Item($i)
++                    $writeAttempted=$true
++                    $item.HasDataLabels = $p.showDataLabels
++                    if ($item.HasDataLabels -ne $p.showDataLabels) { throw "Data label readback mismatch for series $i" }
++                }
++                $updated += $stage; $verified += $stage
++            }
++            if ($rgb.Count -gt 0) {
++                $stage="colors"
++                $series = $chart.SeriesCollection()
++                if ($series.Count -lt $rgb.Count) { throw "Too many colors for current series" }
++                for ($i=1; $i -le $rgb.Count; $i++) {
++                    $item = $series.Item($i)
++                    $writeAttempted=$true
++                    $item.Format.Fill.ForeColor.RGB = $rgb[$i-1]
++                    if ($item.Format.Fill.ForeColor.RGB -ne $rgb[$i-1]) { throw "Color readback mismatch for series $i" }
++                }
++                $updated += $stage; $verified += $stage
++            }
++            Output-Json @{success=$true; data=@{chartName=$chartObj.Name; updatedProperties=$updated; verifiedProperties=$verified; unverifiedProperties=@($updated | Where-Object {$_ -notin $verified})}}
++        } catch {
++            $state = if ($writeAttempted) {"chart may be partially changed; inspect before retry (no automatic rollback)"} else {"no write attempted"}
++            Output-Json @{success=$false; error="Chart update failed at $stage; completed [$($updated -join ', ')]; $state. $($_.Exception.Message)"; data=@{updatedProperties=$updated; verifiedProperties=$verified; failedProperty=$stage; writeAttempted=$writeAttempted}}
++        }
++    }
++
+     "exportChartAsImage" {
+         $excel = Get-WpsExcel -ExistingOnly
+         if ($null -eq $excel) { Output-Json @{ success = $false; error = "WPS Excel not running" }; exit }
+@@ -3456,29 +3607,94 @@
+         Output-Json @{ success = $true; data = @{ deleted = $(if ($p.name) { $p.name } else { $p.shapeIndex }) } }
+     }
+ 
+-    "replacePptImage" {
+-        # 原位替换图片：保留原图位置/尺寸/旋转，删除旧图后在同一矩形插入新图（换图不动版式）
+-        $ppt = Get-WpsPpt -ExistingOnly
+-        if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+-        $pres = Get-TargetPres $ppt $p
+-        if ($null -eq $pres) { Output-Json @{ success = $false; error = "No active presentation" }; exit }
+-        $slideIndex = if ($p.slideIndex) { $p.slideIndex } else { 1 }
+-        $slide = $pres.Slides.Item($slideIndex)
+-        $sel = if ($p.name) { $p.name } else { $p.shapeIndex }
+-        if ($null -eq $sel) { Output-Json @{ success = $false; error = "shapeIndex or name required" }; exit }
+-        $newPath = if ($p.path) { $p.path } elseif ($p.filePath) { $p.filePath } else { $null }
+-        if (-not $newPath) { Output-Json @{ success = $false; error = "path required" }; exit }
+-        if (-not (Test-Path $newPath)) { Output-Json @{ success = $false; error = "image not found: $newPath" }; exit }
+-        $old = $slide.Shapes.Item($sel)
+-        $l = $old.Left; $t = $old.Top; $w = $old.Width; $h = $old.Height
+-        $rot = 0
+-        try { $rot = $old.Rotation } catch {}
+-        $old.Delete()
+-        $pic = $slide.Shapes.AddPicture($newPath, $false, $true, $l, $t, $w, $h)
+-        try { $pic.Rotation = $rot } catch {}
+-        Output-Json @{ success = $true; data = @{ name = $pic.Name; left = $l; top = $t; width = $w; height = $h; path = $newPath } }
+-    }
+-
++    "replacePptImage" {
++        # Stage the replacement before removing the original. Never delete an old
++        # picture on an invalid path, failed insertion, or failed layout readback.
++        $ppt = Get-WpsPpt -ExistingOnly
++        $pres = Get-TargetPres $ppt $p
++        $slideIndex = $p.slideIndex
++        if ($slideIndex -isnot [ValueType] -or $slideIndex -is [bool] -or $slideIndex -lt 1 -or [math]::Floor([double]$slideIndex) -ne $slideIndex -or $slideIndex -gt $pres.Slides.Count) { throw "Invalid slide index" }
++        $slide = $pres.Slides.Item([int]$slideIndex)
++        if (($null -ne $p.name) -eq ($null -ne $p.shapeIndex)) { throw "Specify exactly one shapeIndex or name" }
++        if ($null -ne $p.name) {
++            if ($p.name -isnot [string] -or [string]::IsNullOrWhiteSpace($p.name)) { throw "Invalid picture name" }
++            $matching = @()
++            for ($i=1; $i -le $slide.Shapes.Count; $i++) {
++                $shape = $slide.Shapes.Item($i)
++                if ($shape.Name -ieq $p.name) { $matching += ,$shape }
++            }
++            if ($matching.Count -ne 1) { throw "Picture name not unique or not found" }
++            $old = $matching[0]
++        } else {
++            if ($p.shapeIndex -isnot [ValueType] -or $p.shapeIndex -is [bool] -or $p.shapeIndex -lt 1 -or [math]::Floor([double]$p.shapeIndex) -ne $p.shapeIndex -or $p.shapeIndex -gt $slide.Shapes.Count) { throw "Invalid shape index" }
++            $old = $slide.Shapes.Item([int]$p.shapeIndex)
++        }
++        if ($null -eq $old -or $old.Type -notin @(11,13)) { throw "Target shape is not a picture" }
++        $newPath = if ($null -ne $p.path) {$p.path} else {$p.filePath}
++        if ($null -ne $p.path -and $null -ne $p.filePath -and $p.path -cne $p.filePath) { throw "Conflicting image paths" }
++        if ($newPath -isnot [string] -or -not [IO.Path]::IsPathRooted($newPath) -or -not (Test-Path -LiteralPath $newPath -PathType Leaf)) { throw "Image file not found or not an absolute file path" }
++        $newPath = (Get-Item -LiteralPath $newPath).FullName
++        $l=$old.Left; $t=$old.Top; $w=$old.Width; $h=$old.Height; $rot=$old.Rotation
++        $oldId=$old.Id; $z=$old.ZOrderPosition; $oldCount=$slide.Shapes.Count
++        if ($null -eq $oldId -or $null -eq $z -or $z -lt 1 -or $z -gt $slide.Shapes.Count -or $null -eq $rot -or $null -eq $l -or $null -eq $t -or $null -eq $w -or $null -eq $h -or $w -le 0 -or $h -le 0) { throw "Cannot read original picture layout" }
++
++        # Refuse to treat a pre-existing third-party shape as the newly inserted
++        # picture even if a faulty COM implementation returns that shape.
++        $existingIds=@()
++        for ($i=1; $i -le $oldCount; $i++) {
++            $id=$slide.Shapes.Item($i).Id
++            if ($null -eq $id -or $id -in $existingIds) { throw "Original shape identities are not unique" }
++            $existingIds += $id
++        }
++        if ($oldId -notin $existingIds) { throw "Original picture identity unavailable" }
++        $newId=$null; $pic=$null; $stage="insert"; $deleteAttempted=$false
++        try {
++            $pic = $slide.Shapes.AddPicture($newPath, $false, $true, $l, $t, $w, $h)
++            if ($null -eq $pic -or $null -eq $pic.Id -or $pic.Id -in $existingIds) { throw "New picture identity unavailable or already existed" }
++            $newId=$pic.Id
++            $stage="layout"
++            $pic=Get-PptShapeById $slide $newId
++            if ($null -eq $pic -or $pic.Type -ne 13) { throw "New picture was not found in the slide as an embedded image" }
++            $pic.Rotation=$rot
++            Assert-PptPictureGeometry $pic $l $t $w $h $rot
++            # AddPicture places the new shape at front; move just above the old
++            # one so its final stack position after deletion matches the original.
++            while ($pic.ZOrderPosition -gt ($z + 1)) {
++                $before=$pic.ZOrderPosition
++                [void]$pic.ZOrder(3) # msoSendBackward
++                if ($pic.ZOrderPosition -ge $before) { throw "Picture z-order did not move backward" }
++            }
++            if ($slide.Shapes.Count -ne ($oldCount+1) -or $pic.ZOrderPosition -ne ($z+1) -or $old.ZOrderPosition -ne $z -or $null -eq (Get-PptShapeById $slide $newId) -or $null -eq (Get-PptShapeById $slide $oldId)) { throw "Replacement staging readback mismatch" }
++            $stage="deleteOriginal"; $deleteAttempted=$true
++            [void]$old.Delete()
++            $stage="verifyReplacement"
++            $observed = Get-PptShapeById $slide $newId
++            if ($slide.Shapes.Count -ne $oldCount -or $null -ne (Get-PptShapeById $slide $oldId) -or $null -eq $observed -or $observed.ZOrderPosition -ne $z) { throw "Final picture identity or z-order mismatch" }
++            Assert-PptPictureGeometry $observed $l $t $w $h $rot
++            Output-Json @{success=$true; data=@{name=$observed.Name; left=$l; top=$t; width=$w; height=$h; rotation=$rot; zOrder=$z; path=$newPath; layoutVerified=$true}}
++        } catch {
++            $failure=$_.Exception.Message
++            $recovery="unknown; inspect the slide before retry"
++            # Even a throwing Delete can have removed the original. Check identities
++            # first and never delete the replacement if the original is absent.
++            try {
++                $remainingOld=Get-PptShapeById $slide $oldId
++                if ($null -ne $remainingOld -and $null -ne $newId) {
++                    $remainingNew=Get-PptShapeById $slide $newId
++                    if ($null -ne $remainingNew) { [void]$remainingNew.Delete() }
++                    if ($slide.Shapes.Count -eq $oldCount -and $null -ne (Get-PptShapeById $slide $oldId) -and $null -eq (Get-PptShapeById $slide $newId)) { $recovery="original retained; staged replacement absent (verified)" }
++                } elseif ($null -ne $remainingOld) {
++                    $recovery="original retained; insertion outcome unknown (no new identity)"
++                } elseif ($null -ne $newId -and $null -ne (Get-PptShapeById $slide $newId)) {
++                    $recovery="original absent; replacement retained; inspect layout before retry"
++                }
++            } catch {
++                $recovery="recovery could not be verified: $($_.Exception.Message); inspect before retry"
++            }
++            Output-Json @{success=$false; error="Picture replacement failed at $stage; $recovery. $failure"; data=@{failedStage=$stage; deletionAttempted=$deleteAttempted; recovery=$recovery}}
++        }
++    }
++
+     "setImageStyle" {
+         $ppt = Get-WpsPpt -ExistingOnly
+         if ($null -eq $ppt) { Output-Json @{ success = $false; error = "WPS PPT not running" }; exit }
+diff --git a/wps-office-mcp/src/tools/excel/data.ts b/wps-office-mcp/src/tools/excel/data.ts
+--- a/wps-office-mcp/src/tools/excel/data.ts
++++ b/wps-office-mcp/src/tools/excel/data.ts
+@@ -219,7 +219,9 @@
+ - trim: 去除单元格前后空格
+ - remove_duplicates: 删除重复行
+ - unify_date: 统一日期格式为 yyyy-mm-dd
+-- remove_empty_rows: 删除空行`,
++- remove_empty_rows: 删除空行
++
++Windows 安全约束：trim 保留公式、数据类型和单元格格式；unify_date 仅改变已识别为日期格式的数值单元格的显示格式，不转换普通数字/文本；remove_duplicates 保留表头并拒绝含公式的范围；remove_empty_rows 只删除真正空白的行，所选区域须含已用列宽及底行。结构性删除的最终内容仍需独立读回。`,
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+     type: 'object',
+@@ -256,6 +258,9 @@
+ 
+   // 校验操作列表
+   const validOperations = ['trim', 'remove_duplicates', 'unify_date', 'remove_empty_rows'];
++  if (!Array.isArray(operations) || operations.length === 0) {
++    return { id: uuidv4(), success: false, content: [{ type: 'text', text: 'operations 必须为非空数组' }], error: 'Invalid operations' };
++  }
+   const invalidOps = operations.filter((op) => !validOperations.includes(op));
+ 
+   if (invalidOps.length > 0) {
+@@ -297,7 +302,8 @@
+     }
+ 
+     const result = response.data;
+-    let output = `数据清洗完成！\n范围: ${result.range}\n\n操作结果：\n`;
++    const allSucceeded = result.operations.length === operations.length && result.operations.every((op, i) => op.success && op.operation === operations[i]);
++    let output = `${allSucceeded ? '数据清洗完成' : '数据清洗未完整成功，请检查结果后再试'}！\n范围: ${result.range}\n\n操作结果：\n`;
+ 
+     result.operations.forEach((op) => {
+       const status = op.success ? '成功' : '失败';
+@@ -306,8 +312,9 @@
+ 
+     return {
+       id: uuidv4(),
+-      success: true,
++      success: allSucceeded,
+       content: [{ type: 'text', text: output }],
++      ...(allSucceeded ? {} : { error: 'Cleaning operations incomplete' }),
+     };
+   } catch (error) {
+     const errMsg = error instanceof Error ? error.message : String(error);
+diff --git a/wps-office-mcp/src/tools/excel/chart.ts b/wps-office-mcp/src/tools/excel/chart.ts
+--- a/wps-office-mcp/src/tools/excel/chart.ts
++++ b/wps-office-mcp/src/tools/excel/chart.ts
+@@ -301,7 +301,7 @@
+ - "显示数据标签" -> 设置 show_data_labels: true
+ - "改变图表类型为折线图" -> 设置 chart_type: line
+ 
+-注意：需要先通过 wps_excel_create_chart 创建图表，或者指定已存在图表的名称/索引`,
++注意：需要先通过 wps_excel_create_chart 创建图表，或者指定已存在图表的名称/索引。Windows：名称和索引须二选一；数据源及类型先更新，然后更新显示属性；数据源更新仅为 COM 确认，其余属性逐项读回，失败后应先检查当前图表再重试。`,
+   category: ToolCategory.SPREADSHEET,
+   inputSchema: {
+     type: 'object',
+@@ -458,6 +458,8 @@
+     const response = await wpsClient.executeMethod<{
+       chartName: string;
+       updatedProperties: string[];
++      verifiedProperties?: string[];
++      unverifiedProperties?: string[];
+     }>(
+       'updateChart',
+       updateParams,
+@@ -485,7 +487,7 @@
+           type: 'text',
+           text: `图表更新成功！
+ 图表名称: ${result.chartName}
+-更新的属性: ${result.updatedProperties.join(', ')}`,
++更新的属性: ${result.updatedProperties.join(', ')}${result.verifiedProperties ? '\n读回验证: ' + result.verifiedProperties.join(', ') + '\n仅 COM 确认（未独立验证）: ' + (result.unverifiedProperties || []).join(', ') : ''}`,
+         },
+       ],
+     };
+diff --git a/wps-office-mcp/src/tools/ppt/image.ts b/wps-office-mcp/src/tools/ppt/image.ts
+--- a/wps-office-mcp/src/tools/ppt/image.ts
++++ b/wps-office-mcp/src/tools/ppt/image.ts
+@@ -442,7 +442,7 @@
+ 
+ export const replacePptImageDefinition: ToolDefinition = {
+   name: 'wps_ppt_replace_ppt_image',
+-  description: `原位替换幻灯片中的某张图片：保留原图的位置、尺寸、旋转角度，删除旧图后在同一矩形内插入新图。用于在保持版式不变的前提下把模板里的旧图换成自己的图。
++  description: `原位替换幻灯片中的某张图片：保留原图的位置、尺寸、旋转角度。Windows 先插入并验证新图布局/层级，再删除旧图；失败时检查原图是否仍存在，不保证自动回滚。用于在保持版式不变的前提下把模板里的旧图换成自己的图。
+ 
+ 使用场景：
+ - "把第5页的第2个形状（图片）换成 D:/figs/图15.png，位置大小不变"
+@@ -451,7 +451,7 @@
+ 
+ 说明：
+ - 先用 wps_ppt_get_shapes 查到目标图片的形状索引(shapeIndex)
+-- 新图会被拉伸/适配到旧图原有的位置与尺寸，从而不破坏版式`,
++- 新图会被拉伸/适配到旧图原有的位置与尺寸；Windows 验证位置、尺寸、旋转和层级，不保证保留原图裁剪、动画和特效。`,
+   category: ToolCategory.PRESENTATION,
+   inputSchema: {
+     type: 'object',
+@@ -496,6 +496,9 @@
+       top: number;
+       width: number;
+       height: number;
++      layoutVerified?: boolean;
++      rotation?: number;
++      zOrder?: number;
+     }>(
+       'replacePptImage',
+       { slideIndex, shapeIndex, name, filePath, path: filePath, imagePath: filePath },
+@@ -509,7 +512,7 @@
+         content: [
+           {
+             type: 'text',
+-            text: `图片已原位替换（位置尺寸不变）！\n幻灯片: 第 ${slideIndex} 页\n新图: ${filePath}\n位置: (${Math.round(response.data.left)}, ${Math.round(response.data.top)})  尺寸: ${Math.round(response.data.width)} x ${Math.round(response.data.height)}`,
++            text: `图片替换完成${response.data.layoutVerified ? '（位置、尺寸、旋转、层级已读回验证）' : '（未独立验证布局）'}！\n幻灯片: 第 ${slideIndex} 页\n新图: ${filePath}\n位置: (${Math.round(response.data.left)}, ${Math.round(response.data.top)})  尺寸: ${Math.round(response.data.width)} x ${Math.round(response.data.height)}`,
+           },
+         ],
+       };

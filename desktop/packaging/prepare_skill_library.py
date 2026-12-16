@@ -6,6 +6,7 @@ The private source is neither embedded as a checkout nor copied with user Skills
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import PackageNotFoundError, version
 from hashlib import sha256
 import os
 import shutil
@@ -15,10 +16,11 @@ import sys
 from tempfile import TemporaryDirectory
 import zipfile
 
-SKILL_LIBRARY_COMMIT = "13cc22435152d475e72e4cfe1aa0dc4e0657d16f"
-SKILL_LIBRARY_WHEEL = "chatgpt_skill_library-0.5.0-py3-none-any.whl"
-SKILL_LIBRARY_SHA256 = "869bd376af7c729172283017b36c694ad0fc128c5d54ffa7a897ce4b4d3f1eb0"
-SOURCE_DATE_EPOCH = "1791540741"
+SKILL_LIBRARY_COMMIT = "3075cbd05e855e43321dc9e63330cd352adfd48a"
+SKILL_LIBRARY_WHEEL = "chatgpt_skill_library-0.5.1-py3-none-any.whl"
+SKILL_LIBRARY_SHA256 = "cbaaaeb1cf5146198a386990b7ec895e36abbd92b61a18f2dc0b5649d84333d1"
+SOURCE_DATE_EPOCH = "1795737600"
+BUILD_SETUPTOOLS = "79.0.1"
 
 
 def check_source(source: Path) -> None:
@@ -29,7 +31,7 @@ def check_source(source: Path) -> None:
         check=True, timeout=30, encoding="utf-8", errors="replace"
     ).stdout.strip()
     if git("rev-parse", "HEAD") != SKILL_LIBRARY_COMMIT:
-        raise ValueError("Skill Library source revision differs from reviewed v0.5.0 commit")
+        raise ValueError("Skill Library source revision differs from reviewed v0.5.1 commit")
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("Skill Library source checkout is dirty; refusing package substitution")
 
@@ -37,6 +39,15 @@ def check_source(source: Path) -> None:
 def prepare(source: Path, resources: Path) -> Path:
     source = source.resolve(strict=True)
     check_source(source)
+    try:
+        generator = version("setuptools")
+    except PackageNotFoundError:
+        generator = None
+    if generator != BUILD_SETUPTOOLS:
+        raise ValueError(
+            f"Reviewed source build requires setuptools {BUILD_SETUPTOOLS}; "
+            "use the exact reviewed prebuilt wheel via --wheel instead"
+        )
     dest_dir = resources.resolve() / "provider-assets" / "packages"
     with TemporaryDirectory(prefix="pla-skill-wheel-") as temp:
         # Build a temporary tracked snapshot: setuptools must never write its
@@ -68,7 +79,7 @@ def prepare(source: Path, resources: Path) -> Path:
         subprocess.run(command, env=env, check=True, timeout=120)
         wheel = Path(temp) / SKILL_LIBRARY_WHEEL
         if not wheel.is_file():
-            raise ValueError("Expected v0.5.0 universal Wheel not produced")
+            raise ValueError("Expected v0.5.1 universal Wheel not produced")
         digest = sha256(wheel.read_bytes()).hexdigest()
         if digest != SKILL_LIBRARY_SHA256:
             raise ValueError(f"Skill Library Wheel hash mismatch: {digest}")
