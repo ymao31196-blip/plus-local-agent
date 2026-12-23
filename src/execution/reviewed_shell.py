@@ -35,6 +35,9 @@ REQUEST_TTL = 900
 DECISION_CLAIM_GRACE_SECONDS = 15
 IO_RETRY_ATTEMPTS = 12
 IO_RETRY_DELAY_SECONDS = 0.025
+# An open Windows receipt can outlast the normal I/O retries. The 19 waits
+# total 4.75 seconds, within the in-flight decision claim grace period.
+RECEIPT_REPLACE_ATTEMPTS = 20
 RECEIPT_TTL = 7 * 24 * 3600
 MAX_TIMEOUT = 3600
 MAX_RULES = 32
@@ -120,12 +123,12 @@ def _save(path: Path, value, *, create=False):
             # Cannot replace an existing request, including a terminal receipt.
             os.link(temporary, path)
         else:
-            for attempt in range(IO_RETRY_ATTEMPTS):
+            for attempt in range(RECEIPT_REPLACE_ATTEMPTS):
                 try:
                     os.replace(temporary, path)
                     break
                 except PermissionError:
-                    if attempt == IO_RETRY_ATTEMPTS - 1:
+                    if attempt == RECEIPT_REPLACE_ATTEMPTS - 1:
                         raise
                     time.sleep(IO_RETRY_DELAY_SECONDS * (attempt + 1))
     finally:

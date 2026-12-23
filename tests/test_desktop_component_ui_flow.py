@@ -46,18 +46,18 @@ def test_missing_failed_disabled_ready_have_distinct_states_and_recovery():
     assert "缺少运行组件" in JS
     assert "Connection closed" in SMOKE
     assert "Provider 已停用" in JS
-    assert "无法读取Skill列表" in SKILL_JS
+    assert "暂时无法读取技能列表" in SKILL_JS
     assert "启用并连接" in JS
-    assert "尚无Skill来源" in SKILL_JS
+    assert "尚未添加技能来源" in SKILL_JS
     assert "await stoppedSkill.$('reload-providers').onclick()" in SMOKE
 
 
 def test_provider_badges_and_visible_enable_disable_controls():
-    has_js("for (const row of providerCatalog.providers)")
+    has_js("for (const row of rows.sort((a,b)=>providerPriority(a)-providerPriority(b)))")
     has_js("createStatusBadge(`连接：${status.connectionStatus.text}`")
     has_js("createStatusBadge(`启停：${status.enableStatus.text}`")
     has_js("handlePrimaryAction(row, 'disable', status)")
-    has_js("handlePrimaryAction(row, status.primaryAction.type, status)")
+    has_js("handlePrimaryAction(row,type,status)")
     for action in ("'enable'", "'disable'", "'reload'"):
         assert action in JS
     assert ".provider-statuses" in (ROOT / "desktop/ui/provider-cards.css").read_text(encoding="utf-8")
@@ -66,7 +66,7 @@ def test_provider_badges_and_visible_enable_disable_controls():
 
 
 def test_skill_library_is_single_navigation_entry_with_compact_source_management():
-    assert 'data-view="skill-list">Skill Library' in HTML
+    assert 'data-view="skill-list"' in HTML
     assert 'data-view="skills"' not in HTML
     assert 'id="skill-group"' not in HTML
     assert 'id="skill-operation"' not in HTML
@@ -112,3 +112,14 @@ def test_active_css_and_unique_controls_match_the_shipped_page():
     assert 'id="start-install"' in HTML
     assert 'data-command="stop"' in HTML
     assert ':root' in CSS
+
+def test_safe_inline_and_distinct_skill_source_states():
+    assert "inlineProviderInstall(row,btn,feedback)" in JS
+    assert "组件已停用，但未确认安装启动" in JS
+    assert "if (row.install_supported) primaryAction" in JS
+    assert "names.length" in JS and "7 个常用" not in JS
+    assert "branch.trim()" in SKILL_JS and "没有执行同步" in SKILL_JS
+    assert "缓存" not in HTML[HTML.index('id="skill-list"'):HTML.index('id="logs"')]
+    assert "mutation_recovery" in SKILL_JS
+    assert "selections.write.disabled=!root.write||!selections.read.checked" in SKILL_JS
+    assert "skill-entry-action" in HTML

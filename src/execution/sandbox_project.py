@@ -497,6 +497,10 @@ def _toolchains(work, requested, cancelled=None):
         # Within the copied tree, resolving modules without canonicalizing symlinks
         # is safe: snapshot/transfer reject links and the OS still enforces access.
         env["NODE_OPTIONS"] = "--preserve-symlinks --preserve-symlinks-main"
+        # Each sandbox job has a fresh private Node tree; the compile cache is
+        # not reused across jobs. Its initialization hung in a real long-path
+        # AppContainer npm run. Disable it only in this job's child environment.
+        env["NODE_DISABLE_COMPILE_CACHE"] = "1"
         env["PLA_SANDBOX_NODE_EXE"] = str(target / "node.exe")
         npm_bin = target / "runtime" / "node_modules" / "npm" / "bin"
         env["PLA_SANDBOX_NPM_CLI"] = str(npm_bin / "npm-cli.js")

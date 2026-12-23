@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="component-manager.css">
 </head>
 <body>
+    <a class="skip-nav" href="#heading">跳到本页内容</a>
     <!-- Sidebar Navigation -->
     <aside>
         <div class="brand">
@@ -17,12 +18,12 @@
         </div>
         <p class="tagline">ChatGPT 负责思考<br>PLA 负责本地执行</p>
 
-        <nav>
-            <button data-view="overview" class="selected">总览</button>
+        <nav aria-label="主要页面">
+            <button data-view="overview" class="selected" aria-current="page">总览</button>
             <button data-view="setup">首次配置</button>
             <button data-view="workspaces">工作区</button>
             <button data-view="component-management">组件管理</button>
-            <button data-view="skill-list">Skill Library</button>
+            <button data-view="skill-list">技能库</button>
             <button data-view="logs">日志诊断</button>
             <button data-view="about">设置</button>
         </nav>
@@ -38,7 +39,7 @@
         <header>
             <div class="header-content">
                 <div class="eyebrow">LOCAL AGENT RUNTIME</div>
-                <h1 id="heading">运行概览</h1>
+                <h1 id="heading" tabindex="-1">运行概览</h1>
             </div>
             <button id="refresh">刷新状态</button>
         </header>
@@ -50,21 +51,36 @@
 
         <!-- Overview Section -->
         <section id="overview" class="view">
+            <p id="status-readback" class="text-muted text-small mb-sm" role="status">尚无成功的状态读取</p>
+            <div class="card mb-lg">
+                <div class="card-header">
+                    <h2 class="card-title">快速操作</h2>
+                </div>
+                <div class="card-actions">
+                    <button id="start" class="primary">启动 PLA</button>
+                    <button id="stop" class="secondary">停止服务</button>
+                    <button data-view="logs" class="secondary">查看诊断</button>
+                </div>
+                <div class="card-body">
+                    <p id="launch-status" class="text-small" role="status" aria-live="polite">先启动本机服务，再连接远程通道。</p>
+                </div>
+            </div>
+
             <div class="grid grid-3 mb-lg">
                 <div class="status-card" id="runtime-card">
-                    <div class="status-card-label">Runtime 状态</div>
+                    <div class="status-card-label">本机服务</div>
                     <div class="status-card-value">
                         <span class="status-badge neutral" id="runtime-status">检测中</span>
                     </div>
-                    <div class="status-card-desc">MCP 协议就绪检查</div>
+                    <div class="status-card-desc">PLA 能否接收本机工具调用</div>
                 </div>
 
                 <div class="status-card" id="tunnel-card">
-                    <div class="status-card-label">Secure MCP Tunnel</div>
+                    <div class="status-card-label">远程连接</div>
                     <div class="status-card-value">
                         <span class="status-badge neutral" id="tunnel-status">检测中</span>
                     </div>
-                    <div class="status-card-desc">远程连接状态</div>
+                    <div class="status-card-desc">通道连通不代表 ChatGPT 已授权</div>
                 </div>
 
                 <div class="status-card" id="verification-card">
@@ -73,18 +89,6 @@
                         <span class="status-badge neutral" id="verified-status">未验证</span>
                     </div>
                     <div class="status-card-desc">依据当前Runtime的本地调用和诊断结果</div>
-                </div>
-            </div>
-
-            <div class="card mb-lg">
-                <div class="card-header">
-                    <h2 class="card-title">快速操作</h2>
-                </div>
-                <div class="card-actions">
-                    <button id="start" class="primary">启动 Runtime</button>
-                    <button id="connect">连接 Tunnel</button>
-                    <button id="stop" class="secondary">停止服务</button>
-                    <button id="restart" class="secondary">重启 Runtime</button>
                 </div>
             </div>
 
@@ -102,17 +106,17 @@
                     </div>
                 </div>
                 <div class="card-body">
-                    <div class="conversation-strip" id="conversation-summary" role="group" aria-label="最近120秒ChatGPT工具活动（活跃60秒，刚停止保留60秒）">
-                        <span class="conversation-primary"><span>活跃对话</span><strong id="conversation-count">—</strong></span>
-                        <span class="conversation-identities" id="conversation-identities" aria-label="活跃对话编号" aria-live="off">暂无活跃对话</span>
-                        <span class="conversation-recent" id="conversation-recent" aria-label="刚刚停止的对话编号" hidden></span>
+                    <div class="conversation-strip" id="conversation-summary" role="group" aria-label="本机工具调用：最近60秒，以及再往前60秒">
+                        <span class="conversation-primary"><span>近期调用本机的对话</span><strong id="conversation-count">—</strong></span>
+                        <span class="conversation-identities" id="conversation-identities" aria-label="活跃对话编号" aria-live="off">尚未取得本机活动</span>
+                        <span class="conversation-recent" id="conversation-recent" aria-label="上一分钟有本机工具调用的对话编号" hidden></span>
                         <span class="conversation-secondary">未识别调用 <strong id="conversation-unknown">—</strong></span>
                         <span class="conversation-period" id="conversation-period">近60秒</span>
-                        <span class="conversation-help" title="根据PLA工具调用判断：60秒内有活动视为活跃，随后60秒标为刚刚停止，再自动隐藏；无法判断浏览器标签页是否关闭。" aria-label="统计口径说明">ⓘ</span>
+
                     </div>
                     <div id="activity-list" aria-live="off">读取近期活动中…</div>
                     <p class="text-muted text-small activity-note" id="activity-fetched">尚未读取活动</p>
-                    <p class="text-muted text-small activity-note">显示可核实的本地调用与组件身份；不记录命令参数、文件内容，也无法判断 ChatGPT 云端是否还在运行。</p>
+                    <p class="text-muted text-small activity-note">按本机工具调用统计：近 60 秒计入当前，再保留 60 秒。不代表云端任务已停止；此处不显示命令参数或文件内容。</p>
                 </div>
             </div>
 
@@ -141,33 +145,31 @@
 
         <!-- Setup Section -->
         <section id="setup" class="view hidden">
-            <div class="card mb-lg">
-                <div class="card-header">
-                    <h2 class="card-title">1 · 数据目录与端口</h2>
-                </div>
+            <details id="desktop-advanced-ports" class="card mb-lg">
+                <summary class="skill-source-summary">高级：数据目录与端口（一般不用改）</summary>
                 <div class="card-body">
                     <p class="mb-md">PLA 自动创建独立用户配置、日志、缓存和运行数据目录。</p>
                     <code id="data-directory" class="mb-md"></code>
 
                     <div class="form-row mt-md">
                         <div class="form-group">
-                            <label class="form-label">Runtime 端口</label>
-                            <input id="runtime-port" type="number" min="1024" max="65535" class="form-input">
+                            <label class="form-label" for="runtime-port">Runtime 端口</label>
+                            <input id="runtime-port" aria-describedby="connection-feedback" type="number" min="1024" max="65535" class="form-input">
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Tunnel 健康端口</label>
-                            <input id="health-port" type="number" min="1024" max="65535" class="form-input">
+                            <label class="form-label" for="health-port">Tunnel 健康端口</label>
+                            <input id="health-port" aria-describedby="connection-feedback" type="number" min="1024" max="65535" class="form-input">
                         </div>
                     </div>
                 </div>
-            </div>
+            </details>
 
             <div class="card mb-lg">
                 <div class="card-header">
-                    <h2 class="card-title">2 · 配置 Tunnel 连接</h2>
+                    <h2 class="card-title">1 · 设置远程连接</h2>
                 </div>
                 <div class="card-body">
-                    <p class="mb-md">使用官方页面创建 Tunnel 和此电脑专用的 runtime API key。</p>
+                    <p class="mb-md">按下面的官方入口为这台电脑创建远程通道（Tunnel）和运行密钥（Runtime API Key）。已配置的电脑不用重复创建。</p>
 
                     <div class="card-actions mb-md">
                         <button data-link="tunnels" class="secondary">Tunnel 管理</button>
@@ -176,46 +178,55 @@
                     </div>
 
                     <div class="form-group">
-                        <label class="form-label">Tunnel ID</label>
-                        <input id="tunnel-id" placeholder="tunnel_…" autocomplete="off" class="form-input">
+                        <label class="form-label" for="tunnel-id">Tunnel ID</label>
+                        <input id="tunnel-id" aria-describedby="connection-feedback" placeholder="tunnel_…" autocomplete="off" class="form-input">
                     </div>
 
                     <div class="form-group">
-                        <label class="form-label">Runtime API Key</label>
-                        <input id="secret" type="password" placeholder="留空保留已保存的凭据" autocomplete="off" class="form-input">
+                        <label class="form-label" for="secret">Runtime API Key</label>
+                        <input id="secret" aria-describedby="credential-status connection-feedback" type="password" placeholder="留空保留已保存的凭据" autocomplete="off" class="form-input">
                         <span class="form-hint" id="credential-status"></span>
                     </div>
                 </div>
                 <div class="card-actions">
-                    <button id="save-connection" class="primary">保存连接配置</button>
+                    <button id="save-connection" class="primary" aria-describedby="connection-feedback">保存连接配置</button>
+                    <p id="connection-feedback" class="form-hint" role="status"></p>
                 </div>
             </div>
 
             <div class="card mb-lg">
                 <div class="card-header">
-                    <h2 class="card-title">3 · 授权与验证</h2>
+                    <h2 class="card-title">2 · 启动 PLA 并验证本机调用</h2>
                 </div>
                 <div class="card-body">
-                    <p class="mb-md">在「工作区」添加允许访问的目录，然后启动服务并验证本地调用。</p>
+                    <p class="mb-md">点击「启动 PLA」会先启动本机服务，再连接远程通道。「验证本机」只检查这台电脑；初次验证可以用默认工作区，不必授权额外目录。</p>
                 </div>
                 <div class="card-actions">
-                    <button data-view="workspaces">配置工作区</button>
-                    <button data-command="start" class="primary">启动 Runtime</button>
-                    <button data-command="stop" class="secondary">停止 Runtime</button>
-                    <button id="verify">运行验证</button>
-                    <button data-command="connect">连接 Tunnel</button>
+                    <button data-command="start" class="primary">启动 PLA</button>
+                    <button data-command="stop" class="secondary">停止服务</button>
+                    <button id="verify">验证本机</button>
+                    <button data-view="workspaces">添加可访问目录（可选）</button>
+                </div>
+                <div class="card-body">
+                    <p id="setup-launch-status" class="text-small" role="status" aria-live="polite">先启动本机服务，再连接远程通道。</p>
+                    <details>
+                        <summary>只在本机使用</summary>
+                        <p class="text-small">仅启动本机服务，不连接 ChatGPT 远程通道。</p>
+                        <button data-command="start-local" class="secondary">仅启动本机服务</button>
+                    </details>
                 </div>
             </div>
 
             <div class="card">
                 <div class="card-header">
-                    <h2 class="card-title">4 · ChatGPT 授权</h2>
+                    <h2 class="card-title">3 · 在 ChatGPT 授权并验证远程调用</h2>
                 </div>
                 <div class="card-body">
-                    <p class="mb-md">按照官方文档，在 ChatGPT 添加此 Tunnel 对应的 MCP 连接，完成授权。建议先让 ChatGPT 列出授权目录，再创建和修改测试文件。</p>
+                    <p class="mb-md">在 ChatGPT 添加此远程通道对应的连接。先请 ChatGPT 通过 PLA 列出默认工作区中的文件；只有看到真实 PLA 调用和返回结果，才算 ChatGPT 已连通。</p>
                 </div>
                 <div class="card-actions">
-                    <button id="complete-setup" class="primary">完成配置向导</button>
+                    <button id="complete-setup" class="primary">完成本机设置</button>
+                    <button data-link="guide" class="secondary">查看 ChatGPT 授权说明</button>
                 </div>
             </div>
         </section>
@@ -223,45 +234,55 @@
         <!-- Workspaces Section -->
         <section id="workspaces" class="view hidden">
             <div class="card mb-lg">
-                <div class="card-header">
-                    <h2 class="card-title" id="workspace-list-heading">已授权目录</h2>
+                <div class="card-header workspace-section-header">
+                    <div>
+                        <h2 class="card-title" id="workspace-list-heading" tabindex="-1">已允许访问的文件夹</h2>
+                        <p class="text-muted text-small">这里管理 PLA 能访问的目录及子文件夹。建议只添加实际需要的文件夹。</p>
+                    </div>
+                    <button type="button" id="workspace-add" class="primary">添加文件夹</button>
                 </div>
                 <div class="card-body">
-                    <p class="mb-md">支持多个 root，每个名称对应一个独立目录。变更授权前需要停止 Runtime。</p>
-                    <div id="workspace-list"></div>
+                    <p id="workspace-availability" class="settings-inline-state text-small" role="status">正在读取授权状态…</p>
+                    <div id="workspace-list" class="workspace-list"></div>
                 </div>
             </div>
 
-            <div class="card">
+            <div class="card" id="workspace-form">
                 <div class="card-header">
-                    <h2 class="card-title" id="workspace-form-heading">添加新的 root</h2>
+                    <h2 class="card-title" id="workspace-form-heading" tabindex="-1">添加文件夹</h2>
                 </div>
                 <div class="card-body">
                     <div class="form-group">
-                        <label class="form-label">Root 名称（唯一）</label>
-                        <input id="workspace-name" placeholder="例如 project_a、project_b" class="form-input">
+                        <label for="workspace-path" class="form-label">文件夹完整路径</label>
+                        <input id="workspace-path" placeholder="C:\Users\…\Documents\课程资料" class="form-input" aria-describedby="workspace-path-help workspace-scope">
+                        <p id="workspace-path-help" class="form-hint">选择已经存在的文件夹，不必授权整个磁盘。目录内的子文件夹也在授权范围。</p>
+                        <p id="workspace-scope" class="form-hint" role="status"></p>
                     </div>
-
                     <div class="form-group">
-                        <label class="form-label">目录绝对路径</label>
-                        <input id="workspace-path" placeholder="C:\Users\…\Documents\Project" class="form-input">
+                        <label for="workspace-name" class="form-label">文件夹的简称</label>
+                        <input id="workspace-name" placeholder="例如 course_notes" class="form-input" aria-describedby="workspace-name-help">
+                        <span class="form-hint" id="workspace-name-help">工具用这个名字识别目录（技术名 root）。同一个简称只能对应一个文件夹。</span>
                     </div>
-
-                    <div class="checkbox-group">
-                        <input id="allow-read" type="checkbox" checked>
-                        <label for="allow-read">读取</label>
-                    </div>
-                    <div class="checkbox-group">
-                        <input id="allow-write" type="checkbox">
-                        <label for="allow-write">写入</label>
-                    </div>
-                    <div class="checkbox-group">
-                        <input id="allow-execute" type="checkbox">
-                        <label for="allow-execute">受控执行</label>
-                    </div>
+                    <fieldset class="workspace-options">
+                        <legend>允许 PLA 做什么</legend>
+                        <div class="checkbox-group">
+                            <input id="allow-read" type="checkbox" checked>
+                            <label for="allow-read">读取文件（默认）</label>
+                        </div>
+                        <div class="checkbox-group">
+                            <input id="allow-write" type="checkbox">
+                            <label for="allow-write">创建、修改或删除文件</label>
+                        </div>
+                        <div class="checkbox-group">
+                            <input id="allow-execute" type="checkbox">
+                            <label for="allow-execute">在此文件夹运行已获准的程序</label>
+                        </div>
+                        <p class="form-hint">允许执行不等于自动批准任意命令。工作文件夹也不是进程沙箱。</p>
+                    </fieldset>
+                    <p id="workspace-feedback" class="settings-inline-state" role="status" tabindex="-1"></p>
                 </div>
                 <div class="card-actions">
-                    <button id="save-workspace" class="primary">添加 root</button>
+                    <button id="save-workspace" class="primary">允许访问</button>
                     <button id="cancel-workspace-edit" class="secondary hidden">取消编辑</button>
                 </div>
             </div>
@@ -271,10 +292,10 @@
         <section id="component-management" class="view hidden">
             <div class="card mb-lg">
                 <div class="card-header">
-                    <h2 class="card-title">组件与 MCP 插件</h2>
+                    <h2 class="card-title">组件管理</h2>
                 </div>
                 <div class="card-body">
-                    <p>管理 MCP Provider 的安装、启停、连接、配置及工具参数。</p>
+                    <p>按想做的事找组件。安装后可单独启用；只有连接就绪的工具才可用。</p>
                 </div>
                 <div class="card-actions">
                     <button id="view-runtime" class="selected">本机组件</button>
@@ -283,46 +304,27 @@
                 </div>
             </div>
 
-            <details class="card mb-lg routing-guide-panel" id="routing-guide-panel">
-                <summary class="routing-guide-summary">路由规则 · CHAGENT.md <span class="text-muted text-small">可查看和编辑，保存后立即生效</span></summary>
-                <div class="card-body mt-md">
-                    <p id="routing-guide-state" class="mb-sm text-small text-muted">展开后读取当前规则。</p>
-                    <p class="mb-md text-small text-muted">规则仅影响组件推荐，不会改变执行授权。保存后无需刷新ChatGPT连接。</p>
-                    <textarea id="routing-guide-content" class="form-textarea routing-guide-editor" rows="12" spellcheck="false" aria-label="路由规则内容"></textarea>
-                    <p id="routing-guide-dirty" class="text-small text-muted">尚未读取</p>
-                    <div class="card-actions">
-                        <button type="button" id="routing-guide-reload">重新读取</button>
-                        <button type="button" id="routing-guide-default">填入默认规则</button>
-                        <button type="button" id="routing-guide-save" class="primary">保存路由规则</button>
-                    </div>
-                </div>
-            </details>
-
             <div id="component-management-content"></div>
 
             <!-- Runtime Providers View -->
             <section id="providers" class="hidden">
-                <div class="card mb-lg">
-                    <div class="card-header">
-                        <h2 class="card-title">本机组件状态</h2>
-                    </div>
-                    <div class="card-body">
-                        <p id="provider-observation" class="mb-sm"></p>
-                        <code id="provider-path"></code>
-                    </div>
-                    <div class="card-actions">
-                        <button id="reload-providers">刷新状态</button>
-                        <button id="rescan-providers">重扫并应用</button>
-                    </div>
+                <div class="component-local-header mb-md">
+                    <label class="form-label" for="local-component-query">查找本机组件</label>
+                    <input id="local-component-query" type="search" class="form-input" placeholder="例如：PDF、Office、网页">
+                    <button id="reload-providers">重新检查状态</button>
+                    <p id="provider-observation" class="text-small text-muted" role="status"></p>
                 </div>
 
+                <div id="provider-list" class="provider-list"></div>
+
                 <!-- Starter Bundle -->
-                <div class="card starter-bundle-panel mb-lg" id="starter-pack-panel">
+                <details class="card starter-bundle-panel mt-lg" id="starter-pack-panel">
+                    <summary>批量准备常用组件（可选）</summary>
                     <div class="card-header">
-                        <h2 class="card-title">常用 MCP 组件 · 一键准备</h2>
+                        <h2 class="card-title">准备常用组件</h2>
                     </div>
                     <div class="card-body">
-                        <p class="mb-md">为 Computer、PDF、MarkItDown、Office Enhancement、Windows Management 和 Software Migration 集中准备锁定版本的依赖。</p>
+                        <p class="mb-md">查看实际安装清单后一次准备其中的常用组件。安装后仍需单独启用，不包含技能库。</p>
                         <p class="installation-status" id="bundle-status">尚未开始。</p>
                     </div>
                     <div class="card-actions">
@@ -333,10 +335,31 @@
                         <summary>查看全部锁定依赖及目标目录</summary>
                         <pre id="bundle-preview">尚未预览</pre>
                     </details>
-                </div>
+                </details>
 
-                <!-- Provider List -->
-                <div id="provider-list" class="provider-list"></div>
+
+                <details class="card mt-lg" id="component-advanced">
+                    <summary>高级：手动安装、组件配置、工具清单和推荐规则</summary>
+                    <div class="card mt-md">
+                        <div class="card-header"><h2 class="card-title">应用组件配置</h2></div>
+                        <div class="card-body"><p>重新检查状态只读取当前状态。应用配置会重新连接受影响的组件。</p><code id="provider-path"></code></div>
+                        <div class="card-actions"><button id="rescan-providers">应用组件配置</button></div>
+                    </div>
+            <details class="card mb-lg routing-guide-panel" id="routing-guide-panel">
+                <summary class="routing-guide-summary">组件推荐规则（CHAGENT.md） <span class="text-muted text-small">可查看和编辑，保存后立即生效</span></summary>
+                <div class="card-body mt-md">
+                    <p id="routing-guide-state" class="mb-sm text-small text-muted">展开后读取当前规则。</p>
+                    <p class="mb-md text-small text-muted">规则只决定优先推荐哪些组件，不会给 AI 新的执行权限。下一次查询会使用已保存的规则。</p>
+                    <textarea id="routing-guide-content" class="form-textarea routing-guide-editor" rows="12" spellcheck="false" aria-label="路由规则内容"></textarea>
+                    <p id="routing-guide-dirty" class="text-small text-muted">尚未读取</p>
+                    <div class="card-actions">
+                        <button type="button" id="routing-guide-reload">重新读取</button>
+                        <button type="button" id="routing-guide-default">填入默认规则</button>
+                        <button type="button" id="routing-guide-save" class="primary">保存路由规则</button>
+                    </div>
+                </div>
+            </details>
+
 
                 <!-- Provider Tools -->
                 <div class="card mt-lg" id="provider-tools-panel">
@@ -357,7 +380,7 @@
                     </div>
                     <div class="card-body">
                         <div class="form-group">
-                            <label class="form-label">原生 manifest JSON</label>
+                            <label class="form-label" for="edit-manifest-content">原生 manifest JSON</label>
                             <textarea id="edit-manifest-content" rows="14" spellcheck="false" class="form-textarea"></textarea>
                         </div>
                     </div>
@@ -380,14 +403,14 @@
                         <p class="mb-md">安装固定的已审阅依赖到独立用户目录。完成后需要单独启用并检查连接。</p>
 
                         <div class="form-group">
-                            <label class="form-label">Provider ID</label>
+                            <label class="form-label" for="install-provider">Provider ID</label>
                             <input id="install-provider" placeholder="例如 skill-library、docx、pdf" class="form-input">
                         </div>
 
                         <details class="tech-details mt-md" id="skill-package-options">
                             <summary>高级：使用本地 Skill Library 源码或 Wheel（可选）</summary>
                             <div class="form-group">
-                                <label class="form-label">本地 v0.5.1 源码目录或 Wheel 完整路径</label>
+                                <label class="form-label" for="skill-package">本地 v0.5.1 源码目录或 Wheel 完整路径</label>
                                 <input id="skill-package" placeholder="留空使用随 Desktop 提供的已审查安装包" class="form-input">
                                 <span class="form-hint">普通安装无需填写；本地包仍需版本和SHA-256校验。</span>
                             </div>
@@ -421,12 +444,12 @@
                         <p class="mb-md">先在下方导入并审核自定义 Provider 清单；随后在这里登记精确版本的 PyPI 或 npm 依赖。</p>
 
                         <div class="form-group">
-                            <label class="form-label">自定义 Provider ID</label>
+                            <label class="form-label" for="custom-package-id">自定义 Provider ID</label>
                             <input id="custom-package-id" placeholder="例如 my-mcp" class="form-input">
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label">依赖类型</label>
+                            <label class="form-label" for="custom-package-kind">依赖类型</label>
                             <select id="custom-package-kind" class="form-select">
                                 <option value="python">Python · PyPI</option>
                                 <option value="npm">Node · npm</option>
@@ -434,7 +457,7 @@
                         </div>
 
                         <div class="form-group">
-                            <label class="form-label">锁定版本依赖，每行一项</label>
+                            <label class="form-label" for="custom-package-pins">锁定版本依赖，每行一项</label>
                             <textarea id="custom-package-pins" rows="4" placeholder="例如 fastmcp==4.0.3 或 @scope/mcp@1.2.3" class="form-textarea"></textarea>
                         </div>
                     </div>
@@ -457,7 +480,7 @@
                         <p class="mb-md">粘贴原 PLA schema_version=1 清单。支持独立 Python、可执行 stdio 和 HTTP。</p>
 
                         <div class="form-group">
-                            <label class="form-label">Provider manifest JSON</label>
+                            <label class="form-label" for="manifest-content">Provider manifest JSON</label>
                             <textarea id="manifest-content" rows="14" spellcheck="false" placeholder='{"schema_version":1,"id":"my-mcp",...}' class="form-textarea"></textarea>
                         </div>
                     </div>
@@ -475,6 +498,7 @@
                     <summary>管理操作结果</summary>
                     <pre id="provider-result">管理操作结果</pre>
                 </details>
+                </details>
             </section>
         </section>
 
@@ -483,39 +507,43 @@
             <div id="skill-list-panel">
                 <div class="card mb-lg">
                     <div class="card-header">
-                        <h2 class="card-title">Skill Library</h2>
-                        <p class="text-muted">管理Skill的查看、启停和同步。创建、编辑、发布Skill请直接告诉ChatGPT。</p>
+                        <h2 class="card-title">技能库</h2>
+                        <p class="text-muted">查找可供 AI 参考的工作方法。可用不代表某次任务已经采用它。</p>
                     </div>
                     <div class="card-body">
-                        <p id="skill-list-status" class="text-muted mb-md">正在读取Skill缓存…</p>
+                        <p id="skill-list-status" class="text-muted mb-md" role="status">正在检查技能库…</p>
+                        <div id="skill-entry-action" class="component-inline-feedback"></div>
                         <p id="skill-sync-status" class="installation-status" role="status" aria-live="polite"></p>
                         <div class="form-row">
-                            <div class="form-group"><label class="form-label" for="skill-list-query">搜索</label><input id="skill-list-query" type="search" placeholder="名称或来源" class="form-input"></div>
+                            <div class="form-group"><label class="form-label" for="skill-list-query">搜索</label><input id="skill-list-query" type="search" placeholder="名称、用途或来源" class="form-input"></div>
                             <div class="form-group"><label class="form-label" for="skill-list-source">来源</label><select id="skill-list-source" class="form-select"><option value="">所有来源</option></select></div>
                             <div class="form-group"><label class="form-label" for="skill-list-state">状态</label><select id="skill-list-state" class="form-select"><option value="">全部状态</option><option value="enabled">可用</option><option value="disabled">停用</option></select></div>
                         </div>
                     </div>
                     <div class="card-actions">
-                        <button id="skill-sync-all" class="primary">同步来源并刷新</button>
-                        <button id="reload-skill-list">仅刷新缓存</button>
+                        <button id="skill-sync-all">同步所有来源</button>
+                        <button id="reload-skill-list">重新读取列表</button>
                         <button id="skill-open-sources">管理来源与权限</button>
                     </div>
                 </div>
                 <div id="skill-list-items" class="skill-library-list"></div>
                 <div class="card mt-lg hidden" id="skill-list-reader">
-                    <div class="card-header"><h2 class="card-title">Skill正文</h2><p id="skill-list-reading" class="text-muted"></p></div>
-                    <div class="card-body"><pre id="skill-list-content">选择一个Skill查看正文。</pre></div>
+                    <div class="card-header"><h2 class="card-title">技能正文</h2><p id="skill-list-reading" tabindex="-1" class="text-muted"></p><button type="button" id="skill-close-reader">返回技能列表</button></div>
+                    <div class="card-body"><pre id="skill-list-content">选择一个可用技能查看正文。</pre></div>
                 </div>
             </div>
             <div id="skill-sources-panel" class="hidden">
                 <div class="card mb-lg">
-                    <div class="card-header"><h2 class="card-title">Skill来源管理</h2></div>
-                    <div class="card-body"><p class="text-muted">管理Skill存放位置。取消来源登记不会删除原文件或GitHub仓库。</p><p id="skill-source-summary" class="text-muted"></p></div>
+                    <div class="card-header"><h2 class="card-title">技能来源</h2></div>
+                    <div class="card-body"><p class="text-muted">来源是你从哪里收录技能。取消登记不会删除原文件或 GitHub 仓库。</p>
+                        <p id="skill-source-summary" class="text-muted"></p>
+                        <p id="skill-source-page-status" role="status" aria-live="polite"></p>
+                    </div>
                     <div class="card-actions">
-                        <button id="skill-close-sources">返回Skill列表</button>
+                        <button id="skill-close-sources">返回技能列表</button>
                         <button id="skill-show-add-source" class="primary">添加来源</button>
-                        <button id="skill-source-reload">刷新状态</button>
-                        <button id="skill-install-link">安装或连接Skill Library</button>
+                        <button id="skill-source-reload">重新读取来源</button>
+                        <button id="skill-install-link">检查技能库是否可用</button>
                     </div>
                 </div>
                 <div id="skill-source-items" class="skill-source-list"></div>
@@ -524,61 +552,90 @@
                     <div class="card-body">
                         <div class="form-row">
                             <div class="form-group"><label class="form-label" for="skill-source-kind">来源类型</label><select id="skill-source-kind" class="form-select"><option value="local">本地目录</option><option value="github">GitHub仓库</option></select></div>
-                            <div class="form-group"><label id="skill-source-label" class="form-label" for="skill-source-location">Skill目录完整路径</label><input id="skill-source-location" class="form-input" placeholder="尚无目录记录，请填写完整路径" autocomplete="off"></div>
+                            <div class="form-group"><label id="skill-source-label" class="form-label" for="skill-source-location">已允许读取的技能文件夹</label><input id="skill-source-location" class="form-input" placeholder="例如 D:\我的技能（请先授权读取）" autocomplete="off"></div>
                             <div class="form-group hidden" id="skill-source-branch-field"><label class="form-label" for="skill-source-branch">分支</label><input id="skill-source-branch" class="form-input" value="main"></div>
                         </div>
-                        <p id="skill-source-candidate" class="text-muted">填写来源位置后自动生成ID。</p>
+                        <p id="skill-source-candidate" class="text-muted">添加来源不会自动授予写入权限。</p>
                         <p id="skill-source-result" class="installation-status" role="status" aria-live="polite"></p>
                         <p class="text-muted">新增本地来源必须已获独立读取授权；不会自动开放整块磁盘或写入权限。</p>
                     </div>
                     <div class="card-actions"><button id="skill-source-add" class="primary">添加并同步</button></div>
                 </details>
                 <details id="skill-permissions-details" class="card mb-lg">
-                    <summary class="skill-source-summary">本地Skill读取与写入权限</summary>
+                    <summary class="skill-source-summary">技能库的文件夹权限</summary>
                     <div class="card-body">
-                        <p class="text-muted mb-md">从PLA已授权root中选择Skill专用权限。请先停用Skill Library，保存后重新启用以生效。</p>
+                        <p class="text-muted mb-md">只可从已允许访问的文件夹中选择。写入需要同时允许读取。更改前先在本机组件停用技能库；保存后再启用。</p>
                         <div id="skill-roots"></div>
+                        <p id="skill-permission-status" role="status" aria-live="polite"></p>
                     </div>
-                    <div class="card-actions"><button id="skill-permissions-reload">读取当前权限</button><button id="save-skill-permissions" class="primary">保存权限</button></div>
+                    <div class="card-actions"><button id="skill-permissions-reload">读取当前权限</button><button id="save-skill-permissions" class="primary" disabled>保存权限</button></div>
                 </details>
             </div>
         </section>
 
         <!-- Logs Section -->
-        <section id="logs" class="view hidden">
+        <section id="logs" class="view hidden" aria-labelledby="diagnostic-heading">
             <div class="card mb-lg">
-                <div class="card-header">
-                    <h2 class="card-title">日志与诊断</h2>
-                </div>
-                <div class="card-actions">
-                    <button id="load-logs">查看最新日志</button>
-                    <button id="diagnose" class="primary">运行诊断并保存报告</button>
-                </div>
-            </div>
-
-            <div class="card">
+                <div class="card-header"><h2 class="card-title" id="diagnostic-heading">哪里出了问题？</h2></div>
                 <div class="card-body">
-                    <pre id="log-output">尚未加载日志</pre>
+                    <p>先检查本机和远程连接。排查某次工具调用时，请在总览展开对应条目。摘要不含路径、密钥或日志原文。</p>
+                    <button id="diag-check" class="primary" type="button">检查当前状态</button>
+                    <p id="diag-summary" class="diag-text" role="status">尚未检查。不保存，也不会发送到任何地方。</p>
+                    <button id="diag-next" type="button" hidden>查看下一步</button>
+                    <div id="diag-activity" hidden>
+                        <h3 id="diag-activity-heading" tabindex="-1">所选的本机工具调用</h3>
+                        <p id="diag-activity-summary" class="diag-text" role="status"></p>
+                        <button id="diag-activity-next" type="button" hidden>查看下一步</button>
+                    </div>
                 </div>
             </div>
+            <div class="card mb-lg"><div class="card-body">
+                <details id="diag-log-details">
+                    <summary>本次打开以来的部分日志</summary>
+                    <p>最多 500 条，仅限本次桌面管理进程。关闭窗口到托盘不等于退出；重新打开程序后，这个列表不含上次运行的内容。</p>
+                    <button id="load-logs" type="button">读取本次日志</button>
+                    <pre id="log-output" tabindex="0" aria-label="本次本机日志">尚未读取。</pre>
+                </details>
+                <details id="diag-history">
+                    <summary>查看上次运行的日志在哪里</summary>
+                    <p>用文件资源管理器打开下方目录。desktop.log 是当前文件，desktop.previous.log 是上一个轮换文件；较早的记录可能已经被替换，并非完整历史。</p>
+                    <code id="diag-folder">尚未取得日志目录</code>
+                </details>
+                <details id="diag-report-details">
+                    <summary>高级：将完整诊断报告保存到本机</summary>
+                    <p>完整报告可能含本地目录、工作区名称、进程号和错误细节，不是匿名摘要。只在你点击后写入本机 diagnostics.json，并替换上次生成的报告；分享前请自行检查。</p>
+                    <button id="diagnose" type="button">保存本机完整报告</button>
+                    <p id="diag-saved" role="status" class="diag-text"></p>
+                </details>
+            </div></div>
         </section>
 
         <!-- About/Settings Section -->
         <section id="about" class="view hidden">
+            <div class="settings-nav" role="group" aria-label="设置分区">
+                <button type="button" data-settings-target="settings-general">常规</button>
+                <button type="button" data-settings-target="settings-access">权限与审核</button>
+                <button type="button" data-settings-target="settings-advanced">高级</button>
+            </div>
+            <div id="settings-approval-banner" class="settings-attention" hidden>
+                <span id="settings-approval-message" role="status"></span>
+                <button id="settings-approval-link" type="button" data-settings-target="settings-pending-heading">查看待确认的请求</button>
+            </div>
+            <h2 id="settings-general" class="settings-section-title" tabindex="-1">常规</h2>
             <div class="card mb-lg">
                 <div class="card-header">
-                    <h2 class="card-title">PLA Desktop V1</h2>
+                    <h3 class="card-title">启动与托盘</h3>
                 </div>
                 <div class="card-body">
                     <p class="mb-md">PLA 配置存储于独立用户目录，软件升级不会自动清除个人配置。</p>
 
                     <div class="checkbox-group">
                         <input id="autostart" type="checkbox">
-                        <label for="autostart">登录 Windows 后后台启动 PLA（Runtime 与 Tunnel）</label>
+                        <label for="autostart">登录 Windows 时在后台启动 PLA</label>
                     </div>
                     <p id="autostart-state" class="text-muted text-small mt-md">正在检查 Windows 登录项…</p>
 
-                    <p class="text-muted mt-md">关闭主窗口后保留在托盘。托盘提供打开、状态、启动、停止与彻底退出。</p>
+                    <p class="text-muted mt-md">关闭窗口只会隐藏到系统托盘，不会停止服务。需要停止正在运行的服务时，用总览的「停止服务」或托盘里的「彻底退出」。</p>
                 </div>
             </div>
 
@@ -589,22 +646,126 @@
                 <div class="card-body">
                     <p>启动后自动检查 GitHub 最新稳定版（每天至多一次）。</p>
                     <p class="text-muted mt-md">签名发行版支持在此确认安装。升级前必须先停止 Runtime、Tunnel 和所有正在执行的任务；未签名构建只提供新版提示。</p>
-                    <p id="desktop-update-state" class="text-muted mt-md">尚未检查。</p>
+                    <p class="text-small mt-md">当前版本：<strong id="desktop-current-version">待确认</strong></p>
+                    <p id="desktop-update-state" class="text-muted mt-md" role="status" aria-live="polite">尚未检查更新。</p>
+                    <p id="desktop-update-preflight" class="text-muted text-small" role="status" aria-live="polite">安装前检查：发现签名更新后进行。</p>
                 </div>
                 <div class="card-actions">
-                    <button id="check-desktop-update">立即检查</button>
+                    <button id="check-desktop-update">立即检查更新</button>
+                    <button id="check-update-readiness" class="secondary" hidden>重新检查本机是否就绪</button>
                     <button id="install-signed-update" class="primary" hidden>安装已签名更新</button>
                     <button data-link="releases" class="secondary">官方 Releases</button>
                 </div>
             </div>
 
-            <div class="card mb-lg" id="web-api-panel">
+            <h2 id="settings-access" class="settings-section-title" tabindex="-1">权限与审核</h2>
+            <div class="settings-nav settings-subnav" role="group" aria-label="权限与审核分区">
+                <button type="button" data-settings-target="settings-pending-heading">一次性命令</button>
+                <button type="button" data-settings-target="settings-session-heading">交互会话</button>
+                <button type="button" data-settings-target="settings-program-heading">程序权限</button>
+            </div>
+            <div class="card mb-lg" id="program-permissions-panel">
                 <div class="card-header">
-                    <h2 class="card-title">本地网页调用接口</h2>
-                    <span id="web-api-state" class="status-badge neutral">默认关闭</span>
+                    <h3 class="card-title" id="settings-program-heading" tabindex="-1">允许启动的程序</h3>
                 </div>
                 <div class="card-body">
-                    <p class="mb-md">允许你制作的本地网页通过HTTP调用PLA现有工具。接口与Runtime共用进程和端口，只监听127.0.0.1。默认关闭，不会自动开放公网访问。</p>
+                    <p class="mb-md">可按完整路径允许 PLA 启动你信任的程序。程序以当前 Windows 账户权限运行，可能访问工作区以外的内容。撤销授权只阻止以后启动，不会结束已有进程。</p>
+                    <p id="program-permissions-feedback" class="settings-inline-state text-small" role="status"></p>
+                    <div id="program-permissions-list" class="mb-md">打开本页后读取当前授权。</div>
+                    <div class="form-group">
+                        <label class="form-label" for="program-permissions-path">程序完整路径（.exe）</label>
+                        <input id="program-permissions-path" class="form-input" placeholder="C:\\Program Files\\App\\app.exe" spellcheck="false" autocomplete="off">
+                    </div>
+                </div>
+                <div class="card-actions">
+                    <button id="program-permissions-refresh" class="secondary">刷新授权</button>
+                    <button id="program-permissions-add" class="primary">允许启动该程序</button>
+                </div>
+            </div>
+            <div class="card mb-lg" id="reviewed-shell-panel">
+                <div class="card-header"><h3 id="settings-pending-heading" class="card-title" tabindex="-1">确认单次命令</h3></div>
+                <div class="card-body">
+                    <p class="mb-md">先核对完整命令、运行位置和最长时间。默认只允许本次；任何以后自动执行的规则都须另行确认。命令以当前 Windows 账户权限运行，并非沙箱；WSL 还可访问发行版及挂载的资源。不会自动请求管理员权限。</p>
+                    <p id="reviewed-shell-feedback" class="settings-inline-state text-small" role="status"></p>
+                    <div id="reviewed-shell-list">打开本页后读取待审核命令。</div>
+                    <h4>已保存的后续自动执行规则</h4>
+                    <div id="reviewed-shell-rules">打开本页后读取授权规则。</div>
+                </div>
+                <div class="card-actions"><button id="reviewed-shell-refresh" class="secondary">刷新命令与规则</button></div>
+            </div>
+            <div class="card mb-lg" id="host-shell-session-panel">
+                <div class="card-header"><h3 id="settings-session-heading" class="card-title" tabindex="-1">交互命令会话</h3></div>
+                <div class="card-body">
+                    <p id="host-shell-authorization-status" class="settings-inline-state settings-mode-state" role="status">正在读取当前授权…</p>
+                    <p id="host-shell-policy-feedback" class="settings-inline-state text-small" role="status"></p>
+                    <p class="text-small">默认每次确认。由其他规则允许的精确命令除外。交互会话可以持续输入命令，最多运行 15 分钟；同时仅允许一个会话。</p>
+                    <button id="host-shell-mode-reviewed" type="button" class="secondary">恢复每次确认（默认）</button>
+                    <details class="settings-disclosure">
+                        <summary>更改自动授权方式（高级）</summary>
+                        <p class="text-small">限时自动授权（Trusted）只限制初始工作目录，不限制文件访问。持续自动授权（Unrestricted）在你手动切回前都不逐次审核。两者均以当前 Windows 用户权限运行，不是沙箱。已造成的修改不会因撤销而还原。</p>
+                        <div class="settings-row">
+                            <label for="host-shell-trusted-duration">限时授权有效期</label>
+                            <select id="host-shell-trusted-duration">
+                                <option value="900" selected>15 分钟</option>
+                                <option value="3600">1 小时</option>
+                                <option value="28800">8 小时</option>
+                            </select>
+                        </div>
+                        <div class="settings-actions">
+                            <button id="host-shell-mode-trusted" type="button" class="secondary">启用限时自动授权</button>
+                            <button id="host-shell-mode-unrestricted" type="button" class="danger">启用持续自动授权</button>
+                        </div>
+                        <p class="text-muted text-small">适用于支持的 Windows Shell 和已注册的 WSL；WSL 进程组以外的后台进程可能需另行检查。</p>
+                    </details>
+                    <h4>待确认的会话请求</h4>
+                    <p id="host-shell-session-feedback" class="settings-inline-state text-small" role="status"></p>
+                    <div id="host-shell-session-pending">打开本页后读取待批准请求。</div>
+                    <h4 class="mt-md">活动会话</h4>
+                    <div id="host-shell-session-active">打开本页后读取会话状态。</div>
+                    <h4 class="mt-md">最近结束的会话</h4>
+                    <div id="host-shell-session-recent">打开本页后读取历史记录。</div>
+                </div>
+                <div class="card-actions"><button id="host-shell-session-refresh" class="secondary">刷新会话状态</button></div>
+            </div>
+            <h2 id="settings-advanced" class="settings-section-title" tabindex="-1">高级</h2>
+            <div class="card mb-lg">
+                <div class="card-header">
+                    <h3 class="card-title">让 AI 操作网页</h3>
+                    <span id="browser-preference-state" class="status-badge neutral">待确认</span>
+                </div>
+                <div class="card-body">
+                    <p class="mb-md">使用这台电脑上的 Microsoft Edge。它是可选功能，不是「增强 ChatGPT 页面」的浏览器扩展；扩展另行安装和更新。两者都不代表 Goal 已接管。</p>
+
+                    <div class="checkbox-group">
+                        <input id="browser-enabled" type="checkbox">
+                        <label for="browser-enabled">允许 AI 操作 Edge</label>
+                    </div>
+
+                    <details class="settings-disclosure">
+                        <summary>查看端口设置</summary>
+                        <div class="form-group">
+                            <label class="form-label" for="browser-port">浏览器工具端口（高级）</label>
+                            <input id="browser-port" type="number" min="1024" max="65535" class="form-input">
+                        </div>
+                    </details>
+                    <p id="browser-preference-feedback" class="settings-inline-state text-small" role="status"></p>
+                </div>
+                <div class="card-actions">
+                    <button id="save-browser" class="primary">保存浏览器设置</button>
+                </div>
+            </div>
+
+            <div class="card mb-lg" id="web-api-panel">
+                <div class="card-header">
+                    <h3 class="card-title">本地网页调用接口</h3>
+                    <span id="web-api-state" class="status-badge neutral">待确认</span>
+                </div>
+                <div class="card-body">
+                    <p class="mb-md">供你自己编写的本地网页使用。它默认关闭，不会开放给互联网。</p>
+                    <p id="web-api-public-test" class="settings-inline-state text-small" role="status"></p>
+                    <p id="web-api-save-state" class="settings-inline-state text-small" role="status"></p>
+                    <details id="web-api-details" class="settings-disclosure">
+                    <summary>设置允许的网站、工具和临时凭据</summary>
                     <div class="checkbox-group">
                         <input id="web-api-enabled" type="checkbox">
                         <label for="web-api-enabled">启用本地网页调用接口</label>
@@ -619,8 +780,8 @@
                         <input id="web-api-roots" class="form-input" placeholder="workspace, project_a">
                         <span class="form-hint" id="web-api-roots-hint">只能选择「工作区」页面中已经配置的Root。</span>
                     </div>
-                    <div class="form-group">
-                        <label class="form-label">允许网页调用的现有工具</label>
+                    <div class="form-group" role="group" aria-labelledby="web-api-tools-label">
+                        <span class="form-label" id="web-api-tools-label">允许网页调用的现有工具</span>
                         <div class="checkbox-group">
                             <input id="web-api-tool-list-directory" type="checkbox">
                             <label for="web-api-tool-list-directory">list_directory · 列出目录</label>
@@ -639,14 +800,13 @@
                         </div>
                         <span class="form-hint">run_process拥有更高执行风险。网页提交的程序仍受PLA现有程序授权、工作区和执行策略约束；请只对自己信任的网页开放。</span>
                     </div>
-                    <p class="text-muted text-small mt-md">修改设置前需要停止Runtime和Tunnel。每次启动Runtime都会生成新的临时Token，停止或重启后旧Token失效。</p>
+                    <p class="text-muted text-small mt-md">先停止 PLA 服务才能保存。每次启动本机服务都会生成新的临时凭据，停止或重启后旧凭据失效。</p>
                     <p id="web-api-endpoint-state" class="text-muted text-small mt-md">尚未启动。</p>
                     <p id="web-api-test-state" class="text-muted text-small mt-md">接口尚未运行。</p>
-                </div>
-                <div class="card-actions">
-                    <button id="save-web-api" class="primary">保存Web API设置</button>
+                <div class="settings-actions">
+                    <button id="save-web-api" class="primary">保存接口设置</button>
                     <button id="test-web-api" class="secondary" disabled>检测本地连接</button>
-                    <button id="show-web-api-token" class="secondary" disabled>显示本次访问Token</button>
+                    <button id="show-web-api-token" class="secondary" disabled>显示本次临时凭据</button>
                 </div>
                 <div id="web-api-credentials" class="card-body hidden">
                     <div class="form-group">
@@ -663,95 +823,18 @@
                         <button id="hide-web-api-token" class="secondary">隐藏</button>
                     </div>
                 </div>
-            </div>
-
-            <div class="card mb-lg">
-                <div class="card-header">
-                    <h2 class="card-title">浏览器执行组件</h2>
-                </div>
-                <div class="card-body">
-                    <p class="mb-md">安装包包含固定版本的 Node 与 Playwright MCP，浏览器使用系统 Microsoft Edge。</p>
-
-                    <div class="checkbox-group">
-                        <input id="browser-enabled" type="checkbox">
-                        <label for="browser-enabled">启用浏览器组件</label>
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label">浏览器 MCP 端口</label>
-                        <input id="browser-port" type="number" min="1024" max="65535" class="form-input">
-                    </div>
-                </div>
-                <div class="card-actions">
-                    <button id="save-browser" class="primary">保存浏览器偏好</button>
+                    </details>
                 </div>
             </div>
 
-            <div class="card mb-lg" id="program-permissions-panel">
-                <div class="card-header">
-                    <h2 class="card-title">可执行程序授权</h2>
-                </div>
-                <div class="card-body">
-                    <p class="mb-md">保留预置程序，额外按完整路径授权本机 .exe。授权后程序拥有当前 Windows 账户的实际权限，可能访问工作区以外的资源；请只添加信任的软件。</p>
-                    <div id="program-permissions-list" class="mb-md">打开本页后读取当前授权。</div>
-                    <div class="form-group">
-                        <label class="form-label" for="program-permissions-path">程序完整路径</label>
-                        <input id="program-permissions-path" class="form-input" placeholder="C:\\Program Files\\App\\app.exe" spellcheck="false" autocomplete="off">
-                    </div>
-                </div>
-                <div class="card-actions">
-                    <button id="program-permissions-refresh" class="secondary">刷新授权</button>
-                    <button id="program-permissions-add" class="primary">添加授权</button>
-                </div>
-            </div>
-            <div class="card mb-lg" id="reviewed-shell-panel">
-                <div class="card-header"><h2 class="card-title">一次性 Shell 命令审核</h2></div>
-                <div class="card-body">
-                    <p class="mb-md">支持Windows PowerShell 5.1、PowerShell 7、CMD、Git Bash及已注册的WSL发行版。默认逐条审核；可在核对完整命令、Shell、目录及超时后，授权未来完全相同的命令自动执行。批准的命令使用当前非提权Windows账户的实际权限，不是沙箱，可能访问工作区以外的文件和网络。WSL还可访问所选Linux发行版及其挂载资源。管理员权限不会被静默请求。</p>
-                    <div id="reviewed-shell-list">打开本页后读取待审核命令。</div>
-                    <h3>已授权的精确命令</h3>
-                    <div id="reviewed-shell-rules">打开本页后读取授权规则。</div>
-                </div>
-                <div class="card-actions"><button id="reviewed-shell-refresh" class="secondary">刷新待审核命令</button></div>
-            </div>
-            <div class="card mb-lg" id="host-shell-session-panel">
-                <div class="card-header"><h2 class="card-title">Host Shell 交互会话</h2></div>
-                <div class="card-body">
-                    <h3>Shell授权模式</h3>
-                    <p class="text-small">Reviewed：每次命令或会话均需本地审核，已单独授予的精确命令规则除外。Trusted：在选定期限内自动授权，并将初始工作目录限制在授予时已配置的工作区。Unrestricted：持续自动授权，不再逐次审核，直到在此处切回其他模式。三种模式均使用当前非提权Windows账户，不是沙箱，不会静默提权；Unrestricted可执行该账户有权执行的任意Shell命令。</p>
-                    <p id="host-shell-authorization-status" class="mb-md">正在读取本机Shell授权策略。</p>
-                    <div class="form-row mb-md">
-                        <label for="host-shell-trusted-duration">Trusted有效期</label>
-                        <select id="host-shell-trusted-duration">
-                            <option value="900">15分钟</option>
-                            <option value="3600" selected>1小时</option>
-                            <option value="28800">8小时</option>
-                        </select>
-                    </div>
-                    <div class="card-actions mb-md">
-                        <button id="host-shell-mode-reviewed" class="secondary">切换到Reviewed</button>
-                        <button id="host-shell-mode-trusted" class="primary">启用Trusted</button>
-                        <button id="host-shell-mode-unrestricted" class="danger">启用Unrestricted</button>
-                    </div>
-                    <p class="mb-md">支持Windows PowerShell 5.1、PowerShell 7、CMD、Git Bash，以及已注册的WSL发行版。ChatGPT可申请启动持续交互式Shell；会话最多运行15分钟，同一时间只允许一个会话；ChatGPT可持续输入命令、读取输出、调整终端大小并获取退出状态。</p>
-                    <p class="text-small">这是当前非提权Windows账户下的真实Host执行，不是AppContainer沙箱。初始工作目录不构成文件系统边界；命令可能访问该账户有权访问的其他文件、凭据和网络资源，也可能读取或修改PLA用户配置（包括本地Shell授权策略文件）并创建计划任务等持久化行为。切换模式会请求终止旧策略启动的活动Shell，但无法撤销已经产生的外部副作用。WSL还可访问所选Linux发行版及其挂载资源。不会静默请求管理员权限。Windows子进程由Job Object管理，WSL通过独立Linux进程组清理；脱离进程组的守护进程可能需要单独检查。可以随时在下方强制终止。</p>
-                    <h3>待批准的会话请求</h3>
-                    <div id="host-shell-session-pending">打开本页后读取待批准请求。</div>
-                    <h3 class="mt-md">活动会话</h3>
-                    <div id="host-shell-session-active">打开本页后读取会话状态。</div>
-                    <h3 class="mt-md">最近会话与审计</h3>
-                    <div id="host-shell-session-recent">打开本页后读取历史记录。</div>
-                </div>
-                <div class="card-actions"><button id="host-shell-session-refresh" class="secondary">刷新会话状态</button></div>
-            </div>
             <div class="card mb-lg" id="sandbox-execution-panel">
-                <div class="card-header"><h2 class="card-title">隔离脚本执行（实验候选）</h2></div>
+                <div class="card-header"><h3 class="card-title">隔离运行脚本（实验）</h3></div>
                 <div class="card-body">
-                    <p>Windows AppContainer：启用后，PowerShell和随PLA安装的Python脚本可在临时文件副本中自主执行。默认不授予网络能力，不发布文件到宿主目录，不回退宿主执行。现有工作区的读和执行权限仍然生效。</p>
+                    <p>只用于选定的 PowerShell 或随 PLA 安装的 Python 脚本，在 Windows AppContainer 内操作临时文件副本。默认不联网、不发布到原目录，也不回退到普通执行。它不会把其他程序或命令放进沙箱。</p>
                     <p class="text-small">不限制所有磁盘占用；尚不支持完整项目环境、交互终端及二进制产物发布。关闭只阻止新任务或尚未开始的任务，已启动任务须单独取消。</p>
-                    <p id="sandbox-policy-status">打开本页后读取状态。</p>
+                    <p id="sandbox-policy-status" class="settings-inline-state" role="status">打开本页后读取状态。</p>
                 </div>
-                <div class="card-actions"><button id="sandbox-policy-toggle" class="secondary" disabled>读取权限中</button></div>
+                <div class="card-actions"><button id="sandbox-policy-toggle" class="secondary" disabled>读取权限中</button><button id="sandbox-policy-refresh" type="button">刷新隔离状态</button></div>
             </div>
             <div class="card">
                 <div class="card-actions">

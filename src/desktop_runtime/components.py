@@ -19,6 +19,15 @@ from provider.provider_lifecycle import ProviderLifecycleManager
 PROVIDER_ID = re.compile(r'^[a-z0-9][a-z0-9_-]*$')
 
 
+def _ordinary_upgrade(current, target):
+    """Unknown or pre-release version order is not treated as ordinary upgrade."""
+    pattern = re.compile(r'^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})$')
+    if not isinstance(current, str) or not isinstance(target, str):
+        return False
+    old, new = pattern.fullmatch(current), pattern.fullmatch(target)
+    return bool(old and new and tuple(map(int, new.groups())) > tuple(map(int, old.groups())))
+
+
 class ComponentProject:
     def __init__(self, data: Path, resources: Path):
         self.data = data.resolve()
@@ -326,7 +335,7 @@ class ComponentProject:
             clients = load_repository_config(self.repositories_config)
 
         if not clients:
-            return {'providers': [], 'message': 'No repositories configured'}
+            return {'providers': [], 'message': 'No repositories configured', 'repository_checks': {'succeeded': 0, 'failed': 0}}
 
         # Get installed providers
         installed = {}
@@ -336,14 +345,16 @@ class ComponentProject:
 
         # Discover from all repositories
         discovered = []
+        checked = 0
         for client in clients:
             try:
                 repo_info = client.get_info()
                 providers = client.list_providers()
-
+                rows = []
                 for provider in providers:
                     installed_record = installed.get(provider.provider_id)
-                    discovered.append({
+                    same_source = bool(installed_record and (installed_record.repository_url or '').rstrip('/') == repo_info.url.rstrip('/'))
+                    rows.append({
                         'provider_id': provider.provider_id,
                         'name': provider.name,
                         'description': provider.description,
@@ -351,20 +362,24 @@ class ComponentProject:
                         'latest_version': provider.latest_version,
                         'repository_id': provider.repository_id,
                         'repository_url': repo_info.url,
-                        'installed': installed_record is not None,
-                        'installed_version': installed_record.version if installed_record else None,
-                        'installed_state': installed_record.state if installed_record else None,
+                        'installed': same_source,
+                        'installed_elsewhere': installed_record is not None and not same_source,
+                        'installed_version': installed_record.version if same_source else None,
+                        'installed_state': installed_record.state if same_source else None,
                         'upgrade_available': (
-                            installed_record is not None and
-                            installed_record.version != provider.latest_version
+                            same_source and
+                            _ordinary_upgrade(installed_record.version, provider.latest_version)
                         )
                     })
+                discovered.extend(rows)
+                checked += 1
             except Exception as exc:
-                # Skip failed repositories
+                # Do not claim successful reading or expose an incomplete repository.
                 continue
 
         return {
             'providers': sorted(discovered, key=lambda p: p['provider_id']),
+            'repository_checks': {'succeeded': checked, 'failed': len(clients) - checked},
             'total': len(discovered),
             'installed_count': sum(1 for p in discovered if p['installed'])
         }

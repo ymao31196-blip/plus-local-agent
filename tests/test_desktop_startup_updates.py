@@ -66,7 +66,13 @@ def test_win_login_startup_requires_opt_in_and_uses_background_mode():
     uninstall = (ROOT / "desktop/packaging/installer-hooks.nsh").read_text(encoding="utf-8")
     assert 'format!("{legacy_registration} --autostart")' in source
     assert 'arg == "--autostart"' in source
-    assert 'status["config"]["autostart"] == true' in source
+    assert 'status["config"]["autostart"] != true' in source
+    assert 'launch_desktop(&handle, permit, StartSource::Login)' in source
+    assert 'launch_desktop(&app, permit, StartSource::Desktop)' in source
+    assert 'spawn_blocking(move || launch_desktop(&app, permit, source))' in source
+    assert 'status["runtime"] != "ready"' in source
+    assert 'permit.advance("remote")' in source
+    assert 'app.state::<launch::Lifecycle>().close()' in source
     assert 'bridge.call("start", json!({}))' in source
     assert 'bridge.call("connect", json!({}))' in source
     assert 'window.hide()' in source

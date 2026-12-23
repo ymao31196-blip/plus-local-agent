@@ -427,6 +427,91 @@ def test_receipt_load_and_replace_retry_transient_windows_sharing_violations(sta
     assert original_read(path, encoding="utf-8").find('"retry_test":true') >= 0
 
 
+@pytest.mark.parametrize("blocked_attempts", [19, 20])
+def test_receipt_replace_has_a_finite_budget(state, monkeypatch, blocked_attempts):
+    proposal = propose(state, cmd="echo fixture", shell="cmd")
+    path = shell._path(state[0], proposal["request_id"])
+    original = path.read_bytes()
+    record = shell._load(path)
+    record["status"] = "rejected"
+    replace = os.replace
+    attempts = []
+
+    def busy(source, destination):
+        assert destination == path
+        attempts.append(source)
+        if len(attempts) <= blocked_attempts:
+            raise PermissionError("busy receipt")
+        return replace(source, destination)
+
+    sleeps = []
+    monkeypatch.setattr(shell, "time", Mock(wraps=time, sleep=sleeps.append))
+    monkeypatch.setattr(shell.os, "replace", busy)
+    if blocked_attempts == 20:
+        with pytest.raises(PermissionError, match="busy receipt"):
+            shell._save(path, record)
+        assert path.read_bytes() == original
+    else:
+        shell._save(path, record)
+        assert shell._load(path)["status"] == "rejected"
+    assert len(attempts) == 20 and len(set(attempts)) == 1
+    assert not attempts[0].exists()
+    assert sleeps == pytest.approx([0.025 * i for i in range(1, 20)])
+    assert sum(sleeps) < shell.DECISION_CLAIM_GRACE_SECONDS
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows receipt replacement")
+@pytest.mark.parametrize("release_during_save", [True, False])
+def test_manager_decision_with_open_receipt(state, monkeypatch, release_during_save):
+    import ctypes
+    from threading import Timer
+    from desktop_runtime.manager import Manager
+
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        pytest.skip("Reviewed native shell intentionally refuses elevated Desktop")
+    storage, resources = state[:2]
+    manager = Manager(storage, resources)
+    proposal = propose(state, cmd="echo reviewed-once", shell="cmd", timeout=5)
+    path = shell._path(storage, proposal["request_id"])
+    claim = path.with_suffix(".decided")
+    original = path.read_bytes()
+    args = {"operation": "decide", "approve": True, "request_id": proposal["request_id"],
+            "expected_sha256": shell._load(path)["proposal_sha256"]}
+    workers = Mock(wraps=Thread)
+    monkeypatch.setattr(shell, "Thread", workers)
+    with path.open("rb") as reader:
+        if release_during_save:
+            release = Timer(1.95, reader.close)
+            release.start()
+            try:
+                assert manager.dispatch("reviewed_shell", args)["status"] == "running"
+                assert reader.closed
+            finally:
+                release.join()
+        else:
+            with pytest.raises(PermissionError):
+                manager.dispatch("reviewed_shell", args)
+
+    assert claim.is_file() and not shell.list_pending(storage)
+    claim_bytes = claim.read_bytes()
+    if release_during_save:
+        deadline = time.monotonic() + 10
+        observed = shell.status(proposal["request_id"], storage=storage)
+        while observed["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            observed = shell.status(proposal["request_id"], storage=storage)
+        assert observed["status"] == "completed", observed
+        assert observed["result"]["stdout"].strip() == "reviewed-once"
+    else:
+        assert path.read_bytes() == original
+        assert shell.status(proposal["request_id"], storage=storage)["retry_safe"] is False
+    with pytest.raises(ValueError, match="no longer pending|already decided"):
+        manager.dispatch("reviewed_shell", args)
+    assert claim.read_bytes() == claim_bytes
+    assert workers.call_count == int(release_during_save)
+    assert not list(path.parent.glob(".reviewed-*"))
+
+
 def test_corrupt_reviewed_shell_receipt_blocks_new_proposals_and_is_visible(state):
     directory = shell._directory(state[0])
     directory.mkdir(parents=True, exist_ok=True)

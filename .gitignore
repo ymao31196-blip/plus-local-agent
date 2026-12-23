@@ -78,3 +78,5 @@ workspace/agent_test/*
 
 # Durable runtime records (not user workspace data)
 state/
+.test-venv/
+config/*.local.yaml.*.bak

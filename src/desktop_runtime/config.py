@@ -11,7 +11,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-VERSION = "1.4.0"
+VERSION = "2.0.0"
 WEB_API_TOOL_CHOICES = frozenset({"list_directory", "read_text", "search_text", "run_process"})
 _WEB_API_ROOT_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
 
@@ -95,6 +95,7 @@ class DesktopConfig:
         self.root = root.resolve()
         self.path = self.root / "config" / "desktop.json"
         self.secret_path = self.root / "config" / "tunnel.secret"
+        self.connection_pending_path = self.root / "config" / "connection.pending"
         self.workspace_path = self.root / "config" / "workspaces.local.yaml"
         for directory in ("config", "state", "logs", "workspace", "cache"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
@@ -163,14 +164,68 @@ class DesktopConfig:
         self.value = updated
         return self.public()
 
-    def set_secret(self, secret):
+
+    def connection_pending(self):
+        """Any persisted incomplete receipt prevents remote launch, including after restart."""
+        try:
+            self.connection_pending_path.stat()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return True
+
+    @staticmethod
+    def _validate_secret(secret):
         if not isinstance(secret, str) or not 10 <= len(secret) <= 4096 or any(c.isspace() for c in secret):
             raise ValueError("Provide a runtime API key without spaces")
+
+    def set_secret(self, secret):
+        self._validate_secret(secret)
         atomic_write(self.secret_path, protect(secret.encode("utf-8")))
 
+    def save_connection(self, fields, secret):
+        if set(fields) != {"tunnel_id", "runtime_port", "health_port"}:
+            raise ValueError("Expected connection fields")
+        self.validate({**self.value, **fields})
+        if not isinstance(secret, str):
+            raise ValueError("Expected optional runtime API key")
+        pending = self.connection_pending()
+        changed = fields["tunnel_id"] != self.value["tunnel_id"]
+        if secret and not fields["tunnel_id"]:
+            raise ValueError("Enter the Tunnel ID before saving the runtime API key")
+        if not secret and fields["tunnel_id"] and (pending or (changed and self.secret_path.exists())):
+            raise ValueError("Provide the runtime API key for this Tunnel ID")
+        if secret:
+            self._validate_secret(secret)
+        configuration_saved = key_saved = False
+        # Both files retain their normal atomic replacements and existing DPAPI storage.
+        # The durable marker is written first; an interrupted save never launches a
+        # new remote connection using a possibly mismatched old credential.
+        try:
+            protected = protect(secret.encode("utf-8")) if secret else None
+            if protected is not None:
+                atomic_write(self.connection_pending_path, b"incomplete\n")
+            self.save(fields)
+            configuration_saved = True
+            if protected is not None:
+                atomic_write(self.secret_path, protected)
+                key_saved = True
+            if protected is not None or pending:
+                self.connection_pending_path.unlink()
+        except OSError:
+            return {"configuration_saved": configuration_saved, "key_saved": key_saved,
+                    "connection_pending": self.connection_pending(), "completed": False}
+        return {"configuration_saved": configuration_saved, "key_saved": key_saved,
+                "connection_pending": False, "completed": True}
+
     def secret(self):
+        if self.connection_pending():
+            raise ValueError("Remote connection settings are incomplete; save them again")
         return protect(self.secret_path.read_bytes(), decrypt=True).decode("utf-8")
 
     def public(self):
-        return {**self.value, "credential_saved": self.secret_path.exists(), "version": VERSION,
+        pending = self.connection_pending()
+        return {**self.value, "credential_saved": self.secret_path.exists() and not pending,
+                "connection_pending": pending, "version": VERSION,
                 "data_directory": str(self.root), "automatic_updates": "disabled_unsigned"}

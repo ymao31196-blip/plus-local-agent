@@ -8,11 +8,34 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import shutil
+
+import pytest
 
 from desktop_runtime.components import ComponentProject
 from desktop_runtime.installer import ComponentInstaller, CORE_BUNDLE_IDS
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def source_staged_office_resources(tmp_path):
+    """Recreate the public provider-assets input from tracked release sources.
+
+    Source CI runs before the freeze. Actual packaged assets are checked
+    independently during the frozen/NSIS acceptance gate.
+    """
+    resources = tmp_path / "bundled-resources"
+    assets = resources / "provider-assets"
+    for name in ("provider_manifests", "provider_specs", "providers"):
+        destination = assets / name
+        destination.mkdir(parents=True)
+        for path in (ROOT / name).iterdir():
+            if (path.is_file() and path.suffix in (".json", ".txt", ".py", ".mjs")
+                    and ".local." not in path.name):
+                shutil.copyfile(path, destination / path.name)
+    shutil.copytree(ROOT / "provider_patches", assets / "provider_patches")
+    return resources
 
 
 def _minimal_manifest(provider_id):
@@ -92,8 +115,8 @@ def test_staging_preserves_user_edited_legacy_manifest(tmp_path):
     assert custom_path.is_file(), "User edits must never be deleted silently"
 
 
-def test_unified_office_plan_includes_both_reviewed_backends():
-    resources = ROOT / "desktop/src-tauri/resources"
+def test_unified_office_plan_includes_both_reviewed_backends(source_staged_office_resources):
+    resources = source_staged_office_resources
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as folder:
         installer = ComponentInstaller(Path(folder), resources)
@@ -109,10 +132,16 @@ def test_unified_office_plan_includes_both_reviewed_backends():
     assert (resources / "provider-assets/provider_specs/wps-office.source.json").is_file()
 
 
-def test_only_office_is_bundled_as_a_public_provider():
+def test_only_office_is_bundled_as_a_public_provider(source_staged_office_resources):
     manifests = ROOT / "provider_manifests"
+    fixture = source_staged_office_resources / "provider-assets/provider_manifests"
     packaged = ROOT / "desktop/src-tauri/resources/provider-assets/provider_manifests"
-    for path in (manifests, packaged):
+    # A clean checkout need not have generated resources yet. When a frozen
+    # payload exists, check its actual provider catalog as well.
+    checks = [manifests, fixture]
+    if packaged.is_dir():
+        checks.append(packaged)
+    for path in checks:
         assert (path / "office.json").is_file()
         assert not (path / "wps-office.json").exists()
         assert not (path / "office-enhancement.json").exists()
@@ -129,11 +158,10 @@ def test_nsis_postinstall_retires_only_old_public_office_manifests():
     assert "NSIS_HOOK_PREUNINSTALL" in hooks
 
 
-def test_retired_backend_receipts_are_hidden_but_preserved(tmp_path):
+def test_retired_backend_receipts_are_hidden_but_preserved(tmp_path, source_staged_office_resources):
     from desktop_runtime.manager import Manager
 
-    manager = Manager(tmp_path / "private",
-                      ROOT / "desktop/src-tauri/resources")
+    manager = Manager(tmp_path / "private", source_staged_office_resources)
     manager.components.stage(18931)
     receipts = manager.components.root / "receipts"
     receipts.mkdir(exist_ok=True)

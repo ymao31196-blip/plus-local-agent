@@ -100,6 +100,7 @@ PACKAGE_MODULES = {
         "workspace_registry_checkpoints.py",
         "artifact_mutation_checkpoints.py",
         "file_publication_checkpoints.py",
+        "windows_file_identity.py",
         "maintenance_checkpoints.py",
         "paths.py",
         "event_runtime.py",

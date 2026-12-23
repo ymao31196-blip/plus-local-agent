@@ -1,4 +1,6 @@
-# PLA Desktop V1 — install, use and final acceptance
+# Historical PLA Desktop V1 release-candidate acceptance record
+
+**历史记录，不是当前安装或更新指南。** 下列版本号、下载、签名、更新限制及验收结论仅对应所列旧版本。普通用户请从[正式桌面图形安装（中文）](../README.zh-CN.md)或[English graphical install](../README.md#pla-desktop-download-install-and-connect)开始。
 
 This handbook separates local packaged checks from the required clean Windows and real ChatGPT acceptance.
 

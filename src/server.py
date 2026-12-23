@@ -173,7 +173,7 @@ mcp = FastMCP(
         "routing_advice is optional guidance, not authorization. "
         "Generic file, Git and process tools are component capabilities. "
         "Skills are advisory; load relevant exact refs only. "
-        "Honor user tool choice and permissions. No session check-in needed."
+        "Honor user tool choice and permissions."
     ),
     lifespan=_runtime_lifespan,
 )

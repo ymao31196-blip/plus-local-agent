@@ -96,7 +96,10 @@ def test_web_api_settings_are_explicit_opt_in_and_token_is_session_scoped():
     assert "'test-web-api'" in APP
     assert '"web_api_test"' in (ROOT / "desktop/src-tauri/src/main.rs").read_text(encoding="utf-8")
     assert "navigator.clipboard.writeText(token)" in APP
-    assert "web_api_enabled: $('web-api-enabled').checked" in APP
+    # The persisted value must come from the explicit opt-in checkbox, not a default.
+    save_api = APP.split("$('save-web-api').onclick", 1)[1].split("$('test-web-api').onclick", 1)[0]
+    assert "const enabled = $('web-api-enabled').checked" in save_api
+    assert "await rpc('configure'," in save_api and "web_api_enabled: enabled" in save_api
     assert "run_process" in APP
     assert "127.0.0.1" in HTML
     assert "默认关闭" in HTML
@@ -162,7 +165,11 @@ def test_conversation_activity_is_compact_and_accessibly_labeled():
     p.feed(HTML)
     assert {"conversation-summary", "conversation-count", "conversation-identities",
             "conversation-recent", "conversation-unknown", "conversation-period"} <= set(p.ids)
-    assert 'role="group" aria-label="最近120秒ChatGPT工具活动' in HTML
+    group = re.search(r'<div\b[^>]*\bid="conversation-summary"[^>]*>', HTML).group()
+    assert 'role="group"' in group
+    label = re.search(r'aria-label="([^"]+)"', group).group(1)
+    assert "本机工具调用" in label and re.search(r"最近\s*60\s*秒.*前\s*60\s*秒", label)
+    assert "已停止" not in label and "任务结束" not in label
     assert "renderConversationSummary(conversations)" in APP
     assert "renderConversationSummary(null)" in APP
     assert "conversation_number" in APP

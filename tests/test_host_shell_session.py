@@ -563,7 +563,10 @@ def test_desktop_manager_exposes_only_private_host_shell_controls(state):
     from desktop_runtime.manager import Manager
     manager = Manager(state[0], state[1])
     result = manager.dispatch("host_shell_session", {"operation": "list"})
-    assert result == {"pending": [], "active": [], "recent": []}
+    # The UI uses the same proposal review deadline as the Runtime.
+    assert host.REQUEST_TTL == 15 * 60
+    assert result == {"pending": [], "active": [], "recent": [],
+                      "review_ttl_seconds": host.REQUEST_TTL}
     source = Path(__file__).resolve().parents[1] / "desktop" / "src-tauri" / "src" / "main.rs"
     assert 'command != "host_shell_session"' in source.read_text(encoding="utf-8")
 

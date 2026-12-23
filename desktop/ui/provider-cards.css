@@ -430,3 +430,20 @@
   color: var(--color-text-tertiary);
   margin-bottom: var(--space-lg);
 }
+
+/* Component and Skill Library interactions stay with the initiating card. */
+.component-local-header {
+    display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center;
+}
+.component-local-header #local-component-query {
+    flex: 1 1 240px; min-width: 0; width: auto;
+}
+.component-local-header #provider-observation,
+.skill-source-card > .component-inline-feedback { flex: 1 1 100%; }
+.component-inline-feedback { min-width: 0; overflow-wrap: anywhere; }
+.component-inline-feedback:empty { display: none; }
+.component-inline-feedback > button { margin: .35rem .5rem .15rem 0; }
+.component-inline-feedback pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.component-inline-feedback .installation-status { margin: .35rem 0; }
+.skill-source-card { flex-wrap: wrap; }
+.skill-source-card .component-inline-feedback { grid-column: 1 / -1; width: 100%; }

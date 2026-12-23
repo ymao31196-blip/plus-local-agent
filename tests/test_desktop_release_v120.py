@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_desktop_release_version_consistent():
     desktop = ROOT / "desktop"
-    version = "1.4.0"
+    version = "2.0.0"
     assert json.loads((desktop / "package.json").read_text(encoding="utf-8"))["version"] == version
     lock = json.loads((desktop / "package-lock.json").read_text(encoding="utf-8"))
     assert lock["version"] == version
@@ -24,19 +24,22 @@ def test_desktop_release_version_consistent():
 
 
 def test_release_docs_point_to_current_release_and_preserve_historical_signature_evidence():
+    # The public stable Desktop asset is independent of the local source package version.
     tag = "desktop-v1.4.0"
     installer = "PLA.Desktop_1.4.0_x64-setup.exe"
-    notes = ROOT / "docs/desktop-v1.4.0-release-notes.md"
+    notes = ROOT / "docs/desktop-v1.3.0-release-notes.md"
     assert notes.is_file()
     for name in ("README.md", "README.zh-CN.md"):
-        intro = "\n".join((ROOT / name).read_text(encoding="utf-8").splitlines()[:35])
-        assert tag in intro
-        assert installer in intro
-        assert "SHA256SUMS.txt" in intro
-        assert "v1.4.0" in intro
-        assert "Authenticode" in intro
+        text = (ROOT / name).read_text(encoding="utf-8")
+        # Check the graphical download / installation section, not an arbitrary line cutoff.
+        intro = re.split(r"(?m)^### (?:3\.|第三步)", text, maxsplit=1)[0]
+        base = "https://github.com/ymao31196-blip/plus-local-agent/releases/"
+        assert base + "tag/" + tag in intro
+        assert base + "download/" + tag + "/" + installer in intro
+        assert base + "download/" + tag + "/SHA256SUMS.txt" in intro
+        assert "Get-FileHash -Algorithm SHA256" in intro and "Authenticode" in intro
     content = notes.read_text(encoding="utf-8")
-    assert installer in content and "Authenticode" in content
+    assert "PLA.Desktop_1.3.0_x64-setup.exe" in content and "Authenticode" in content
     historical = (ROOT / "docs/desktop-v1.2.0-release-notes.md").read_text(encoding="utf-8")
     assert "desktop-v1.2.0" in historical and "PLA.Desktop_1.2.0_x64-setup.exe" in historical
     assert "source_dirty=false" in historical

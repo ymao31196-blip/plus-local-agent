@@ -2,6 +2,16 @@
 
 All notable PLA release changes are recorded here.
 
+## Desktop 2.0.0 - 2026-12-24 (Windows x64 release source)
+
+- Consolidates the Desktop audit, Manager slow-start recovery, and the 1.4 Windows handle-identity safety checks. Desktop has its own release version; Runtime/MCP version and Browser Companion release remain independent.
+- Disable Node compile cache only for disposable Node sandbox job processes to avoid npm initialization failures in deep AppContainer paths.
+- Desktop and corresponding source are the release scope; the previous Browser Companion source remains available but no browser extension asset is part of this release. See [2.0 release notes](docs/desktop-v2.0.0-release-notes.md) and the verification evidence accompanying the actual published assets.
+
+## Desktop 1.4.0 - 2026-12-16 (stable release)
+
+- See the historical [1.4.0 release notes](docs/desktop-v1.4.0-release-notes.md).
+
 ## Desktop 1.3.0 - 2026-11-18 (stable release)
 
 - Assign a persistent local conversation number to each recognized host-provided `openai/session` identity. The registry stores only the SHA-256 fingerprint and local number; the same conversation keeps its number across tool calls and Runtime restarts. Labels use a two-digit minimum and grow without a fixed maximum.

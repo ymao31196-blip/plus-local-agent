@@ -29,6 +29,9 @@ let child,browser,page;
   page=browser.contexts()[0].pages().find(p=>p.url().includes('tauri')) || browser.contexts()[0].pages()[0];
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.waitForFunction(()=>document.querySelector('#heading')?.textContent==='首次配置与连接');
+  if (!(await page.locator('#desktop-advanced-ports').evaluate(el=>el.open))) {
+    await page.locator('#desktop-advanced-ports summary').click();
+  }
   await page.locator('#runtime-port').fill(String(runtimePort));
   await page.locator('#health-port').fill(String(healthPort));
   await page.locator('#save-connection').click();
@@ -40,7 +43,25 @@ let child,browser,page;
   await page.locator('#allow-write').check();await page.locator('#allow-execute').check();await page.locator('#save-workspace').click();
   await page.waitForFunction(()=>document.querySelector('#workspace-list').textContent.includes('desktop_test'));
   evidence.tests.push({test:'native payload UI workspace authorization persistence',status:'PASS'});
-  await page.locator('nav [data-view="overview"]').click();await page.locator('#start').click();
+  await page.locator('nav [data-view="setup"]').click();
+  // Exercise the normal entrypoint with no saved remote credentials. The
+  // isolated acceptance verifies setup guidance without starting a Tunnel.
+  const primaryStart=page.locator('#setup [data-command="start"]');
+  await primaryStart.waitFor({state:'visible'});
+  assert.equal(await primaryStart.isEnabled(),true);
+  assert.match(await primaryStart.textContent(),/连接配置/);
+  const beforePrimary=await page.evaluate(()=>window.__TAURI__.core.invoke('manage',{command:'status',args:{}}));
+  assert.equal(beforePrimary.config.credential_saved,false);
+  await primaryStart.click();
+  await page.waitForFunction(()=>document.activeElement?.id==='tunnel-id');
+  const afterPrimary=await page.evaluate(()=>window.__TAURI__.core.invoke('manage',{command:'status',args:{}}));
+  assert.equal(afterPrimary.runtime,'stopped');
+  assert.equal(afterPrimary.tunnel,'stopped');
+  evidence.tests.push({test:'native wizard primary start guides unconfigured users without opening a connection',status:'PASS'});
+  if (!(await page.locator('#setup [data-command="start-local"]').isVisible())) {
+    await page.locator('#setup-launch-status + details > summary').click();
+  }
+  await page.locator('#setup [data-command="start-local"]').click();
   await page.waitForFunction(()=>document.querySelector('#runtime-status').textContent==='MCP 已就绪',null,{timeout:45000});
   await page.locator('nav [data-view="setup"]').click();await page.locator('#verify').click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('PASS'));
@@ -104,12 +125,13 @@ let child,browser,page;
   await page.locator('#tunnel-id').fill(draftTunnel);
   // Multiple sections contain stop buttons. Address the wizard's exact
   // control rather than relying on a globally ambiguous data-command.
+  page.once('dialog', dialog=>dialog.accept());
   await page.locator('#setup [data-command="stop"]').click();
-  await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
+  await page.waitForFunction(()=>document.querySelector('#runtime-status').textContent==='已停止');
   assert.equal(await page.locator('#tunnel-id').inputValue(),draftTunnel);
   await page.locator('#save-connection').click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('配置已保存') && !document.querySelector('#refresh').disabled);
-  await page.locator('#setup [data-command="start"]').click();
+  await page.locator('#setup [data-command="start-local"]').click();
   await page.waitForFunction(()=>document.querySelector('#runtime-status').textContent==='MCP 已就绪' && !document.querySelector('#refresh').disabled,null,{timeout:45000});
   await page.locator('#verify').click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('PASS'));
@@ -150,6 +172,7 @@ let child,browser,page;
   evidence.tests.push({test:'native close hides to tray while owned Runtime remains ready',status:'PASS'});
   // Quit is an intentionally hidden advanced action on the Settings view.
   await page.locator('nav [data-view="about"]').click();
+  page.once('dialog', dialog=>dialog.accept());
   await page.locator('#quit-app').click();await awaitExit(child);await browser.close();browser=null;
   evidence.tests.push({test:'native payload normal quit',status:'PASS'});
   child=spawn(executable,['--data-dir',data],{env,windowsHide:true,stdio:'ignore'});
@@ -161,7 +184,11 @@ let child,browser,page;
   await page.locator('nav [data-view="about"]').click();
   await page.locator('#browser-enabled').check();await page.locator('#browser-port').fill(String(await port()));await page.locator('#save-browser').click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('浏览器偏好已保存'));
-  await page.locator('nav [data-view="overview"]').click();await page.locator('#start').click();
+  await page.locator('nav [data-view="setup"]').click();
+  if (!(await page.locator('#setup [data-command="start-local"]').isVisible())) {
+    await page.locator('#setup-launch-status + details > summary').click();
+  }
+  await page.locator('#setup [data-command="start-local"]').click();
   await page.waitForFunction(()=>document.querySelector('#runtime-status').textContent==='MCP 已就绪',null,{timeout:45000});
   const status=await page.evaluate(()=>window.__TAURI__.core.invoke('manage',{command:'status',args:{}}));
   const runtimePid=status.owned_processes.runtime.pid;

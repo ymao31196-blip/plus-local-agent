@@ -11,6 +11,160 @@ let customPackagePreview=null;
 let starterBundlePreview=null;
 let providerEditVersion, providerEditPreview;
 let skillInventory=[];
+const providerLabels = {
+  computer: ['操作电脑', '用键盘、鼠标和截图操作 Windows 应用。'],
+  browser: ['操作网页', '在受支持的浏览器中打开和操作网页。'],
+  playwright: ['操作网页', '在受支持的浏览器中打开和操作网页。'],
+  office: ['处理 Office 文档', '处理文档、表格和演示文稿。'],
+  'browser-playwright': ['操作网页', '使用 Edge 打开并操作网页。'],
+  'office-enhancement': ['Office 文档进阶工具', '处理文档、表格和演示文稿。'],
+  'wps-office': ['使用 WPS 处理文档', '通过 WPS 操作文档、表格和演示文稿。'],
+  pdf: ['处理 PDF', '读取并处理 PDF 文件。'],
+  markitdown: ['提取文档内容', '把常见文档转换成可读文本。'],
+  'skill-library': ['技能库', '查找、启用和同步可供 AI 参考的工作方法。'],
+  'windows-management': ['查看 Windows 状态', '检查本机进程、服务和系统状态。'],
+  'software-migration': ['迁移应用', '检查和管理应用迁移。']
+};
+const providerTitle = id => providerLabels[id]?.[0] || id;
+let currentPet = null;
+let inlineInstallBusy = false;
+let activeInlineJob = null;
+const installFeedback = new Map();
+const setInstallFeedback = (id, result) => installFeedback.set(id, result);
+
+function installFailureText(id, error) {
+  const detail = friendlyError(error);
+  if (id === 'skill-library' && /reviewed skill library wheel.*(missing|hash mismatch)/i.test(detail)) {
+    return {message:'内置技能库安装包缺失或校验未通过。请检查并修复或重新安装 PLA Desktop；没有开始安装技能库。', detail};
+  }
+  return {message:'没有完成这一步。请查看详情后再决定是否重试。', detail};
+}
+
+function drawInstallFeedback(host, feedback) {
+  host.replaceChildren();
+  if (!feedback) return;
+  const message = node('p', feedback.message, 'installation-status ' + (feedback.kind || ''));
+  message.tabIndex = -1;
+  message.setAttribute?.('role', 'status');
+  host.append(message);
+  if (feedback.detail) {
+    const details = node('details', undefined, 'tech-details');
+    details.append(node('summary','查看日志和技术详情'),node('pre',feedback.detail));
+    host.append(details);
+  }
+}
+
+function inlineProviderInstall(row, trigger, host, afterChange = null) {
+  if (activeInlineJob?.id===row.provider_id) {
+    activeInlineJob.host=host;activeInlineJob.trigger=trigger;
+    activeInlineJob.afterChange=afterChange;
+    trigger.disabled=true;
+  }
+  trigger.onclick = async () => {
+    if (inlineInstallBusy || trigger.disabled) return;
+    const id = row.provider_id;
+    let review;
+    trigger.disabled = true;
+    drawInstallFeedback(host, {message:'正在检查安装条件…'});
+    try {
+      review = await prepareInstallReview(id, null);
+    } catch (error) {
+      const result = {...installFailureText(id,error),kind:'error'};
+      setInstallFeedback(id,result);drawInstallFeedback(host,result);
+      trigger.disabled = false;
+      trigger.focus?.({preventScroll:true});
+      return;
+    }
+    const {plan, active, needsDisable} = review;
+    const previous = active?.repository_installation?.version ||
+      active?.installation_version?.installed_version || active?.installation_version?.recorded_version;
+    const target = plan.version || plan.target_version || active?.installation_version?.supported_version ||
+      (id === 'skill-library' ? (plan.skill_package || '').match(/chatgpt_skill_library-([^-]+)/)?.[1] : null);
+    const impact = needsDisable ? '确认后先停用此组件，相关工具会暂时不可用。' : '不会为你启用组件或扩大授权。';
+    const origin = installOriginLabel(plan);
+    host.replaceChildren(node('p', '来源：'+origin+'。'+impact+' 安装完成后请单独启用。', 'installation-status'));
+    if (previous || target) host.append(node('p', previous && target ? '版本：'+previous+' → '+target :
+      previous ? '当前版本：'+previous+'；安装计划未提供目标版本号。' : '目标版本：'+target+'；无法核对当前安装版本。','text-small'));
+    else if(active?.execution_files_present)host.append(node('p','此组件未提供单一版本号；可展开安装计划核对具体依赖。','text-small'));
+    if (active?.execution_files_present) {
+      host.append(node('p',id==='skill-library'?'会修复或替换安装环境；不会改动个人技能来源、收录结果或权限设置。':
+        '会替换或修复本机组件的安装依赖。','text-small'));
+    }
+    const details = node('details',undefined,'tech-details');
+    details.append(node('summary','查看安装计划'),node('pre',JSON.stringify(plan,null,2)));
+    const confirm = node('button','确认'+(active?.execution_files_present?'更新或修复':'安装'),'primary');
+    const cancel = node('button','取消');
+    host.append(details, confirm, cancel);
+    const restore = feedback => {
+      setInstallFeedback(id,feedback);drawInstallFeedback(host,feedback);
+      trigger.disabled = false;trigger.focus?.({preventScroll:true});
+    };
+    cancel.onclick = () => restore({message:'已取消，没有停用组件，也没有开始安装。'});
+    confirm.onclick = async () => {
+      if (inlineInstallBusy) return;
+      inlineInstallBusy = true;
+      confirm.disabled = true;cancel.disabled = true;
+      drawInstallFeedback(host,{message:needsDisable?'正在停用组件并准备安装…':'正在启动安装…'});
+      try {
+        const result = await startReviewedInstall(review, {verifyCurrent:true});
+        if (!result.started || !result.job) throw new Error('未获得安装任务回执');
+        activeInlineJob = {id,job:result.job,host,trigger,afterChange,needsDisable};
+        const feedback = {message:'正在安装。完成后会在这里显示结果。'};
+        setInstallFeedback(id,feedback);drawInstallFeedback(host,feedback);
+        host.firstElementChild?.focus({preventScroll:true});
+      } catch (error) {
+        let feedback = {...installFailureText(id,error), kind:'error'};
+        if (review.disabled) feedback.message = '组件已停用，但未确认安装启动。请检查状态；如需继续用原组件，可在确认安装未运行后重新启用。';
+        else if (review.disableAttempted) feedback.message = '未确认组件是否停用，也未继续安装。请先重新检查组件状态。';
+        restore(feedback);
+        try { if (afterChange) await afterChange(); } catch (_) {}
+      } finally { inlineInstallBusy = false; }
+    };
+    confirm.focus?.({preventScroll:true});
+  };
+}
+
+function installOriginLabel(plan) {
+  return plan.skill_package_origin === 'bundled' ? 'PLA Desktop 内置并审核的技能库安装包' :
+    plan.skill_package_origin === 'local' ? '你选定的本地安装包' :
+    plan.source === 'bundled' ? 'PLA Desktop 审核的组件安装计划' : '此组件的已审核安装计划';
+}
+
+async function prepareInstallReview(provider_id,skill_package) {
+  const jobs = await rpc('installation_status');
+  if ((jobs.jobs || []).some(job => job.state === 'running')) throw '已有组件正在安装，完成后再重试。';
+  const plan = await rpc('provider_install', {provider_id,skill_package,confirmed:false,expected_sha256:null});
+  const catalog = await rpc('provider_catalog');
+  const active = catalog.providers?.find(row=>row.provider_id === plan.provider_id);
+  return {plan,active,needsDisable:active?.lifecycle?.enabled === true,disabled:false,disableAttempted:false};
+}
+
+async function startReviewedInstall(review, {verifyCurrent = false} = {}) {
+  const {plan,needsDisable} = review;
+  if (verifyCurrent) {
+    const [jobs,catalog] = await Promise.all([rpc('installation_status'),rpc('provider_catalog')]);
+    if ((jobs.jobs || []).some(job=>job.state==='running')) throw '已有组件正在安装。请先查看正在运行的任务。';
+    const current = catalog.providers?.find(row=>row.provider_id===plan.provider_id);
+    if (Boolean(current?.lifecycle?.enabled) !== needsDisable) throw '组件启停状态有变化，请重新检查安装计划。';
+  }
+  if (needsDisable) {
+    review.disableAttempted = true;
+    await rpc('provider_action',{action:'disable',provider_id:plan.provider_id,confirmed:true});
+    review.disabled = true;
+  }
+  try {
+    const result = await rpc('provider_install', {
+      provider_id:plan.provider_id,
+      skill_package:plan.skill_package_origin === 'bundled' ? null : plan.skill_package || null,
+      confirmed:true,expected_sha256:plan.sha256
+    });
+    if (result?.started !== true || !result.job) throw new Error('未获得安装任务回执');
+    return result;
+  } catch (error) {
+    if (!review.disabled) throw error;
+    throw new Error('组件已停用；未确认安装已启动。请重新检查组件及安装任务。\n'+friendlyError(error));
+  }
+}
 // Modern status badge creator
 function createStatusBadge(text, type = 'neutral') {
   const badge = node('span', text, `status-badge ${type}`);
@@ -21,6 +175,7 @@ function createStatusBadge(text, type = 'neutral') {
 function analyzeProviderStatus(row) {
   const lifecycle = row.lifecycle;
   const installedFiles = row.execution_files_present === true;
+  const recoveryPending = row.installation_version?.reasons?.some(reason=>/recovery_pending$/.test(reason));
   const disabled = lifecycle?.enabled === false || row.temporarily_disabled === true;
   const live = lifecycle?.state === 'ready' && !disabled && lifecycle?.enabled === true;
   const failed = !disabled && ['error', 'failed'].includes(lifecycle?.state);
@@ -38,11 +193,14 @@ function analyzeProviderStatus(row) {
       : row.directory_exists === false
         ? 'MCP 源码目录缺失，需要安装依赖。'
         : '缺少运行文件，需要先安装或检查系统前提。');
-    primaryAction = { label: '安装组件', type: 'install' };
+    if (row.install_supported) primaryAction = { label: row.provider_id === 'skill-library' ? '安装技能库' : '安装组件', type: 'install' };
+    else errors.push('此组件没有可用的自动安装方案。请查看详情了解需要准备什么。');
   } else if (row.installation_version?.update_required === true) {
     installStatus = { type: 'warning', text: '待更新 / 修复', detail: '安装收据或文件与当前审核版本不一致' };
-    warnings.push('当前组件仍可能正常连接，但安装版本已不一致。请审核安装计划后更新；不会自动替换运行中的组件。');
-    if (row.install_supported) primaryAction = { label: '更新组件', type: 'install' };
+    warnings.push(recoveryPending
+      ? '上次安装留下待恢复状态。请先检查恢复与修复计划，不要反复尝试安装。'
+      : '已安装版本与当前计划不一致。可先预览更新影响，不会自动替换运行中的组件。');
+    if (row.install_supported) primaryAction = { label: recoveryPending?'检查待恢复安装':'更新组件', type: 'install' };
   } else if (row.installation_version?.state === 'unverified') {
     installStatus = { type: 'warning', text: '已安装 · 待核验', detail: '缺少版本校验依据' };
     warnings.push('现有安装记录缺少完整版本证据或无法核验；可继续使用，按需执行审核后的修复。');
@@ -55,12 +213,12 @@ function analyzeProviderStatus(row) {
     enableStatus = { type: 'neutral', text: '未启用', detail: '需先安装' };
   } else if (disabled) {
     enableStatus = { type: 'neutral', text: '已停用', detail: null };
-    if (!primaryAction) primaryAction = { label: '启用并连接', type: 'enable' };
+    if (!primaryAction) primaryAction = { label: row.provider_id === 'skill-library' ? '启用技能库' : '启用并连接', type: 'enable' };
   } else if (lifecycle?.enabled === true) {
     enableStatus = { type: 'success', text: '已启用', detail: null };
   } else {
     enableStatus = { type: 'warning', text: '待连接', detail: null };
-    if (!primaryAction) primaryAction = { label: '启用并连接', type: 'enable' };
+    if (!primaryAction) primaryAction = { label: row.provider_id === 'skill-library' ? '启用技能库' : '启用并连接', type: 'enable' };
   }
 
   // Analyze connection status
@@ -135,10 +293,14 @@ function renderPetCompanion(row) {
 function renderProviderCard(row) {
   const status = analyzeProviderStatus(row);
   const card = node('div', undefined, 'provider-card');
+  if (card.dataset) card.dataset.providerId = row.provider_id;
+  const feedback = node('div', undefined, 'component-inline-feedback');
+  drawInstallFeedback(feedback, installFeedback.get(row.provider_id));
 
   // Card Header
   const header = node('div', undefined, 'provider-card-header');
-  const title = node('h3', row.provider_id);
+  const title = node('h3', providerTitle(row.provider_id));
+  title.tabIndex = -1;
 
   const statuses = node('div', undefined, 'provider-statuses');
   statuses.append(
@@ -149,6 +311,9 @@ function renderProviderCard(row) {
   header.append(title, statuses);
   card.append(header);
 
+  const purpose = providerLabels[row.provider_id]?.[1] || row.description;
+  if (purpose) card.append(node('p',purpose,'provider-description'));
+
   // Repository info
   if (row.repository_installation) {
     const repoInfo = node('div', undefined, 'provider-repo-info');
@@ -157,13 +322,6 @@ function renderProviderCard(row) {
       node('code', `v${row.repository_installation.version}`)
     );
     card.append(repoInfo);
-  }
-
-  // Tool count
-  if (status.live && row.lifecycle?.tool_count) {
-    const toolCount = node('div', undefined, 'provider-tool-count');
-    toolCount.textContent = `${row.lifecycle.tool_count} 个工具可用`;
-    card.append(toolCount);
   }
 
   // Errors
@@ -180,9 +338,10 @@ function renderProviderCard(row) {
   const quickActions = node('div', undefined, 'provider-quick-actions');
 
   if (status.primaryAction) {
-    const btn = button(status.primaryAction.label, async () => {
-      await handlePrimaryAction(row, status.primaryAction.type, status);
-    });
+    const type = status.primaryAction.type;
+    const btn = type === 'install' ? node('button',status.primaryAction.label) :
+      button(status.primaryAction.label, async () => handlePrimaryAction(row,type,status));
+    if (type === 'install') inlineProviderInstall(row,btn,feedback);
     if (status.primaryAction.type === 'enable' || status.primaryAction.type === 'install') {
       btn.classList.add('primary');
     }
@@ -194,12 +353,9 @@ function renderProviderCard(row) {
   if (status.failed && row.lifecycle?.enabled === true) {
     quickActions.append(button('停用', async () => handlePrimaryAction(row, 'disable', status)));
     if (row.install_supported) {
-      quickActions.append(button('修复依赖', async () => {
-        $('install-provider').value = row.provider_id;
-        if (row.provider_id !== 'skill-library') $('skill-package').value = '';
-        $('install-panel').scrollIntoView({ block: 'start' });
-        await installSelectedComponent();
-      }));
+      const repair=node('button','修复依赖');
+      inlineProviderInstall(row,repair,feedback);
+      quickActions.append(repair);
     }
   }
 
@@ -210,7 +366,7 @@ function renderProviderCard(row) {
         await window.componentManager.handleHealthCheck({ provider_id: row.provider_id, name: row.provider_id });
       }),
       button('卸载', async () => {
-        const result = await window.componentManager.uninstallProvider(row.provider_id);
+        const result = await window.componentManager.uninstallProvider(row.provider_id,feedback);
         if (result) {
           await loadProviders();
           notice(`${row.provider_id} 已卸载；未登记文件按原规则保留。`);
@@ -219,7 +375,7 @@ function renderProviderCard(row) {
     );
   }
 
-  card.append(quickActions);
+  card.append(quickActions,feedback);
 
   // Advanced section
   const advanced = node('details', undefined, 'provider-advanced');
@@ -230,6 +386,7 @@ function renderProviderCard(row) {
   // Technical info
   const techInfo = node('div', undefined, 'provider-tech-info');
   techInfo.append(
+    createTechInfoRow('技术名称', row.provider_id),
     createTechInfoRow('运行类型', row.runtime_kind),
     createTechInfoRow('启动偏好', row.requested_enabled ? '启用' : '停用'),
     createTechInfoRow('已发现工具', row.lifecycle?.tool_count?.toString() ?? '未检测')
@@ -250,6 +407,7 @@ function renderProviderCard(row) {
         const result = await rpc('provider_details', { provider_id: row.provider_id });
         renderTools(result);
         output('provider-result', result);
+        $('component-advanced').open=true;
         $('provider-tools-panel').scrollIntoView({ block: 'start' });
       }),
       button('查看 / 编辑清单', async () => {
@@ -258,6 +416,7 @@ function renderProviderCard(row) {
         $('edit-provider-id').textContent = row.provider_id;
         $('edit-manifest-content').value = providerEditVersion.content;
         output('edit-manifest-preview', providerEditVersion.sha256);
+        $('component-advanced').open=true;
         $('edit-manifest-panel').classList.remove('hidden');
         $('edit-manifest-panel').scrollIntoView({ block: 'start' });
       })
@@ -265,14 +424,9 @@ function renderProviderCard(row) {
   }
 
   if (row.install_supported) {
-    advancedActions.append(
-      button(status.installedFiles ? '检查 / 修复依赖' : '安装组件', async () => {
-        $('install-provider').value = row.provider_id;
-        if (row.provider_id !== 'skill-library') $('skill-package').value = '';
-        $('install-panel').scrollIntoView({ block: 'start' });
-        $('install-live').textContent = '点击「安装 / 修复」会自动校验安装计划，并在确认窗口展示来源和目标目录。';
-      })
-    );
+    const repair = node('button',status.installedFiles ? '检查 / 修复依赖' : '安装组件');
+    inlineProviderInstall(row,repair,feedback);
+    advancedActions.append(repair);
   } else if (!status.installedFiles) {
     advancedContent.append(node('div', '此清单暂无受控安装规格。可在下方接入自选 MCP 依赖，或检查外部软件前提。', 'provider-info'));
   }
@@ -295,13 +449,6 @@ function createTechInfoRow(label, value) {
 
 async function handlePrimaryAction(row, actionType, status) {
   switch (actionType) {
-    case 'install':
-      $('install-provider').value = row.provider_id;
-      if (row.provider_id !== 'skill-library') $('skill-package').value = '';
-      $('install-panel').scrollIntoView({ block: 'start' });
-      await installSelectedComponent();
-      break;
-
     case 'enable':
       if (!window.confirm(`启用 ${row.provider_id} 并连接真实 MCP？\n此组件可能访问本机资源，请确认其工具权限。`)) return;
       const enableResult = await rpc('provider_action', { action: 'enable', provider_id: row.provider_id, confirmed: true });
@@ -327,30 +474,77 @@ async function handlePrimaryAction(row, actionType, status) {
   }
 }
 
-async function loadProviders() {
-  providerCatalog = await rpc('provider_catalog');
-  const list = $('provider-list');
+function providerPriority(row) {
+  const state=analyzeProviderStatus(row);
+  if (state.failed || row.manifest_missing || row.installation_version?.update_required) return 0;
+  if (state.installedFiles) return 1;
+  return 2;
+}
+function renderProviderList({focusId=null}={}) {
+  if (!providerCatalog) return;
+  const list=$('provider-list');
+  const q=$('local-component-query').value.trim().toLowerCase();
+  const rows=providerCatalog.providers.filter(row=>[row.provider_id,...(providerLabels[row.provider_id]||[]),row.description||''].join(' ').toLowerCase().includes(q));
   list.replaceChildren();
-  $('provider-path').textContent = providerCatalog.manifest_directory;
-  $('provider-observation').textContent = providerCatalog.runtime_observed
-    ? '状态来自当前 Runtime 的真实 MCP 发现'
-    : 'Runtime 未运行；以下仅表示配置和依赖存在情况';
-
-  for (const row of providerCatalog.providers) {
-    list.append(renderProviderCard(row));
+  let focused=null;
+  for (const row of rows.sort((a,b)=>providerPriority(a)-providerPriority(b))) {
+    const card=renderProviderCard(row);
+    if(row.provider_id===focusId) focused=card.querySelector?.('h3');
+    list.append(card);
   }
-  // A desktop-only companion is intentionally not a fake MCP provider.
+  if (currentPet && (!q || '桌宠 pet'.includes(q))) list.append(renderPetCompanion(currentPet));
+  if (!rows.length && !(currentPet && (!q || '桌宠 pet'.includes(q)))) {
+    list.append(node('p',q?'没有符合搜索的本机组件。可清空搜索后重试。':'尚未读取到本机组件。','text-muted'));
+  }
+  if (focused) focused.focus?.({preventScroll:true});
+}
+$('local-component-query').addEventListener('input',()=>renderProviderList());
+
+async function loadProviders({poll=true,focusId=null}={}) {
   try {
-    list.append(renderPetCompanion(await rpc('pet_status')));
+    providerCatalog = await rpc('provider_catalog');
+    $('provider-path').textContent = providerCatalog.manifest_directory;
+    $('provider-observation').textContent = providerCatalog.runtime_observed
+      ? '已检查本机组件的实际连接。' : '本机服务未运行，只能检查已安装文件；尚未验证连接。';
+    try { currentPet=await rpc('pet_status'); } catch (_) { currentPet=null; }
+    renderProviderList({focusId});
+    if (poll) await refreshInstallationStatus();
   } catch (error) {
-    console.warn('Agent Pet component status unavailable', error);
+    $('provider-observation').textContent='暂时无法读取本机组件。请点击「重新检查状态」。如果列表仍显示，它是上次读到的状态。';
+    throw error;
   }
-
-  await refreshInstallationStatus();
 }
 
 async function refreshInstallationStatus() {
-  const jobs = await rpc('installation_status');
+  const now = activeInlineJob;
+  let jobs;
+  try { jobs = await rpc('installation_status'); }
+  catch (error) {
+    if (now) drawInstallFeedback(now.host,{message:'暂时无法读取安装进度。安装可能仍在进行，请勿重复启动。',detail:friendlyError(error),kind:'error'});
+    throw error;
+  }
+  if (now) {
+    const result = jobs.jobs.find(job=>job.job===now.job);
+    if (!result || result.state==='running') {
+      const feedback = result ?
+        {message:'正在安装。请等待结果，不要重复启动。',detail:(result.logs||[]).join('\n')} :
+        {message:'暂时未找到安装任务回执。请重新检查状态，不要重复启动。',kind:'error'};
+      setInstallFeedback(now.id,feedback);drawInstallFeedback(now.host,feedback);
+    } else {
+      activeInlineJob=null;
+      const ok=result.state==='installed' || result.state==='completed';
+      const feedback = {
+        message:ok?'已安装。请单独启用，安装并不代表已连接。':
+          '安装失败。'+(now.needsDisable?'组件已先停用；请查看日志后判断是否可以重新启用。':'请查看日志后再决定是否重试。'),
+        detail:(result.logs||[]).join('\n')||(ok?'':`退出码：${result.exit_code??'未知'}`),kind:ok?'success':'error'
+      };
+      setInstallFeedback(now.id,feedback);drawInstallFeedback(now.host,feedback);
+      now.trigger.disabled=false;
+      const wasFocused = document.activeElement===now.trigger || Boolean(now.host.contains?.(document.activeElement)) || (document.activeElement===document.body && !now.afterChange);
+      if (now.afterChange) await now.afterChange();
+      else await loadProviders({poll:false,focusId:wasFocused?now.id:null});
+    }
+  }
   output('install-jobs', jobs.jobs.length ? jobs : `当前无执行中的安装任务。已有安装记录：${(jobs.installed_receipts || []).join('、') || '无'}`);
 
   const running = jobs.jobs.find(job => job.state === 'running');
@@ -433,11 +627,15 @@ async function previewInstall({ detail = true } = {}) {
 }
 
 // Bundle management
+function bundleItems(plan) {
+  return (plan.plans?.map(row=>row.provider_id) || plan.providers || []).map(providerTitle);
+}
 $('preview-bundle').onclick = () => action(async () => {
   starterBundlePreview = null;
   starterBundlePreview = await rpc('provider_bundle', { confirmed: false, expected_sha256: null });
   output('bundle-preview', starterBundlePreview);
-  $('bundle-status').textContent = '已审核 7 项常用组件的锁定依赖；尚未安装。';
+  const names=bundleItems(starterBundlePreview);
+  $('bundle-status').textContent='已检查 '+names.length+' 个组件（尚未安装）：'+names.join('、')+'。';
   $('bundle-status').className = 'installation-status';
 });
 
@@ -448,9 +646,9 @@ $('start-bundle').onclick = () => action(async () => {
   starterBundlePreview = await rpc('provider_bundle', { confirmed: false, expected_sha256: null });
   output('bundle-preview', starterBundlePreview);
 
-  const source = starterBundlePreview.plans?.map(row => row.provider_id).join('、') || starterBundlePreview.providers?.join('、');
+  const names=bundleItems(starterBundlePreview);
 
-  if (!window.confirm(`确认一次性准备 7 个常用 MCP？\n${source}\n\n已审核依赖规格；可能联网下载较多文件。安装后仍需单独启用。\n计划 SHA-256：${starterBundlePreview.sha256}`)) return;
+  if (!window.confirm(`确认准备 ${names.length} 个常用组件？\n${names.join('、')}\n\n可能联网下载较多文件；安装后仍需单独启用。可在详情查看已审核安装计划。`)) return;
 
   const result = await rpc('provider_bundle', { confirmed: true, expected_sha256: starterBundlePreview.sha256 });
   starterBundlePreview = null;
@@ -459,20 +657,31 @@ $('start-bundle').onclick = () => action(async () => {
   $('bundle-status').textContent = result.started ? '已启动常用组件准备任务；请查看下面的安装任务状态。' : '没有启动，请查看安装日志。';
   $('bundle-status').className = result.started ? 'installation-status success' : 'installation-status error';
   output('bundle-preview', result);
-  $('install-panel').scrollIntoView({ block: 'start' });
   await refreshInstallationStatus();
 });
 
 $('reload-providers').onclick = () => action(loadProviders);
 $('rescan-providers').onclick = () => action(async () => {
-  if (!window.confirm('重扫并应用已选择的 Provider 清单变化？Runtime 主服务保持运行。')) return;
+  if (!window.confirm('应用已编辑的组件配置？可能重新连接受影响的组件，不会关闭本机主服务。')) return;
   output('provider-result', await rpc('provider_action', { action: 'rescan', provider_id: null, confirmed: true }));
   await loadProviders();
 });
 
+// Invalidate approval whenever the draft changes, including during an awaited preview.
+for(const [field,button,outputId,clear] of [
+  ['manifest-content','apply-import','manifest-preview',()=>{importPreview=null;}],
+  ['edit-manifest-content','save-manifest-edit','edit-manifest-preview',()=>{providerEditPreview=null;}]
+]) {
+  $(button).disabled=true;
+  $(field).addEventListener('input',()=>{clear();$(button).disabled=true;$(outputId).textContent='清单已更改，请重新预览。';});
+}
 // Manifest import
 $('preview-import').onclick = () => action(async () => {
-  importPreview = await rpc('provider_import', { content: $('manifest-content').value, confirmed: false, expected_sha256: null });
+  const content=$('manifest-content').value;
+  importPreview=null; $('apply-import').disabled=true;
+  const preview=await rpc('provider_import', { content, confirmed: false, expected_sha256: null });
+  if(content!==$('manifest-content').value)return;
+  importPreview=preview; $('apply-import').disabled=false;
   output('manifest-preview', importPreview);
 });
 
@@ -487,13 +696,17 @@ $('apply-import').onclick = () => action(async () => {
 // Manifest editing
 $('preview-manifest-edit').onclick = () => action(async () => {
   if (!providerEditVersion) throw '请先选择要编辑的组件。';
-  providerEditPreview = await rpc('provider_configuration', {
-    provider_id: providerEditVersion.provider_id,
-    content: $('edit-manifest-content').value,
+  const content=$('edit-manifest-content').value, version=providerEditVersion;
+  providerEditPreview=null; $('save-manifest-edit').disabled=true;
+  const preview = await rpc('provider_configuration', {
+    provider_id: version.provider_id,
+    content,
     confirmed: false,
     expected_sha256: providerEditVersion.sha256,
     expected_content_sha256: null
   });
+  if(content!==$('edit-manifest-content').value || version!==providerEditVersion)return;
+  providerEditPreview=preview; $('save-manifest-edit').disabled=false;
   output('edit-manifest-preview', providerEditPreview);
 });
 
@@ -551,14 +764,12 @@ $('custom-package-save').onclick = () => action(async () => {
 $('preview-install').onclick = () => action(previewInstall);
 
 function installReviewText(plan, needsDisable = false) {
-  const specs = (plan.specs || []).map(item => `${item.name}\n${(item.content || '').trim()}`).join('\n\n');
-  const patchCount = item => (item.patch_hashes || []).length + (item.dependencies || []).reduce((n, dep) => n + patchCount(dep), 0);
-  const patches = patchCount(plan);
-  const disconnect = needsDisable ? '当前组件已启用（包括连接失败的状态）。确认后将先停用该组件，再安装依赖。\n\n' : '';
-  return `确认安装 / 修复 ${plan.provider_id}？\n\n${disconnect}来源：${plan.skill_package_origin === 'bundled' ? '随 Desktop 提供的审核 Skill Library Wheel' : plan.skill_package || plan.source || '经审阅的内置组件'}\n目标：${plan.environment}\n\n审核补丁：${patches} 个（SHA-256 已纳入计划）\n\n固定依赖：\n${specs.slice(0, 2200)}${specs.length > 2200 ? '…（详细清单可在下方查看）' : ''}\n\n计划 SHA-256：${plan.sha256}\n\n可能需要联网和运行第三方程序。安装完成后仍需单独启用 MCP。`;
+  const disconnect = needsDisable ? '将先停用组件，相关工具会暂时不可用。\n' : '';
+  return `确认安装或修复 ${providerTitle(plan.provider_id)}？\n\n来源：${installOriginLabel(plan)}\n${disconnect}可能联网下载依赖；安装后需单独启用。\n完整安装计划和校验信息可在详情查看。`;
 }
 
 async function installSelectedComponent() {
+  let acceptedJob=null;
   try {
     const jobs = await rpc('installation_status');
     if ((jobs.jobs || []).some(job => job.state === 'running')) throw '已有组件正在安装，完成后再重试。';
@@ -575,21 +786,15 @@ async function installSelectedComponent() {
     }
 
     if (needsDisable) {
-      $('install-live').textContent = `正在停用 ${plan.provider_id}，准备修复依赖…`;
+      $('install-live').textContent = `正在停用 ${providerTitle(plan.provider_id)}，准备修复依赖…`;
       $('install-live').className = 'installation-status';
-      await rpc('provider_action', { action: 'disable', provider_id: plan.provider_id, confirmed: true });
     }
-
-    const result = await rpc('provider_install', {
-      provider_id: plan.provider_id,
-      skill_package: plan.skill_package_origin === 'bundled' ? null : plan.skill_package || null,
-      confirmed: true,
-      expected_sha256: plan.sha256
-    });
+    const result = await startReviewedInstall({plan,needsDisable,disabled:false});
 
     output('install-preview', result);
     installPreview = null;
     watchedInstallJob = result.job || null;
+    acceptedJob=result.started || watchedInstallJob;
 
     $('install-live').textContent = result.started
       ? `${result.provider_id} 安装任务已启动；安装成功后可单独启用并检查 MCP 连接。`
@@ -597,7 +802,9 @@ async function installSelectedComponent() {
     $('install-live').className = result.started ? 'installation-status success' : 'installation-status error';
     await refreshInstallationStatus();
   } catch (error) {
-    $('install-live').textContent = '安装未启动：' + friendlyError(error);
+    $('install-live').textContent = acceptedJob
+      ? '已收到安装作业回执，但暂时无法读取进度。请刷新安装状态；不要重复提交。'
+      : '未能确认安装已启动：' + friendlyError(error);
     $('install-live').className = 'installation-status error';
     throw error;
   }
@@ -608,9 +815,8 @@ $('installation-refresh').onclick = () => action(refreshInstallationStatus);
 
 // Auto-refresh installation status
 setInterval(() => {
-  if (!$('component-management').classList.contains('hidden') &&
-      !$('providers').classList.contains('hidden') &&
-      !busy) {
+  if ((activeInlineJob || (!$('component-management').classList.contains('hidden') &&
+      !$('providers').classList.contains('hidden'))) && !busy) {
     action(refreshInstallationStatus);
   }
 }, 2000);

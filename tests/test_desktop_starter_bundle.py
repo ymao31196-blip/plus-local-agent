@@ -96,6 +96,6 @@ def test_installed_tauri_ui_contract_exposes_bundle_and_custom_packages():
     assert "details" in html and "provider-card" in js
     skill_ui = (root / "desktop/ui/skill-library-page.js").read_text(encoding="utf-8")
     assert 'id="skill-list"' in html and 'id="skill-sources-panel"' in html
-    assert "无法读取Skill列表" in skill_ui
-    assert "尚无Skill来源" in skill_ui
+    assert "暂时无法读取技能列表" in skill_ui
+    assert "尚未添加技能来源" in skill_ui
     assert "启停：${status.enableStatus.text}" in js and "连接：${status.connectionStatus.text}" in js

@@ -9,8 +9,8 @@
   --color-bg-sidebar: #1a1f2e;
 
   --color-text-primary: #1f2937;
-  --color-text-secondary: #6b7280;
-  --color-text-tertiary: #9ca3af;
+  --color-text-secondary: #505d70;
+  --color-text-tertiary: #566174;
   --color-text-inverse: #ffffff;
 
   --color-border: #e5e7eb;
@@ -28,7 +28,7 @@
   --color-warning-bg: #fef3c7;
   --color-warning-border: #fde68a;
 
-  --color-error: #ef4444;
+  --color-error: #b91c1c;
   --color-error-bg: #fee2e2;
   --color-error-border: #fecaca;
 
@@ -87,6 +87,21 @@ body {
   min-height: 100vh;
 }
 
+/* The skip link appears on keyboard focus and works in narrow or zoomed windows. */
+.skip-nav { position: fixed; left: 8px; top: 8px; z-index: 100; padding: 8px 12px;
+  background: white; color: #164e63; transform: translateY(-180%); }
+.skip-nav:focus { transform: none; }
+:where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 3px solid #125c99; outline-offset: 2px;
+}
+nav button:focus-visible { outline: 3px solid #facc15; outline-offset: -3px; }
+[aria-busy="true"] { cursor: progress; }
+#logs details + details { margin-top: 16px; }
+#logs summary { font-weight: 600; cursor: pointer; padding: 5px 0; }
+#logs details p { margin: 8px 0 12px; }
+.diag-text { white-space: pre-line; overflow-wrap: anywhere; margin: 12px 0; }
+#diag-folder, #logs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#logs [hidden] { display: none; }
 /* Sidebar */
 aside {
   width: 240px;
@@ -758,6 +773,23 @@ details > *:not(summary) {
   }
 }
 
+/* The native minimum is 760px; high display scaling can yield an even smaller
+   CSS viewport. Keep navigation and long paths usable without a second scrollbar. */
+@media (max-width: 820px) {
+  body { flex-direction: column; }
+  aside { position: relative; inset: auto; width: 100%; padding: 10px 16px; border-right: none; }
+  aside .brand { margin-bottom: 6px; }
+  aside .tagline { display: none; }
+  aside footer { position: absolute; top: 8px; right: 16px; margin: 0; padding: 0; border: 0; text-align: right; color: #d9dfe6; }
+  nav { flex-direction: row; flex-wrap: wrap; }
+  nav button { padding: 6px 10px; }
+  main { width: 100%; margin-left: 0; min-width: 0; padding: 14px; }
+  main > header { flex-wrap: wrap; gap: 8px; }
+  .grid-2, .grid-3, .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .card, .view, .card-body, .form-group, details { min-width: 0; }
+  .card-actions { flex-wrap: wrap; }
+  .view :where(code, pre, label, summary, p) { overflow-wrap: anywhere; }
+}
 /* Skill Library: compact rows and source cards. */
 .skill-library-list { display: flex; flex-direction: column; gap: 8px; }
 .skill-library-row, .skill-source-card {
@@ -776,3 +808,108 @@ details > *:not(summary) {
 .skill-library-row .status-badge { margin-left: auto; }
 #skill-list-content { max-height: 65vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #skill-sources-panel > .card { margin-bottom: 16px; }
+
+/* Desktop Settings / Workspace scanability. Scope to these existing views. */
+#about .settings-nav, #about .settings-subnav,
+#about .settings-actions, #workspaces .settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    align-items: center;
+}
+#about .settings-nav { margin-bottom: var(--space-md); }
+#about .settings-subnav button { font-size: .86rem; }
+#about .settings-section-title {
+    margin: var(--space-lg) 0 var(--space-md);
+    font-size: 1.27rem;
+    scroll-margin-top: var(--space-md);
+}
+#about .settings-attention {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    border: 1px solid var(--border-color, #d7dee7);
+    border-left: 4px solid #9a5b11;
+    border-radius: 8px;
+    margin-bottom: var(--space-md);
+    padding: 10px 14px;
+    color: inherit;
+    font-weight: 600;
+}
+#about .settings-attention[hidden] { display: none !important; }
+#about .card-header,
+#workspaces .card-header {
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+}
+#about > .card > .card-body, #workspaces > .card > .card-body {
+    padding-block: 16px;
+}
+#about .card-header h3 { font-size: 1.02rem; }
+#about h4 { margin-block: var(--space-md) var(--space-sm); }
+#about .settings-disclosure, #workspaces .workspace-options {
+    border: 1px solid var(--border-color, #d7dee7);
+    border-radius: 8px;
+    padding: var(--space-sm) var(--space-md);
+    margin-block: var(--space-md);
+    min-inline-size: 0;
+}
+#about .settings-disclosure summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+#about .settings-disclosure[open] summary { margin-bottom: var(--space-md); }
+#about .settings-inline-state, #workspaces .settings-inline-state {
+    margin-block: var(--space-sm);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.settings-inline-state:empty { display: none; }
+#about .settings-mode-state {
+    border-inline-start: 3px solid var(--border-color, #d7dee7);
+    padding-inline-start: var(--space-sm);
+    font-weight: 600;
+}
+#about .settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-block: var(--space-sm);
+}
+#about .settings-command, #about .permission-entry code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+}
+#about .permission-entry, #workspaces .workspace-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-md);
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-color, #d7dee7);
+}
+#about .permission-entry:last-child, #workspaces .workspace-row:last-child { border-bottom: 0; }
+#about .permission-path, #workspaces .workspace-path { overflow-wrap: anywhere; }
+#workspaces .workspace-row h3 { margin: 0 0 4px; font-size: 1rem; }
+#workspaces .workspace-options .checkbox-group { align-items: flex-start; }
+#workspaces .workspace-options legend { padding-inline: var(--space-xs); font-weight: 600; }
+#workspaces .workspace-permissions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    margin-block-start: var(--space-sm);
+}
+#workspaces .workspace-scope-warning { color: #87470a; font-weight: 600; }
+#about :is(summary, a, input, select, [tabindex="-1"]):focus-visible,
+#workspaces :is(input, [tabindex="-1"]):focus-visible {
+    outline: 2px solid var(--primary, #087f62);
+    outline-offset: 3px;
+}
+@media (max-width: 1020px) {
+    #about .permission-entry, #workspaces .workspace-row { grid-template-columns: minmax(0, 1fr); }
+}

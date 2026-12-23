@@ -4,3 +4,5 @@ desktop/packaging/license-assets/*.txt text eol=lf
 
 # This legacy source file is tracked with CRLF: ignore the CR in diff whitespace checks.
 src/desktop_runtime/installer.py whitespace=cr-at-eol
+desktop/ui/index.html whitespace=cr-at-eol
+tests/test_release_freeze.py whitespace=cr-at-eol

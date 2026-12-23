@@ -2,7 +2,7 @@
 //! No private signing material or arbitrary endpoint is accepted from the UI.
 use serde_json::{json, Value};
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::Backend;
@@ -75,24 +75,44 @@ impl Drop for InstallReservation {
 
 #[tauri::command]
 pub async fn signed_update_install(
+    app: AppHandle,
     pending: State<'_, PendingUpdate>,
     backend: State<'_, Backend>,
+    lifecycle: State<'_, crate::launch::Lifecycle>,
 ) -> Result<(), String> {
     if !signed_updates_enabled() {
         return Err("Signed updates are unavailable in this build".into());
     }
-    let _reservation = InstallReservation::reserve()?;
-    // Guard both before the download and again immediately before installation:
-    // caller must stop Runtime, Tunnel, agent pet, component installers and
-    // background workers through the ordinary Desktop UI first.
-    let ready = backend.0.lock().map_err(|_| "Manager lock unavailable")?
-        .call("update_preflight", json!({}))?;
+    let _interruption = lifecycle.interrupt();
+    // Serialize the start of update protection with management writes. Calls
+    // that won the lock first have finished before preflight; queued calls must
+    // check the reservation again when they get the lock. Do not hold the lock
+    // across the download.
+    let (_reservation, ready) = {
+        let mut bridge = backend.0.lock().map_err(|_| "Manager lock unavailable")?;
+        let reservation = InstallReservation::reserve()?;
+        let ready = bridge.call("update_preflight", json!({}))?;
+        (reservation, ready)
+    };
     if ready["ready"] != true {
         return Err("请先停止 PLA Runtime、Tunnel 和正在执行的任务，再安装更新".into());
     }
     let update = pending.0.lock().map_err(|_| "Update lock unavailable")?
         .take().ok_or("No verified update metadata is available; check again")?;
-    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    let mut received = 0_u64;
+    let mut last_report = None::<std::time::Instant>;
+    let bytes = update.download(
+        |chunk, total| {
+            received = received.saturating_add(chunk as u64);
+            if last_report.is_none_or(|last| last.elapsed() >= std::time::Duration::from_millis(200)) {
+                last_report = Some(std::time::Instant::now());
+                let _ = app.emit("desktop-update-progress", json!({
+                    "phase":"downloading", "received":received, "total":total
+                }));
+            }
+        },
+        || { let _ = app.emit("desktop-update-progress", json!({"phase":"validating"})); },
+    ).await.map_err(|e| e.to_string())?;
     // Tauri checks the downloaded bytes against its embedded public key during
     // install; reject if any service was restarted while downloading.
     let ready = backend.0.lock().map_err(|_| "Manager lock unavailable")?
@@ -101,6 +121,7 @@ pub async fn signed_update_install(
         return Err("下载已完成，但发现服务重新启动；已取消安装，请重新检查更新".into());
     }
     // Windows exits the app automatically after launching the installer.
+    let _ = app.emit("desktop-update-progress", json!({"phase":"installing"}));
     update.install(bytes).map_err(|e| e.to_string())?;
     Ok(())
 }

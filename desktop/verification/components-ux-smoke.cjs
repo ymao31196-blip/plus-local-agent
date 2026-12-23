@@ -12,15 +12,19 @@ const source = fs.readFileSync(path.join(__dirname, '../ui/components.js'), 'utf
 
 function setup(rpc, localStorage) {
   const els = new Map();
+  let scrolls=0, focused=null;
   function create(tag = 'div', id) {
     let ownText = '';
     const listeners = new Map();
     const element = {
-      tagName: tag.toUpperCase(), id, value: '', children: [],
+      tagName: tag.toUpperCase(), id, value: '', children: [], dataset: {},
       classList: {contains: () => false, add() {}, remove() {}},
       append(...children) { this.children.push(...children); },
       replaceChildren(...children) { this.children = [...children]; ownText=''; },
-      scrollIntoView() {},
+      scrollIntoView() { scrolls++; },
+      focus(options) { focused = [this,options]; },
+      get firstElementChild() {return this.children[0];},
+      setAttribute() {},
       addEventListener(event, listener) {listeners.set(event, [...(listeners.get(event)||[]), listener]);},
       fire(event) {for(const listener of listeners.get(event)||[]) listener();},
       querySelectorAll: () => [],
@@ -45,7 +49,7 @@ function setup(rpc, localStorage) {
     friendlyError: e => String(e), notice: () => {}, setInterval: () => 0,
   };
   vm.runInNewContext(source, scope, {filename: 'components.js', timeout: 4000});
-  return {els, $, scope};
+  return {els, $, scope, scrolls:()=>scrolls, focused:()=>focused};
 }
 
 (async () => {
@@ -162,7 +166,7 @@ function setup(rpc, localStorage) {
   assert.match(statusText(stoppedCard), /连接：未连接/);
   assert.doesNotMatch(statusText(stoppedCard), /MCP 已连接/);
   const stoppedQuick=stoppedCard.children.find(x=>x.className==='provider-quick-actions');
-  assert.ok(stoppedQuick.children.some(x=>x.textContent==='启用并连接'));
+  assert.ok(stoppedQuick.children.some(x=>x.textContent==='启用技能库'));
   // Individual Skill Library UI belongs to skill-quick-source-smoke.cjs.
 
   // Every installed Provider shows BOTH enablement and real connection
@@ -250,7 +254,60 @@ function setup(rpc, localStorage) {
 
   // Skill-specific GUI coverage moved to skill-quick-source-smoke.cjs.
 
-  // RC.7 reviewed 7-component bundle: one digest-bound confirmation
+  // Inline card review is read-only until explicit confirmation, with no scroll.
+  const inlineCalls=[];let failLaunch=false, enabled=true, inlineJob=null;
+  const inline = setup(async (command,args={})=>{
+    inlineCalls.push({command,args});
+    if(command==='provider_catalog')return {runtime_observed:true,providers:[
+      {provider_id:'manual',directory_exists:false,execution_files_present:false,install_supported:false},
+      {provider_id:'pdf',execution_files_present:true,install_supported:true,
+        installation_version:{update_required:true,installed_version:'1'},
+        lifecycle:{state:'ready',enabled}},
+      {provider_id:'skill-library',execution_files_present:false,install_supported:true}
+    ]};
+    if(command==='installation_status')return {jobs:inlineJob?[{job:'installer:pdf',state:inlineJob,logs:['sample diagnostic']}]:[]};
+    if(command==='provider_action'){enabled=false;return {status:'completed'};}
+    if(command==='provider_install'){
+      if(!args.confirmed)return {provider_id:args.provider_id,version:'2',sha256:'inline-review',
+        skill_package_origin:args.provider_id==='skill-library'?'bundled':null};
+      if(failLaunch)throw new Error('launch error');
+      inlineJob='running';return {started:true,job:'installer:pdf'};
+    }
+    throw Error('Unexpected '+command);
+  });
+  const getCard=id=>inline.$('provider-list').children.find(el=>el.dataset.providerId===id);
+  const getButton=(holder,label)=>holder.children.find(el=>el.textContent===label);
+  const actions=card=>card.children.find(el=>el.className==='provider-quick-actions');
+  const status=card=>card.children.find(el=>el.className==='component-inline-feedback');
+  await inline.$('reload-providers').onclick();
+  assert.equal(inline.$('provider-list').children[0].dataset.providerId,'pdf');
+  assert.ok(!getButton(actions(getCard('manual')),'安装组件'));
+  const baseCalls=inlineCalls.length;
+  const updateBtn=getButton(actions(getCard('pdf')),'更新组件');
+  const feedback=status(getCard('pdf'));
+  await updateBtn.onclick();
+  assert.match(feedback.textContent,/1 → 2/);
+  assert.equal(inlineCalls.slice(baseCalls).filter(c=>c.args.confirmed).length,0);
+  getButton(feedback,'取消').onclick();
+  assert.equal(inline.focused()[0],updateBtn);
+  assert.equal(inline.scrolls(),0);
+  assert.match(feedback.textContent,/已取消/);
+  await updateBtn.onclick();
+  failLaunch=true;
+  await getButton(feedback,'确认更新或修复').onclick();
+  assert.match(feedback.textContent,/组件已停用.*未确认/);
+  assert.equal(enabled,false);
+  failLaunch=false;
+  await updateBtn.onclick();
+  await getButton(feedback,'确认更新或修复').onclick();
+  assert.match(feedback.textContent,/正在安装/);
+  assert.equal(status(getCard('skill-library')).textContent,'');
+  inlineJob='installed';
+  await inline.$('installation-refresh').onclick();
+  assert.match(status(getCard('pdf')).textContent,/已安装.*单独启用/);
+  assert.equal(inline.scrolls(),0);
+
+  // Reviewed starter bundle: one digest-bound confirmation
   // starts one real-install job, without silently enabling providers.
   const bundleCalls = [];
   const b = setup(async (command, args = {}) => {
@@ -261,8 +318,13 @@ function setup(rpc, localStorage) {
     if (command === 'installation_status') return {jobs: [], installed_receipts: []};
     throw Error('Unexpected bundle RPC: ' + command);
   });
+  let bundleConfirm='';
+  b.scope.window.confirm=message=>{bundleConfirm=message;return true;};
+  await b.$('preview-bundle').onclick();
+  assert.match(b.$('bundle-status').textContent,/1 个组件/);
   await b.$('start-bundle').onclick();
-  assert.deepEqual(bundleCalls.filter(c => c.command === 'provider_bundle').map(c => c.args.confirmed), [false, true]);
+  assert.match(bundleConfirm,/准备 1 个常用组件/);
+  assert.deepEqual(bundleCalls.filter(c => c.command === 'provider_bundle').map(c => c.args.confirmed), [false, false, true]);
   assert.equal(bundleCalls.find(c => c.command === 'provider_bundle' && c.args.confirmed).args.expected_sha256, 'starter-hash');
 
   // RC.7 custom MCP requirements: exact pins and explicit reviewed digest.

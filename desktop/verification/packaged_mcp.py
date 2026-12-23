@@ -655,6 +655,43 @@ async def exercise_host_shell_session(port, rpc, authorized):
             assert observed and observed['status'] == 'running' and observed.get('session_id'), observed
             return proposal, observed
 
+        async def confirm_child_session_closed(proposal, observed):
+            session_id = observed['session_id']
+            closed = await invoke('runtime.process_session', {
+                'action': 'close', 'session_id': session_id,
+            })
+            assert (closed['status'] == 'closed'
+                    and closed.get('cleanup_verified') is True
+                    and closed.get('audit_complete') is True), closed
+            # Session close and the admission receipt are separate state domains.
+            # The next request may be accepted only once the Runtime has verified
+            # and durably committed the preceding terminal receipt. Poll the
+            # original request; never retry a new launch or bypass the gate.
+            deadline = time.monotonic() + 10
+            final = None
+            while time.monotonic() < deadline:
+                final = await invoke('runtime.host_shell_session_status', {
+                    'request_id': proposal['request_id'],
+                })
+                assert final['status'] not in {'uncertain', 'failed'}, final
+                if final['status'] in {'closed', 'exited'}:
+                    break
+                await asyncio.sleep(.1)
+            assert (final and final['status'] in {'closed', 'exited'}
+                    and final.get('session_id') == session_id
+                    and (final.get('result') or {}).get('cleanup_verified') is True
+                    and final.get('audit_complete') is True), final
+            listing = rpc('host_shell_session', {'operation': 'list'})
+            assert not any(item['request_id'] == proposal['request_id']
+                           for item in listing['active']), listing
+            receipt = next((item for item in listing['recent']
+                            if item['request_id'] == proposal['request_id']), None)
+            assert (receipt and receipt.get('session_id') == session_id
+                    and receipt.get('cleanup_verified') is True
+                    and receipt.get('audit_events_truncated') is not True
+                    and any(event.get('event') == 'runtime_terminal'
+                            for event in receipt.get('audit_events', []))), receipt
+
         for shell in ('powershell', 'pwsh', 'cmd', 'git-bash', 'wsl'):
             if shell not in available:
                 continue
@@ -806,7 +843,7 @@ async def exercise_host_shell_session(port, rpc, authorized):
             before = _windows_process_ids(image_name)
             cwd_dir = authorized / ('host-shell-child-' + shell)
             cwd_dir.mkdir(parents=True, exist_ok=True)
-            _, observed = await approve_request(shell, None, cwd_dir.name)
+            proposal, observed = await approve_request(shell, None, cwd_dir.name)
             await invoke('runtime.process_session', {
                 'action': 'write', 'session_id': observed['session_id'], 'input': child_command + '\r',
             })
@@ -817,14 +854,14 @@ async def exercise_host_shell_session(port, rpc, authorized):
             assert terminated.get('cleanup_verified') is True, {'shell': shell, 'result': terminated}
             assert _wait_for_processes_gone(image_name, child_pids), {
                 'shell': shell, 'image': image_name, 'pids': sorted(child_pids)}
-            await invoke('runtime.process_session', {'action': 'close', 'session_id': observed['session_id']})
+            await confirm_child_session_closed(proposal, observed)
             child_processes_checked.append(shell)
 
         if 'wsl' in available:
             distribution = (available['wsl'].get('distributions') or [None])[0]
             cwd_dir = authorized / 'host-shell-child-wsl'
             cwd_dir.mkdir(parents=True, exist_ok=True)
-            _, observed = await approve_request('wsl', distribution, cwd_dir.name)
+            proposal, observed = await approve_request('wsl', distribution, cwd_dir.name)
             await invoke('runtime.process_session', {
                 'action': 'write', 'session_id': observed['session_id'],
                 'input': 'sleep 120 & echo PLA_WSL_CHILD_STARTED=$!\r',
@@ -844,7 +881,7 @@ async def exercise_host_shell_session(port, rpc, authorized):
                 'action': 'terminate', 'session_id': observed['session_id'],
             })
             assert terminated.get('cleanup_verified') is True, terminated
-            await invoke('runtime.process_session', {'action': 'close', 'session_id': observed['session_id']})
+            await confirm_child_session_closed(proposal, observed)
             child_processes_checked.append('wsl-linux-process-group')
 
         # Verify the private Desktop force-termination path independently of MCP close.
@@ -1141,11 +1178,21 @@ async def exercise_project_sandbox(port, rpc, authorized):
                 'cmd':"git init --quiet; if ($LASTEXITCODE) {exit $LASTEXITCODE}; "
                       "git add source.txt; if ($LASTEXITCODE) {exit $LASTEXITCODE}; "
                       "git -c user.name=PLA -c user.email=pla@example.invalid commit -qm fixture; if ($LASTEXITCODE) {exit $LASTEXITCODE}; "
-                      "Set-Content -Encoding UTF8 source.txt 'changed'; git diff -- source.txt; if ($LASTEXITCODE) {exit $LASTEXITCODE}; "
+                      "Set-Content -Encoding UTF8 source.txt 'changed'; git diff -- source.txt; if ($LASTEXITCODE) {exit $LASTEXITCODE}; Write-Output 'GIT_DONE'; "
                       "python -c \"from pathlib import Path; Path('artifact.bin').write_bytes(bytes([0,255,17]))\"; "
-        "if ($LASTEXITCODE) {exit $LASTEXITCODE}; npm run build --offline; if ($LASTEXITCODE) {exit $LASTEXITCODE}; npx --version; exit $LASTEXITCODE"})
+                      "if ($LASTEXITCODE) {exit $LASTEXITCODE}; Write-Output 'PYTHON_DONE'; "
+                      "Write-Output ('NODE_PATH_LENGTHS:' + $env:PLA_SANDBOX_NODE_EXE.Length + ',' + $env:PLA_SANDBOX_NPM_CLI.Length + ',' + (Get-Location).ProviderPath.Length); "
+                      "if ($env:NODE_DISABLE_COMPILE_CACHE -ne '1') {throw 'Sandbox Node compile cache was not disabled'}; "
+                      "Write-Output 'NPM_START'; npm run build --offline; if ($LASTEXITCODE) {exit $LASTEXITCODE}; Write-Output 'NPM_DONE'; "
+                      "npx --version; $code=$LASTEXITCODE; if ($code -eq 0) {Write-Output 'NPX_DONE'}; exit $code"})
             assert run['token_verified'] and run['snapshot_promoted'] and run['process_tree'] == 'job_confirmed_empty', run
             assert run['generation'] != opened['generation'], run
+            output = run['stdout']['content'].splitlines()
+            assert all(marker in output for marker in ('GIT_DONE', 'PYTHON_DONE', 'NPM_START', 'NPM_DONE', 'NPX_DONE')), run
+            path_lengths = [line.partition(':')[2] for line in output if line.startswith('NODE_PATH_LENGTHS:')]
+            assert len(path_lengths) == 1, run
+            node_exe_chars, npm_cli_chars, cwd_chars = map(int, path_lengths[0].split(','))
+            assert min(node_exe_chars, npm_cli_chars, cwd_chars) > 0, run
             # A separate observation call resumes polling the same live job.
             live = await invoke('run', {'project_id':project_id, 'interactive':True, 'timeout':45,
                 'cmd':"python -u -c \"print('READY', flush=True); print('INPUT:'+input(), flush=True)\"; exit $LASTEXITCODE"})
@@ -1239,7 +1286,10 @@ async def exercise_project_sandbox(port, rpc, authorized):
             rpc('reviewed_shell', {'operation': 'sandbox_set_enabled', 'enabled': False,
                                     'expected_sha256': policy['config_sha256']})
     return {'test': 'frozen project snapshot, PowerShell/CMD/Python/Git/npm, interactive polling and verified binary publication', 'status': 'PASS',
-            'explicitly_provisioned_sdk_results': sdk_results}
+            'explicitly_provisioned_sdk_results': sdk_results,
+            'node_project_diagnostics': {'node_exe_path_chars': node_exe_chars,
+                                         'npm_cli_path_chars': npm_cli_chars, 'cwd_path_chars': cwd_chars,
+                                         'compile_cache_disabled': True, 'command_timeout_seconds': 75}}
 
 
 def main():
@@ -1273,7 +1323,8 @@ def main():
         result = json.loads(raw)
         assert result['ok'], result
         return result['result']
-    report = {'payload': str(resources), 'isolated_data': str(data), 'authorized_workspace': str(authorized), 'tests': [],
+    report = {'payload': str(resources), 'isolated_data': str(data), 'authorized_workspace': str(authorized),
+              'isolated_data_path_chars': len(str(data)), 'authorized_workspace_path_chars': len(str(authorized)), 'tests': [],
               'desktop_human_approval_ui': 'NOT TESTED; packaged fixture calls the private Desktop Manager decision entrypoint',
               'tunnel_e2e': 'NOT TESTED', 'chatgpt_e2e': 'NOT TESTED', 'clean_windows': 'NOT TESTED'}
     try:

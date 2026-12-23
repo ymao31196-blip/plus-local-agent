@@ -5,23 +5,39 @@ const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
 
 let snapshot, busy = false, connectionEdited = false, workspaceEditName = null;
 let webApiEdited = false, webApiRuntimePid = null, webApiProbe = null;
+let launchPending = false, stopPending = false, launchSequence = 0, launchMessage = '';
+let updateInstalling = false, paintedLaunchState = '';
+let browserPreferenceEdited = false;
+let statusReadFailed = false, statusConfirmedAt = null;
+let connectionRevision = 0, connectionIncomplete = false, pendingConnectionReadback = null;
 
 // Track connection form changes
 for (const id of ['runtime-port', 'health-port', 'tunnel-id', 'secret']) {
-  $(id).addEventListener('input', () => { connectionEdited = true; });
+  $(id).addEventListener('input', () => {
+    connectionEdited = true;
+    connectionRevision += 1;
+    $(id).removeAttribute('aria-invalid');
+    if (!busy) settingsRowFeedback('connection-feedback', '有未保存的连接配置。');
+  });
 }
 for (const id of ['web-api-enabled', 'web-api-origins', 'web-api-roots',
   'web-api-tool-list-directory', 'web-api-tool-read-text',
   'web-api-tool-search-text', 'web-api-tool-run-process']) {
-  $(id).addEventListener('input', () => { webApiEdited = true; });
-  $(id).addEventListener('change', () => { webApiEdited = true; });
+  $(id).addEventListener('input', () => {
+    webApiEdited = true;
+    settingsRowFeedback('web-api-save-state', '有未保存的接口设置。');
+  });
+  $(id).addEventListener('change', () => {
+    webApiEdited = true;
+    settingsRowFeedback('web-api-save-state', '有未保存的接口设置。');
+  });
 }
 
 // Legacy detection (optional feature)
-const legacy = document.createElement('div');
-legacy.className = 'card mb-lg';
-legacy.innerHTML = '<div class="card-header"><h2 class="card-title">检测已有源码安装（可选）</h2></div><div class="card-body"><p class="mb-md">填写已有 PLA 源码目录，仅检查安装布局与配置文件是否存在，不读取或导入密钥，不接管已有服务。</p><div class="form-group"><label class="form-label">现有 PLA 目录</label><input id="legacy-root" placeholder="D:\\AI_Tools\\plus-local-agent" class="form-input"></div></div><div class="card-actions"><button id="detect-legacy">检查已有安装</button></div>';
-$('setup').prepend(legacy);
+const legacy = document.createElement('details');
+legacy.className = 'card mt-lg';
+legacy.innerHTML = '<summary class="skill-source-summary">已有源码安装？（可选检查）</summary><div class="card-body"><p class="mb-md">仅判断这个目录是不是旧版源码安装。不会导入配置、读取密钥或接管旧服务。</p><div class="form-group"><label class="form-label" for="legacy-root">现有 PLA 源码目录</label><input id="legacy-root" placeholder="D:\\AI_Tools\\plus-local-agent" class="form-input"></div></div><div class="card-actions"><button id="detect-legacy">检查已有安装</button></div>';
+$('setup').append(legacy);
 
 $('detect-legacy').onclick = () => action(async () => {
   const result = await rpc('detect_legacy', { path: $('legacy-root').value.trim() });
@@ -70,20 +86,37 @@ function friendlyError(error) {
   return friendlyMessages[text] || text;
 }
 
-// Action wrapper with loading state
+// Mutations stay single-flight; disabled is owned by each feature's policy/state checks.
+// A background refresh must never enable an unavailable action or move keyboard focus.
+let pendingStatusRead = null;
 async function action(fn) {
-  if (busy) return;
+  if (busy) { notice('上一项操作还在进行，请稍后再试。'); return; }
   busy = true;
-  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  const button = document.activeElement?.closest('button');
+  const previousBusy = button?.getAttribute('aria-busy');
+  button?.setAttribute('aria-busy', 'true');
   try {
+    if (pendingStatusRead) await pendingStatusRead;
     await fn();
   } catch (e) {
     notice(friendlyError(e), true);
   } finally {
     busy = false;
-    document.querySelectorAll('button').forEach(b => b.disabled = false);
-    if (snapshot) $('show-web-api-token').disabled = !snapshot.web_api?.active;
+    if (button && button.isConnected) {
+      if (previousBusy == null) button.removeAttribute('aria-busy');
+      else button.setAttribute('aria-busy', previousBusy);
+    }
+    renderLaunchControls();
   }
+}
+function refreshReadOnly() {
+  if (busy || pendingStatusRead) return pendingStatusRead;
+  const button = $('refresh');
+  button.setAttribute('aria-busy', 'true');
+  pendingStatusRead = Promise.resolve().then(refresh)
+    .catch(() => { /* refresh paints an explicit, non-green readback failure. */ })
+    .finally(() => { button.removeAttribute('aria-busy'); pendingStatusRead = null; });
+  return pendingStatusRead;
 }
 
 // RPC wrapper
@@ -145,7 +178,11 @@ function view(name) {
   }
 
   document.querySelectorAll('.view').forEach(el => el.classList.toggle('hidden', el.id !== name));
-  document.querySelectorAll('nav button').forEach(el => el.classList.toggle('selected', el.dataset.view === name));
+  document.querySelectorAll('nav button').forEach(el => {
+    const selected = el.dataset.view === name;
+    el.classList.toggle('selected', selected);
+    if (selected) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
+  });
 
   const titles = {
     overview: '运行概览',
@@ -153,7 +190,7 @@ function view(name) {
     workspaces: '工作区',
     providers: 'MCP 插件',
     'component-management': '组件与 MCP 插件',
-    'skill-list': 'Skill Library',
+    'skill-list': '技能库',
     logs: '日志诊断',
     about: '设置'
   };
@@ -168,7 +205,7 @@ function view(name) {
 }
 
 // Navigation setup
-document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => view(b.dataset.view)));
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { view(b.dataset.view); $('heading').focus({preventScroll:true}); }));
 document.querySelectorAll('[data-link]').forEach(b => b.addEventListener('click', () => action(() => invoke('official_link', { topic: b.dataset.link }))));
 
 // Update status display with modern badges
@@ -190,7 +227,8 @@ function updateStatusDisplay() {
   };
 
   // Update Runtime status
-  const runtimeState = runtimeStates[snapshot.runtime] || { text: '未知状态', type: 'neutral' };
+  const runtimeState = statusReadFailed ? {text:'当前未确认', type:'warning'}
+    : runtimeStates[snapshot?.runtime] || {text:'检测中', type:'neutral'};
   const runtimeBadge = $('runtime-status');
   runtimeBadge.textContent = runtimeState.text;
   runtimeBadge.className = `status-badge ${runtimeState.type}`;
@@ -199,7 +237,8 @@ function updateStatusDisplay() {
   runtimeCard.className = `status-card ${runtimeState.type === 'success' ? 'ready' : runtimeState.type === 'error' ? 'error' : ''}`;
 
   // Update Tunnel status
-  const tunnelState = tunnelStates[snapshot.tunnel] || { text: '连接待确认', type: 'neutral' };
+  const tunnelState = statusReadFailed ? {text:'当前未确认', type:'warning'}
+    : tunnelStates[snapshot?.tunnel] || {text:'连接待确认', type:'neutral'};
   const tunnelBadge = $('tunnel-status');
   tunnelBadge.textContent = tunnelState.text;
   tunnelBadge.className = `status-badge ${tunnelState.type}`;
@@ -219,9 +258,17 @@ function updateStatusDisplay() {
     edge_missing: '未检测到 Microsoft Edge',
     provider_ready: '组件已连接'
   };
-  $('browser-status-display').textContent = browserStates[snapshot.browser] || '检测中';
+  $('browser-status-display').textContent = statusReadFailed ? '当前未确认'
+    : ['timed_out','failed'].includes(snapshot?.component_observations?.browser)
+      ? '暂未确认，可刷新状态' : browserStates[snapshot?.browser] || '检测中';
+  const readback = $('status-readback');
+  const last = statusConfirmedAt ? '上次确认：' + activityClock(statusConfirmedAt)
+    : '尚无成功的状态读取';
+  const detail = statusReadFailed ? '未能读取当前状态。' + last + '。点击「刷新状态」重查。' : last;
+  if (readback.textContent !== detail) readback.textContent = detail;
 
   $('optional-status-display').textContent = '请在组件管理页面查看组件的真实状态';
+  renderLaunchControls();
 }
 
 function hideWebApiToken() {
@@ -230,9 +277,31 @@ function hideWebApiToken() {
   $('web-api-token').value = '';
 }
 
+function settingsRowFeedback(id, message, isError = false) {
+  const row = $(id);
+  if (!row) return;
+  row.textContent = message;
+  row.classList.toggle('text-danger', isError);
+}
+
+function setSettingsControlDisabled(control, disabled) {
+  control.dataset.domainDisabled = String(Boolean(disabled));
+  control.disabled = Boolean(disabled);
+}
+
+function webApiProbeSummary(probe) {
+  if (probe?.ok) return '本地连接检测通过，实际允许的工具和文件夹与设置一致。';
+  return ({
+    configuration_mismatch: '本地接口在运行，但实际权限与设置不同。请核对已保存的设置并重新启动后检测。',
+    http_error: '本地接口没有接受检测请求。请核对允许的网站与工具设置，再检测一次。',
+    unreachable: '暂时连不上本地接口。请确认 PLA 服务仍在运行，再检测一次。',
+    request_failed: '暂时无法完成检测。请刷新状态后重试。'
+  })[probe?.status] || '尚未验证本地网页能否调用工具。';
+}
+
 function renderWebApi(snapshot) {
   const config = snapshot.config;
-  const api = snapshot.web_api || {enabled: false, active: false};
+  const api = snapshot.web_api || { enabled: false, active: false };
   const pid = snapshot.owned_processes?.runtime?.pid ?? null;
   if (pid !== webApiRuntimePid || !api.active) {
     hideWebApiToken();
@@ -250,31 +319,102 @@ function renderWebApi(snapshot) {
   }
   const badge = $('web-api-state');
   badge.textContent = api.active
-    ? webApiProbe?.ok ? '接口检测通过' : webApiProbe ? '接口异常' : 'Runtime已就绪'
-    : api.enabled ? '已启用 · 等待Runtime启动' : '默认关闭';
+    ? webApiProbe?.ok ? '已验证' : webApiProbe ? '检测未通过' : '已开启 · 待检测'
+    : api.enabled ? '已保存 · 未运行' : '已关闭';
   badge.className = 'status-badge ' + (api.active
     ? webApiProbe && !webApiProbe.ok ? 'error' : webApiProbe?.ok ? 'success' : 'warning'
     : api.enabled ? 'warning' : 'neutral');
   $('web-api-endpoint-state').textContent = api.active
     ? '本地接口已监听：' + api.endpoint
-    : api.enabled ? '配置已启用；启动Runtime后接口才会监听。' : '接口未启动，不接受网页请求。';
-  $('show-web-api-token').disabled = !api.active;
-  $('test-web-api').disabled = !api.active;
-  $('web-api-test-state').textContent = webApiProbe
-    ? webApiProbe.ok
-      ? '连接检测通过：' + webApiProbe.tool_count + '个工具、' + webApiProbe.root_count + '个工作区Root。'
-      : '连接检测失败：' + webApiProbe.status + (webApiProbe.http_status ? ' (HTTP ' + webApiProbe.http_status + ')' : '')
-    : api.active ? 'Runtime已就绪；点击检测确认Web API接口及授权。' : '接口尚未运行。';
+    : api.enabled ? '启动 PLA 本机服务后接口才会运行。' : '接口不接受网页请求。';
+  setSettingsControlDisabled($('show-web-api-token'), !api.active);
+  setSettingsControlDisabled($('test-web-api'), !api.active);
+  const tested = webApiProbe
+    ? webApiProbeSummary(webApiProbe)
+    : api.active ? '接口正在运行，尚未验证实际调用。' : api.enabled ? '启动 PLA 后可检测本地连接。' : '';
+  settingsRowFeedback('web-api-public-test', tested, Boolean(webApiProbe && !webApiProbe.ok));
+  $('web-api-test-state').textContent = webApiProbe && !webApiProbe.ok
+    ? '排查信息：' + webApiProbe.status + (webApiProbe.http_status ? '（HTTP ' + webApiProbe.http_status + '）' : '')
+    : '';
   const knownRoots = ['workspace', ...Object.keys(snapshot.workspaces?.roots || {})];
-  $('web-api-roots-hint').textContent = '可用Root：' + knownRoots.join('、') + '。只会授予你明确填写的Root。';
+  $('web-api-roots-hint').textContent = '已配置的文件夹简称：' + knownRoots.join('、') + '。这里只授予明确填写的文件夹。';
+}
+
+function renderBrowserSettings(config) {
+  if (config && !statusReadFailed && !browserPreferenceEdited) {
+    $('browser-enabled').checked = Boolean(config.browser_enabled);
+    $('browser-port').value = config.browser_port;
+  }
+  const state = statusReadFailed ? ['当前未确认','warning'] : ({
+    provider_ready: ['工具已连接', 'success'],
+    disabled: [config?.browser_enabled ? '已保存 · 待启动' : '已关闭', 'neutral'],
+    component_missing: ['组件缺失', 'warning'],
+    edge_missing: ['未找到 Microsoft Edge', 'warning'],
+    starting_or_unavailable: ['启动中或暂不可用', 'warning'],
+    unavailable: ['暂不可用', 'warning']
+  })[snapshot?.browser] || ['暂未确认', 'neutral'];
+  $('browser-preference-state').textContent = state[0];
+  $('browser-preference-state').className = 'status-badge ' + state[1];
+}
+
+for (const id of ['browser-enabled', 'browser-port']) {
+  $(id).addEventListener('input', () => {
+    browserPreferenceEdited = true;
+    settingsRowFeedback('browser-preference-feedback', '有未保存的浏览器设置。');
+  });
+}
+
+let autostartReadSequence = 0, autostartChangePending = false;
+async function readAutostartStatus(config) {
+  const seq = ++autostartReadSequence;
+  const box = $('autostart'), label = $('autostart-state');
+  try {
+    const loginRegistered = await invoke('autostart_status');
+    if (seq !== autostartReadSequence || typeof loginRegistered !== 'boolean') {
+      if (seq === autostartReadSequence) throw Error('Unknown login registration');
+      return null;
+    }
+    box.indeterminate = false;
+    box.checked = Boolean(config.autostart && loginRegistered);
+    box.disabled = autostartChangePending;
+    label.textContent = Boolean(config.autostart) !== loginRegistered
+      ? '保存的偏好与 Windows 登录项不一致。请重新设置，再检查实际状态。'
+      : loginRegistered ? '已启用。下次登录 Windows 时将在后台启动 PLA。' : '未启用登录自启动。';
+    return Boolean(config.autostart) === loginRegistered ? box.checked : null;
+  } catch (_) {
+    if (seq !== autostartReadSequence) return null;
+    box.indeterminate = true;
+    box.disabled = true;
+    label.textContent = '暂时无法读取 Windows 登录项；状态未知。点击「刷新状态」重新检查。';
+    return null;
+  }
 }
 
 // Main refresh function
-async function refresh() {
-  snapshot = await rpc('status');
+async function refresh(expectedLaunchSequence = launchSequence) {
+  let checked;
+  try {
+    checked = await rpc('status');
+    if (!checked?.config || !checked?.workspaces?.roots
+        || !['ready','stopped','starting','exited'].includes(checked.runtime)
+        || typeof checked.tunnel !== 'string') throw new Error('Desktop status unavailable');
+  } catch (error) {
+    if (expectedLaunchSequence !== null && expectedLaunchSequence !== launchSequence) return;
+    statusReadFailed = true;
+    updateStatusDisplay();
+    renderBrowserSettings(snapshot?.config);
+    renderWorkspaces();
+    throw error;
+  }
+  if (expectedLaunchSequence !== null && expectedLaunchSequence !== launchSequence) return;
+  statusReadFailed = false;
+  statusConfirmedAt = new Date();
+  snapshot = checked;
   const c = snapshot.config;
+  finishConnectionReadback(c);
 
   $('version').textContent = c.version;
+  if ($('desktop-current-version')) $('desktop-current-version').textContent = c.version || '待确认';
 
   updateStatusDisplay();
 
@@ -286,14 +426,11 @@ async function refresh() {
     $('tunnel-id').value = c.tunnel_id;
   }
 
-  $('credential-status').textContent = c.credential_saved ? '已保存加密凭据' : '尚未保存凭据';
-  const loginRegistered = await invoke('autostart_status');
-  $('autostart').checked = c.autostart && loginRegistered;
-  $('autostart-state').textContent = c.autostart && !loginRegistered
-    ? '已保存的偏好与 Windows 启动项不一致；请重新勾选以修复。'
-    : loginRegistered ? 'Windows 登录项已注册；下次登录将在后台启动服务。' : '未启用登录自启动。';
-  $('browser-enabled').checked = c.browser_enabled;
-  $('browser-port').value = c.browser_port;
+  $('credential-status').textContent = c.connection_pending
+    ? '上次未完成成套保存，远程启动已阻止。请为此通道重新填写密钥。'
+    : c.credential_saved ? '已保存加密凭据' : '尚未保存凭据';
+  if (!autostartChangePending) void readAutostartStatus(c);
+  renderBrowserSettings(c);
   renderWebApi(snapshot);
 
   renderWorkspaces();
@@ -303,117 +440,203 @@ async function refresh() {
   lastBackendError = newError;
 }
 
-// Workspace rendering with modern cards
+let workspaceEditingSnapshot = null;
+let renderedWorkspaceKey = null;
+
+function workspacePathForCompare(text) {
+  const value = text.trim().replace(/\//g, '\\');
+  const prefix = value.startsWith('\\\\') ? '\\\\' : '';
+  const parts = value.slice(prefix.length).split(/\\+/);
+  const floor = prefix ? 2 : 1;
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..' && out.length > floor) out.pop();
+    else if (part !== '..') out.push(part);
+  }
+  return (prefix + out.join('\\')).toLowerCase();
+}
+
+function workspacePathIsAbsolute(text) {
+  return /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(text);
+}
+
+function workspaceIsBroad(text) {
+  const key = workspacePathForCompare(text);
+  return /^[a-z]:$|^\\\\[^\\]+\\[^\\]+$/i.test(key);
+}
+
+function renderWorkspaceScope() {
+  const value = $('workspace-path').value.trim();
+  const broad = value && workspacePathIsAbsolute(value) && workspaceIsBroad(value);
+  $('workspace-scope').textContent = broad
+    ? '范围较广：这里不是单个子文件夹。请确认确实需要整个磁盘或网络共享。'
+    : '';
+  $('workspace-scope').classList.toggle('text-danger', Boolean(broad));
+}
+
+function workspaceChangesAllowed() {
+  return !statusReadFailed && ['stopped', 'exited'].includes(snapshot?.runtime)
+    && snapshot?.workspaces?.roots && typeof snapshot.workspaces.roots === 'object';
+}
+
 function renderWorkspaces() {
   const list = $('workspace-list');
+  const roots = snapshot?.workspaces?.roots;
+  const known = Boolean(roots && typeof roots === 'object' && !Array.isArray(roots));
+  const allowed = Boolean(workspaceChangesAllowed() && known);
+  $('workspace-availability').textContent = statusReadFailed || !known
+    ? '暂时无法读取文件夹授权。请刷新状态后再修改。'
+    : allowed ? '新增文件夹默认只读取；可单独选择是否允许修改或运行程序。'
+    : '目前不能更改授权。若 PLA 正在运行，请先到总览停止服务。';
+  setSettingsControlDisabled($('save-workspace'), !allowed);
+  const key = JSON.stringify([known ? roots : null, allowed]);
+  if (renderedWorkspaceKey === key) return;
+  renderedWorkspaceKey = key;
+  const active = document.activeElement;
+  const focusKey = list.contains(active) ? active.dataset.workspaceFocus : null;
   list.replaceChildren();
-  const roots = snapshot.workspaces.roots;
+  $('workspace-list-heading').textContent = known
+    ? '已允许访问的文件夹（' + Object.keys(roots).length + '）'
+    : '已允许访问的文件夹';
 
-  $('workspace-list-heading').textContent = `已授权目录（${Object.keys(roots).length} 个 root）`;
-
-  if (!Object.keys(roots).length) {
-    const emptyCard = document.createElement('div');
-    emptyCard.className = 'card';
-    emptyCard.innerHTML = '<div class="card-body"><p class="text-muted">尚未添加额外工作区。PLA 私有默认工作区仍可用于本地验证。</p></div>';
-    list.append(emptyCard);
-    return;
+  if (!known || !Object.keys(roots).length) {
+    const empty = document.createElement('p');
+    empty.className = 'text-muted';
+    empty.textContent = known
+      ? '尚未添加文件夹。内置的 PLA 专用工作区仍可用于验证，不会因此访问你的其他文件。'
+      : '未能确认现有授权范围。';
+    list.append(empty);
   }
 
-  for (const [name, root] of Object.entries(roots)) {
-    const card = document.createElement('div');
-    card.className = 'card mb-md';
-
-    const header = document.createElement('div');
-    header.className = 'card-header';
-
-    const title = document.createElement('h3');
-    title.className = 'card-title';
-    title.textContent = name;
-
-    header.append(title);
-
+  for (const [name, root] of Object.entries(known ? roots : {})) {
+    const row = document.createElement('div');
+    row.className = 'workspace-row';
     const body = document.createElement('div');
-    body.className = 'card-body';
-
+    body.className = 'workspace-row-body';
+    const title = document.createElement('h3');
+    title.textContent = name;
     const path = document.createElement('p');
-    path.className = 'text-small mb-sm';
+    path.className = 'workspace-path text-small';
     path.textContent = root.path;
-
-    const permissions = document.createElement('div');
-    permissions.style.display = 'flex';
-    permissions.style.gap = 'var(--space-md)';
-    permissions.style.marginTop = 'var(--space-sm)';
-
-    const createPermBadge = (label, granted) => {
-      const badge = document.createElement('span');
-      badge.className = `status-badge ${granted ? 'success' : 'neutral'}`;
-      badge.textContent = `${label} ${granted ? '✓' : '–'}`;
-      return badge;
-    };
-
-    permissions.append(
-      createPermBadge('读取', root.read),
-      createPermBadge('写入', root.write),
-      createPermBadge('执行', root.execute)
-    );
-
-    body.append(path, permissions);
-
+    body.append(title, path);
+    if (workspaceIsBroad(root.path)) {
+      const scope = document.createElement('p');
+      scope.className = 'text-small workspace-scope-warning';
+      scope.textContent = /^\\\\/.test(root.path) ? '范围：整个网络共享及其子文件夹' : '范围：整个磁盘及其子文件夹';
+      body.append(scope);
+    }
+    const perms = document.createElement('div');
+    perms.className = 'workspace-permissions';
+    for (const [label, state] of [
+      ['读文件', root.read], ['改文件', root.write], ['运行获准程序', root.execute]
+    ]) {
+      const tag = document.createElement('span');
+      tag.className = 'status-badge ' + (state ? 'success' : 'neutral');
+      tag.textContent = label + '：' + (state ? '允许' : '不允许');
+      perms.append(tag);
+    }
+    body.append(perms);
     const actions = document.createElement('div');
-    actions.className = 'card-actions';
-
-    const editBtn = document.createElement('button');
-    editBtn.textContent = '编辑';
-    editBtn.addEventListener('click', () => editWorkspace(name, root));
-
-    const removeBtn = document.createElement('button');
-    removeBtn.textContent = '移除授权';
-    removeBtn.addEventListener('click', () => action(async () => {
-      if (!window.confirm(`移除 ${name} 的授权？\n目录和文件保留，仅移除 PLA 访问权限。`)) return;
-      await rpc('workspace_remove', { name, expected_sha256: snapshot.workspaces.config_sha256 });
+    actions.className = 'settings-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = '查看／编辑';
+    edit.dataset.workspaceFocus = 'edit:' + name;
+    edit.onclick = () => editWorkspace(name, root);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '撤销访问';
+    remove.className = 'secondary';
+    remove.dataset.workspaceFocus = 'remove:' + name;
+    setSettingsControlDisabled(remove, !allowed);
+    remove.onclick = () => action(async () => {
+      if (!workspaceChangesAllowed()) return;
+      const expected = snapshot.workspaces.config_sha256;
+      if (!window.confirm('撤销「' + name + '」的 PLA 访问权限？文件不会删除；对此文件夹的技能和网页接口授权也可能受影响。')) return;
+      try {
+        await rpc('workspace_remove', { name, expected_sha256: expected });
+      } catch (error) {
+        settingsRowFeedback('workspace-feedback', workspaceError(error), true);
+        $('workspace-feedback').focus();
+        return;
+      }
+      if (workspaceEditName === name) resetWorkspaceForm();
       await refresh();
-      notice('授权已移除，文件保留。');
-    }));
+      settingsRowFeedback('workspace-feedback', '已撤销 PLA 对该文件夹的访问，原文件保留。');
+      $('workspace-list-heading').focus({ preventScroll: true });
+    });
+    actions.append(edit, remove);
+    row.append(body, actions);
+    list.append(row);
+  }
 
-    actions.append(editBtn, removeBtn);
-
-    card.append(header, body, actions);
-    list.append(card);
+  if (focusKey) {
+    const replacement = [...list.querySelectorAll('[data-workspace-focus]')]
+      .find(item => item.dataset.workspaceFocus === focusKey && !item.disabled);
+    (replacement || $('workspace-list-heading')).focus({ preventScroll: true });
   }
 }
 
-// Workspace form management
+function workspaceError(error) {
+  const text = String(error);
+  if (/changed|sha-?256|conflict/i.test(text)) return '授权已变化。请刷新状态，取消当前编辑后再重新打开文件夹。';
+  if (text.includes('Select an existing directory')) return '没有找到该文件夹。请核对完整路径。';
+  if (text.includes('must not overlap private application data')) return '该目录与 PLA 的专用数据目录重叠，不能作为普通工作区。请选择其他文件夹。';
+  if (text.includes('Stop Runtime before')) return 'PLA 正在运行。请在总览停止服务后再修改授权。';
+  return friendlyError(error);
+}
+
 function resetWorkspaceForm() {
   workspaceEditName = null;
+  workspaceEditingSnapshot = null;
   $('workspace-name').readOnly = false;
   $('workspace-name').value = '';
   $('workspace-path').value = '';
   $('allow-read').checked = true;
   $('allow-write').checked = false;
   $('allow-execute').checked = false;
-  $('workspace-form-heading').textContent = '添加新的 root';
-  $('save-workspace').textContent = '添加 root';
+  $('workspace-form-heading').textContent = '添加文件夹';
+  $('save-workspace').textContent = '允许访问';
   $('cancel-workspace-edit').classList.add('hidden');
+  renderWorkspaceScope();
+  settingsRowFeedback('workspace-feedback', '');
 }
 
 function editWorkspace(name, root) {
   workspaceEditName = name;
+  workspaceEditingSnapshot = { ...root, version: snapshot.workspaces.config_sha256 };
   $('workspace-name').value = name;
   $('workspace-name').readOnly = true;
   $('workspace-path').value = root.path;
   $('allow-read').checked = root.read;
   $('allow-write').checked = root.write;
   $('allow-execute').checked = root.execute;
-  $('workspace-form-heading').textContent = `编辑 root：${name}`;
-  $('save-workspace').textContent = '保存更改';
+  $('workspace-form-heading').textContent = '查看或编辑：' + name;
+  $('save-workspace').textContent = '保存权限';
   $('cancel-workspace-edit').classList.remove('hidden');
-  $('workspace-form-heading').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  settingsRowFeedback('workspace-feedback', '');
+  renderWorkspaceScope();
+  $('workspace-form-heading').focus();
 }
 
+$('workspace-path').addEventListener('input', renderWorkspaceScope);
+$('workspace-add').onclick = () => {
+  if (workspaceEditName !== null) {
+    $('workspace-form-heading').focus();
+    return;
+  }
+  $('workspace-path').focus();
+};
+
 // Button handlers
-$('refresh').onclick = () => action(refresh);
+$('refresh').onclick = refreshReadOnly;
 
 $('save-web-api').onclick = () => action(async () => {
+  if (!snapshot || !['stopped', 'exited'].includes(snapshot.runtime)) {
+    settingsRowFeedback('web-api-save-state', '保存前请在总览停止 PLA 服务。未保存的设置仍保留。', true);
+    return;
+  }
   const origins = $('web-api-origins').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const roots = $('web-api-roots').value.split(/[,\s]+/).map(value => value.trim()).filter(Boolean);
   const tools = [];
@@ -421,25 +644,42 @@ $('save-web-api').onclick = () => action(async () => {
   if ($('web-api-tool-read-text').checked) tools.push('read_text');
   if ($('web-api-tool-search-text').checked) tools.push('search_text');
   if ($('web-api-tool-run-process').checked) tools.push('run_process');
-  await rpc('configure', {
-    web_api_enabled: $('web-api-enabled').checked,
-    web_api_allowed_origins: [...new Set(origins)],
-    web_api_allowed_roots: [...new Set(roots)],
-    web_api_allowed_tools: [...new Set(tools)]
-  });
+  const enabled = $('web-api-enabled').checked;
+  if (enabled && (!origins.length || !roots.length || !tools.length)) {
+    settingsRowFeedback('web-api-save-state', '启用前至少选择一个允许的网站、一个文件夹和一项工具。', true);
+    return;
+  }
+  try {
+    await rpc('configure', {
+      web_api_enabled: enabled,
+      web_api_allowed_origins: [...new Set(origins)],
+      web_api_allowed_roots: [...new Set(roots)],
+      web_api_allowed_tools: [...new Set(tools)]
+    });
+  } catch (error) {
+    settingsRowFeedback('web-api-save-state', '接口设置未保存：' + friendlyError(error), true);
+    return;
+  }
   webApiEdited = false;
   webApiProbe = null;
   hideWebApiToken();
-  await refresh();
-  notice('Web API设置已保存。请启动或重启Runtime使配置生效。');
+  settingsRowFeedback('web-api-save-state', '已保存，正在核对实际状态。');
+  try {
+    await refresh();
+    settingsRowFeedback('web-api-save-state', enabled ? '已保存。启动 PLA 后接口才会运行。' : '已保存。接口关闭。');
+  } catch (_error) {
+    settingsRowFeedback('web-api-save-state', '设置已保存，但暂时无法核对运行状态。请刷新状态。', true);
+  }
 });
 
 $('test-web-api').onclick = () => action(async () => {
-  webApiProbe = await rpc('web_api_test');
-  await refresh();
-  notice(webApiProbe.ok
-    ? 'Web API连接检测通过，工具与Root授权和配置一致。'
-    : 'Web API连接检测未通过：' + webApiProbe.status, !webApiProbe.ok);
+  if (!snapshot?.web_api?.active) return;
+  try {
+    webApiProbe = await rpc('web_api_test');
+  } catch (_error) {
+    webApiProbe = { ok: false, status: 'request_failed' };
+  }
+  renderWebApi(snapshot);
 });
 
 $('show-web-api-token').onclick = () => action(async () => {
@@ -464,73 +704,377 @@ $('copy-web-api-token').onclick = () => action(async () => {
   }
 });
 $('hide-web-api-token').onclick = hideWebApiToken;
-
-$('save-browser').onclick = () => action(async () => {
-  await rpc('configure', {
-    browser_enabled: $('browser-enabled').checked,
-    browser_port: Number($('browser-port').value)
-  });
-  await refresh();
-  notice('浏览器偏好已保存。启动 Runtime 后会检查真实 Provider 状态。');
+$('web-api-details').addEventListener('toggle', event => {
+  if (!event.currentTarget.open) hideWebApiToken();
 });
 
-function serviceAction(command) {
-  return action(async () => {
-    await rpc(command);
+$('save-browser').onclick = () => action(async () => {
+  if (!$('browser-port').checkValidity()) {
+    settingsRowFeedback('browser-preference-feedback', '请填写 1024 到 65535 之间的端口。', true);
+    $('browser-port').closest('details').open = true;
+    $('browser-port').focus();
+    return;
+  }
+  try {
+    await rpc('configure', {
+      browser_enabled: $('browser-enabled').checked,
+      browser_port: Number($('browser-port').value)
+    });
+  } catch (error) {
+    settingsRowFeedback('browser-preference-feedback', '浏览器设置未保存：' + friendlyError(error), true);
+    return;
+  }
+  browserPreferenceEdited = false;
+  try {
     await refresh();
-    notice(command === 'connect' ? 'Tunnel 已启动，等待真实连接检测。' : '服务操作已完成。');
-  });
+    settingsRowFeedback('browser-preference-feedback', '已保存。是否可用以右上角的实际连接状态为准。');
+  } catch (_error) {
+    settingsRowFeedback('browser-preference-feedback', '设置已保存，但状态暂未确认。请刷新状态。', true);
+  }
+});
+
+function savedRemoteConfiguration() {
+  return Boolean(!snapshot?.config?.connection_pending && snapshot?.config?.credential_saved && snapshot.config.tunnel_id);
 }
 
-for (const command of ['start', 'stop', 'restart', 'connect']) {
-  $(command).onclick = () => serviceAction(command);
+function renderLaunchControls() {
+  const runtime = statusReadFailed ? null : snapshot?.runtime;
+  const tunnel = statusReadFailed ? null : snapshot?.tunnel;
+  const connected = runtime === 'ready' && tunnel === 'ready';
+  const missingConfig = !statusReadFailed && Boolean(snapshot?.config) && !savedRemoteConfiguration();
+  const working = launchPending || stopPending || updateInstalling;
+  const newState = [runtime, tunnel, missingConfig].join('/');
+  if (!working && paintedLaunchState && paintedLaunchState !== newState) launchMessage = '';
+  paintedLaunchState = newState;
+  let buttonText = '启动 PLA';
+  let message = '按一次，先启动本机服务，再连接远程通道。';
+  if (connected) {
+    buttonText = 'PLA 已启动';
+    message = '本机服务和远程通道都已就绪。ChatGPT 授权需要在 ChatGPT 里单独验证。';
+  } else if (missingConfig) {
+    buttonText = '去完成连接配置';
+    message = runtime === 'ready'
+      ? '本机服务可用。配置远程通道后，才能从 ChatGPT 调用。'
+      : '第一次使用，请先保存远程通道和运行密钥。只在本机使用时可以跳过远程配置。';
+  } else if (runtime === 'ready' && tunnel === 'disconnected') {
+    buttonText = '检查远程连接';
+    message = '本机可用，远程通道未连接。请查看诊断；无需重启本机服务。';
+  } else if (runtime === 'ready' && tunnel !== 'stopped' && tunnel !== 'exited') {
+    buttonText = '检查远程连接';
+    message = '本机已就绪，远程连接仍待确认。';
+  } else if (runtime === 'ready') {
+    message = '本机已就绪；点击启动 PLA 只会补上远程连接。';
+  }
+  if ((connectionIncomplete || snapshot?.config?.connection_pending) && !connected) {
+    buttonText = '检查连接配置';
+    message = '上次保存未能确认成套连接配置。检查首次配置后再连接。';
+  }
+  if (statusReadFailed) {
+    buttonText = '重新检查状态';
+    message = '当前状态未确认。重新检查不会启动、重启或停止服务。';
+  }
+  if (launchPending) buttonText = '正在启动 PLA…';
+  if (stopPending) buttonText = '正在停止…';
+  if (updateInstalling) buttonText = '正在安装更新…';
+  for (const button of [$('start'), ...document.querySelectorAll('[data-command="start"]')]) {
+    if (!button) continue;
+    if (button.textContent !== buttonText) button.textContent = buttonText;
+    button.disabled = working || connected;
+  }
+  for (const button of document.querySelectorAll('[data-command="start-local"]')) {
+    button.disabled = working || runtime === 'ready';
+  }
+  // An in-progress launch can always be stopped via its dedicated action.
+  for (const button of [$('stop'), ...document.querySelectorAll('[data-command="stop"]')]) {
+    if (button) button.disabled = stopPending || updateInstalling
+      || (!launchPending && runtime === 'stopped' && tunnel === 'stopped');
+  }
+  const detail = (statusReadFailed && !working) ? message : launchMessage || message;
+  for (const id of ['launch-status', 'setup-launch-status']) {
+    const output = $(id);
+    if (output && output.textContent !== detail) output.textContent = detail;
+  }
 }
 
-document.querySelectorAll('[data-command]').forEach(button =>
-  button.onclick = () => serviceAction(button.dataset.command)
-);
+async function launchAction(localOnly = false) {
+  if (busy || launchPending || stopPending || updateInstalling) return;
+  if (statusReadFailed) { await refreshReadOnly(); return; }
+  if (!localOnly && (connectionIncomplete || snapshot?.config?.connection_pending)) {
+    view('setup');
+    $('save-connection').focus();
+    return;
+  }
+  if (!localOnly && snapshot?.config && !savedRemoteConfiguration()) {
+    view('setup');
+    $(snapshot.config.tunnel_id ? 'secret' : 'tunnel-id').focus();
+    return;
+  }
+  const sequence = ++launchSequence;
+  launchPending = true;
+  launchMessage = '正在检查本机服务和远程连接…';
+  renderLaunchControls();
+  let readingPhase = false;
+  let previousPhase = '', phaseSince = Date.now();
+  const progress = setInterval(async () => {
+    if (readingPhase || sequence !== launchSequence) return;
+    readingPhase = true;
+    try {
+      const {phase} = await invoke('desktop_start_progress', {});
+      if (sequence !== launchSequence || !launchPending) return;
+      const stages = {checking:'正在检查本机服务和远程连接…',
+        local:'正在启动本机服务…', remote:'本机已就绪，正在连接远程通道…'};
+      if (stages[phase]) {
+        if (phase !== previousPhase) { previousPhase = phase; phaseSince = Date.now(); }
+        launchMessage = stages[phase];
+        if (Date.now() - phaseSince >= 20000) {
+          launchMessage = ({checking:'仍在检查本机状态', local:'本机服务仍在启动', remote:'仍在等待远程通道确认'})[phase]
+            + '，暂未收到完成回执。无需重复点击；需要取消时可点「停止 PLA 服务」。';
+        }
+        renderLaunchControls();
+      }
+    } catch (_error) {
+      // The final invocation reports the actual result.
+    } finally {
+      readingPhase = false;
+    }
+  }, 500);
+  try {
+    const result = await invoke('desktop_start', {localOnly});
+    if (sequence !== launchSequence) return;
+    if (result.outcome === 'launch_unconfirmed') {
+      statusReadFailed = true;
+      updateStatusDisplay();
+      notice(friendlyError(result.message || '远程连接结果尚未确认，请刷新状态。'), true);
+      return;
+    }
+    await refresh(sequence);
+    if (sequence !== launchSequence) return;
+    const messages = {
+      connected: '本机服务和远程通道已就绪。请在 ChatGPT 验证一次真实调用。',
+      local_only: '本机服务已就绪；没有开始远程连接。',
+      remote_waiting: '本机已就绪，远程连接待确认。可以点「检查远程连接」。',
+      remote_failed: '本机可用，远程连接未建立。请查看诊断。',
+      local_waiting: '本机服务还未就绪。请刷新状态或查看诊断。',
+      cancelled: '启动已中止；请查看当前服务状态。',
+      busy: '已有启动或停止请求；请查看当前状态。',
+      needs_config: '请先保存远程通道和运行密钥。'
+    };
+    let outcome = result.outcome;
+    if (outcome === 'connected' && (snapshot.runtime !== 'ready' || snapshot.tunnel !== 'ready')) {
+      outcome = snapshot.runtime === 'ready' ? 'remote_waiting' : 'local_waiting';
+    }
+    launchMessage = messages[outcome] || '';
+    if (result.outcome === 'needs_config') {
+      view('setup');
+      $('tunnel-id').focus();
+    } else if (result.outcome === 'remote_failed' && result.message) {
+      notice(friendlyError(result.message), true);
+    }
+  } catch (error) {
+    if (sequence === launchSequence) {
+      statusReadFailed = true;
+      updateStatusDisplay();
+      launchMessage = '未能确认启动结果。请查看诊断。';
+      notice(friendlyError(error), true);
+    }
+  } finally {
+    clearInterval(progress);
+    if (sequence === launchSequence) {
+      launchPending = false;
+      renderLaunchControls();
+    }
+  }
+}
 
-$('save-connection').onclick = () => action(async () => {
-  await rpc('configure', {
+async function stopService() {
+  if (stopPending || updateInstalling) return;
+  if (!window.confirm('停止 PLA 服务？远程连接会断开，正在本机执行的任务可能中断。')) return;
+  const sequence = ++launchSequence;
+  launchPending = false;
+  stopPending = true;
+  launchMessage = '已请求停止服务，正在确认…';
+  renderLaunchControls();
+  try {
+    await invoke('desktop_stop', {});
+    await refresh(sequence);
+    const stopped = snapshot.runtime === 'stopped' && snapshot.tunnel === 'stopped';
+    if (sequence === launchSequence) launchMessage = stopped ? 'PLA 服务已停止。' : '停止结果尚未确认，请查看诊断。';
+  } catch (error) {
+    if (sequence === launchSequence) {
+      launchMessage = '停止结果尚未确认，请查看诊断。';
+      notice(friendlyError(error), true);
+    }
+  } finally {
+    if (sequence === launchSequence) {
+      stopPending = false;
+      renderLaunchControls();
+    }
+  }
+}
+
+$('start').onclick = () => launchAction();
+$('stop').onclick = stopService;
+document.querySelectorAll('[data-command="stop"]').forEach(button => button.onclick = stopService);
+document.querySelectorAll('[data-command="start"]').forEach(button => button.onclick = () => launchAction());
+document.querySelectorAll('[data-command="start-local"]').forEach(button => button.onclick = () => launchAction(true));
+
+function connectionFeedback(message, revision, warning = false) {
+  settingsRowFeedback('connection-feedback', message + (revision !== connectionRevision
+    ? ' 后续编辑尚未保存。' : ''), warning);
+}
+function finishConnectionReadback(config) {
+  const expected = pendingConnectionReadback;
+  if (!expected) return;
+  pendingConnectionReadback = null;
+  const matched = !config.connection_pending && Object.entries(expected.fields).every(([key, value]) => config[key] === value)
+    && (!expected.wroteSecret || config.credential_saved === true);
+  connectionIncomplete = !matched;
+  if (!matched) {
+    connectionFeedback('保存操作已收到回执，但重新读取的配置不匹配。请核对后再保存，尚未验证远程连通。', expected.revision, true);
+    return;
+  }
+  if (expected.revision === connectionRevision) connectionEdited = false;
+  const credential = expected.wroteSecret ? '已保存新的加密密钥。'
+    : config.credential_saved ? '沿用已保存的密钥。' : '尚未设置密钥。';
+  connectionFeedback('已保存并读回通道与端口。' + credential + ' 远程连通与 ChatGPT 授权需分别检查。', expected.revision);
+}
+$('save-connection').onclick = () => {
+  if (busy) return;
+  // Read the submission at click time, before any await. Never store the key in localStorage.
+  const revision = connectionRevision;
+  const fields = Object.freeze({
     runtime_port: Number($('runtime-port').value),
     health_port: Number($('health-port').value),
     tunnel_id: $('tunnel-id').value.trim()
   });
-
   const secret = $('secret').value;
-  if (secret) {
-    await rpc('credential', { secret });
-    $('secret').value = '';
+  const fail = (id, message) => {
+    const field = $(id);
+    if (field.closest('details')) field.closest('details').open = true;
+    field.setAttribute('aria-invalid', 'true');
+    field.focus();
+    connectionFeedback(message, revision, true);
+  };
+  for (const [key, id] of [['runtime_port','runtime-port'],['health_port','health-port']]) {
+    if (!Number.isInteger(fields[key]) || fields[key] < 1024 || fields[key] > 65535)
+      return fail(id, '请填写 1024 到 65535 之间的整数端口。');
+    if (fields[key] === snapshot?.config?.browser_port)
+      return fail(id, '本机、远程通道和浏览器工具不能共用端口。');
   }
+  if (fields.runtime_port === fields.health_port)
+    return fail('health-port', '两个端口不能相同。');
+  if (fields.tunnel_id && !/^tunnel_[a-z0-9]{32}$/.test(fields.tunnel_id))
+    return fail('tunnel-id', '通道编号格式不正确，请从管理页重新复制。');
+  if (secret && (secret.length < 10 || secret.length > 4096 || /\s/.test(secret)))
+    return fail('secret', '请填写不含空格的运行密钥，或留空沿用已保存的密钥。');
+  return action(async () => {
+    pendingConnectionReadback = null;
+    connectionFeedback('正在保存提交时的连接配置…', revision);
+    let receipt;
+    try {
+      receipt = await rpc('connection_save', {...fields, secret});
+    } catch (error) {
+      const reason = String(error);
+      if (reason === 'Stop services before changing configuration') {
+        connectionFeedback('服务仍在运行，本次未保存。先停止服务，再重新提交。', revision, true);
+        return;
+      }
+      if (reason === 'Provide the runtime API key for this Tunnel ID' ||
+          reason === 'Enter the Tunnel ID before saving the runtime API key') {
+        const field = reason.startsWith('Enter') ? 'tunnel-id' : 'secret';
+        if (revision === connectionRevision) fail(field, field === 'secret'
+          ? '请为这个通道重新输入密钥。项目不会沿用未确认属于它的旧密钥。'
+          : '请先填写通道编号，再提交密钥。');
+        else connectionFeedback('此前没有成套保存。请检查当前的通道和密钥。', revision, true);
+        return;
+      }
+      connectionIncomplete = true;
+      connectionFeedback('未收到成套保存确认。请刷新后核对，确认前不要启动远程连接。', revision, true);
+      return;
+    }
+    if (receipt?.completed !== true || receipt.configuration_saved !== true ||
+        (secret && receipt.key_saved !== true)) {
+      connectionIncomplete = true;
+      const detail = receipt?.configuration_saved ? '通道与端口已保存，但没有完成成套设置。' : '没有确认连接配置已保存。';
+      connectionFeedback(detail + (receipt?.connection_pending
+        ? ' 已阻止远程启动，重新输入此通道的密钥并保存。'
+        : ' 请刷新核对后，再决定是否重试。'), revision, true);
+      return;
+    }
+    if (secret && connectionRevision === revision && $('secret').value === secret) $('secret').value = '';
+    connectionIncomplete = true;
+    pendingConnectionReadback = {revision, fields, wroteSecret: Boolean(secret)};
+    try {
+      await refresh();
+      if (pendingConnectionReadback) throw new Error('Status readback did not complete');
+    } catch (_) {
+      connectionFeedback('保存已收到回执，但暂未读回配置。点击「刷新状态」确认，不必重复输入密钥。', revision, true);
+    }
+  });
+};
 
-  connectionEdited = false;
-  await refresh();
-  notice('连接配置已保存。');
-});
-
-$('cancel-workspace-edit').onclick = resetWorkspaceForm;
+$('cancel-workspace-edit').onclick = () => {
+  const name = workspaceEditName;
+  resetWorkspaceForm();
+  const previous = [...$('workspace-list').querySelectorAll('[data-workspace-focus]')]
+    .find(item => item.dataset.workspaceFocus === 'edit:' + name);
+  (previous || $('workspace-add')).focus();
+};
 
 $('save-workspace').onclick = () => action(async () => {
-  const name = $('workspace-name').value.trim();
+  const name = workspaceEditName ?? $('workspace-name').value.trim();
   const editing = workspaceEditName !== null;
-
-  if (!editing && Object.hasOwn(snapshot.workspaces.roots, name)) {
-    throw '这个 root 名称已存在。新增目录请使用不同名称；修改原目录请点击它的「编辑」。';
+  const path = $('workspace-path').value.trim();
+  const perms = { read: $('allow-read').checked, write: $('allow-write').checked, execute: $('allow-execute').checked };
+  const fail = (message, id) => {
+    settingsRowFeedback('workspace-feedback', message, true);
+    $(id || 'workspace-feedback').focus();
+  };
+  if (!workspaceChangesAllowed()) return fail('当前无法更改权限。请刷新状态，必要时先停止 PLA 服务。');
+  const cfg = snapshot.workspaces;
+  if (editing && cfg.config_sha256 !== workspaceEditingSnapshot?.version) {
+    return fail('打开后授权已变化。请取消编辑并重新打开该文件夹，核对最新权限。');
   }
-
-  await rpc('workspace_save', {
-    mode: editing ? 'update' : 'create',
-    name: editing ? workspaceEditName : name,
-    path: $('workspace-path').value.trim(),
-    read: $('allow-read').checked,
-    write: $('allow-write').checked,
-    execute: $('allow-execute').checked,
-    expected_sha256: snapshot.workspaces.config_sha256
-  });
-
+  if (!workspacePathIsAbsolute(path)) return fail('请填写已有文件夹的完整 Windows 路径。', 'workspace-path');
+  if (!name) return fail('请填写文件夹的简称。', 'workspace-name');
+  if (!editing && Object.hasOwn(cfg.roots, name)) {
+    return fail('这个简称已被使用。请换一个简称，或编辑原有文件夹。', 'workspace-name');
+  }
+  const previousPath = workspacePathForCompare(workspaceEditingSnapshot?.path || '');
+  const newPath = workspacePathForCompare(path);
+  if ((!editing || previousPath !== newPath) && Object.entries(cfg.roots).some(([key, root]) =>
+    key !== name && workspacePathForCompare(root.path) === newPath)) {
+    return fail('这个文件夹已经有授权。请编辑原有项目，不必重复添加。', 'workspace-path');
+  }
+  if (!Object.values(perms).some(Boolean)) return fail('至少选择一种权限；如要移除全部访问，请用「撤销访问」。', 'allow-read');
+  const addedScope = !editing || previousPath !== newPath;
+  const enablesWrite = perms.write && (addedScope || !workspaceEditingSnapshot?.write);
+  const enablesExecute = perms.execute && (addedScope || !workspaceEditingSnapshot?.execute);
+  if ((addedScope && workspaceIsBroad(path)) || enablesWrite || enablesExecute) {
+    const effects = [
+      workspaceIsBroad(path) ? '范围包含整个磁盘或网络共享及其子文件夹。' : '范围包含所选文件夹及其子文件夹。',
+      enablesWrite ? '可以创建、修改或删除文件。' : '',
+      enablesExecute ? '可以在这里运行已获准的程序；工作文件夹不是沙箱。' : ''
+    ].filter(Boolean);
+    if (!window.confirm('确认以下访问范围与权限？\n' + path + '\n' + effects.join('\n'))) return;
+  }
+  try {
+    await rpc('workspace_save', {
+      mode: editing ? 'update' : 'create',
+      name, path, ...perms,
+      expected_sha256: editing ? workspaceEditingSnapshot.version : cfg.config_sha256
+    });
+  } catch (error) {
+    return fail(workspaceError(error));
+  }
   resetWorkspaceForm();
-  await refresh();
-  notice(editing ? 'root 更改已保存，其他授权保持不变。' : '新的 root 已添加，已有授权保持不变。');
+  try {
+    await refresh();
+    settingsRowFeedback('workspace-feedback', editing ? '已保存文件夹权限。' : '已允许 PLA 按所选权限访问该文件夹。');
+  } catch (_error) {
+    settingsRowFeedback('workspace-feedback', '已保存，但暂未读回新权限。请刷新状态。', true);
+  }
+  $('workspace-feedback').focus();
 });
 
 $('verify').onclick = () => action(async () => {
@@ -544,58 +1088,231 @@ $('complete-setup').onclick = () => action(async () => {
   await rpc('configure', { onboarding_complete: true });
   await refresh();
   view('overview');
-  notice('本地配置向导已完成。服务继续运行，请在 ChatGPT 侧完成授权和端到端验收。');
+  notice('本机设置已完成。ChatGPT 授权和远程调用仍需单独验证。');
 });
 
-$('load-logs').onclick = () => action(async () => {
-  $('log-output').textContent = (await rpc('logs')).lines.join('\n') || '暂无日志';
-});
+// Render only allow-listed state and failure categories in the ordinary-user summary.
+// Raw messages, paths and the full report remain local, separately requested details.
+function activityRecovery(row) {
+  const reason = row?.policy_reason;
+  if (row?.failure_class === 'policy_denied') {
+    if (['outside_root', 'root_access_denied', 'protected_path'].includes(reason))
+      return {reason: '操作被目录权限规则拦下，并非程序崩溃。', next: '确认选对了文件夹；只检查这个任务需要的目录授权。', page:'workspaces', label:'查看已授权文件夹'};
+    if (reason === 'component_disabled')
+      return {reason: '所需组件未启用。', next:'检查该组件的安装、启用和连接状态。', page:'component-management', label:'查看组件'};
+    if (reason === 'program_not_allowed' || reason === 'confirmation_required')
+      return {reason: '操作需要程序授权或人工确认。', next:'先核对请求及程序来源，不要为了排错扩大权限。', page:'about', label:'检查权限设置'};
+    return {reason: '操作被现有权限规则拦下。', next:'核对原请求，不要通过放宽全部权限来重试。'};
+  }
+  switch (row?.failure_class) {
+    case 'dependency_error': case 'provider_error':
+      return {reason:'组件没有完成调用。', next:'检查对应组件状态，再决定是否重试。', page:'component-management', label:'查看组件'};
+    case 'missing_resource':
+      return {reason:'所需资源未找到。', next:'核对所选文件、文件夹或已安装组件。'};
+    case 'validation_error':
+      return {reason:'请求未通过检查。', next:'重新核对输入；若刚修改过文件，先刷新再操作。'};
+    case 'timeout':
+      return {reason:'规定时间内未收到结果。', next:'先确认原操作有没有完成，尤其是会修改文件的操作。'};
+    case 'cancelled':
+      return {reason:'该次操作已取消。', next:'如果是你主动取消，无需处理。'};
+    default:
+      return {reason:'这次调用未成功；现有记录不能确定具体原因。', next:'对照调用时间，查看本次日志；不要重复执行可能已经写入的操作。'};
+  }
+}
+function diagnosticAdvice(state) {
+  if (!state || !['ready','starting','stopped','exited'].includes(state.runtime))
+    return ['尚不能确认本机状态。','稍后再次检查，或查看本次日志。'];
+  if (state.runtime === 'stopped') return ['本机服务未启动。','需要使用时从总览启动。','overview','前往总览'];
+  if (state.runtime === 'exited') return ['本机服务意外退出。','先查看本次日志，确认没有未完成的工作，再从总览启动。','overview','前往总览'];
+  if (state.runtime === 'starting') return ['本机服务尚未就绪。','等待片刻再检查；如果一直没有变化，查看本次日志。'];
+  if (state.tunnel === 'stopped') return ['本机服务就绪，远程连接未启动。','只在本机使用可以保持现状。要从 ChatGPT 使用，请到总览连接。','overview','前往总览'];
+  if (['starting_or_disconnected','local_ready_waiting_control_plane','starting'].includes(state.tunnel))
+    return ['本机服务就绪，远程连接尚未确认。','稍后复查；持续未连接时核对网络和本机连接配置。','setup','查看连接配置'];
+  if (['disconnected','exited'].includes(state.tunnel))
+    return ['本机服务就绪，远程连接已断开。','检查网络和本机连接配置；不要把密钥贴到聊天中。','setup','查看连接配置'];
+  if (state.tunnel !== 'ready') return ['本机服务就绪，远程状态未知。','请稍后复查，不要把未知状态当作已经连接。'];
+  return ['本机服务和远程连接均已就绪。','这不是 ChatGPT 已获得授权的证明。可在 ChatGPT 中让它列出一个已授权文件夹。'];
+}
+function clearActivityDiagnostic() {
+  $('diag-activity').hidden = true;
+  $('diag-activity-summary').textContent = '';
+  $('diag-activity-next').hidden = true;
+  $('diag-activity-next').onclick = null;
+}
+function openActivityDiagnostic(activity) {
+  const hint = activityRecovery(activity);
+  view('logs');
+  $('diag-activity-heading').textContent = '所选的本机工具调用 · ' + activityConversationLabel(activity.conversation_number)
+    + ' · ' + activityClock(activity.started_at);
+  $('diag-activity-summary').textContent = hint.reason + '\n' + hint.next;
+  const next = $('diag-activity-next');
+  next.hidden = !hint.page;
+  next.onclick = hint.page ? () => { view(hint.page); $('heading').focus({preventScroll:true}); } : null;
+  if (hint.page) next.textContent = hint.label;
+  $('diag-activity').hidden = false;
+  $('diag-activity-heading').focus();
+}
+for (const link of document.querySelectorAll('[data-view="logs"]')) link.addEventListener('click', clearActivityDiagnostic);
 
+let diagChecking = false;
+$('diag-check').onclick = async () => {
+  clearActivityDiagnostic();
+  if (diagChecking) return;
+  diagChecking = true;
+  const summary = $('diag-summary'), button = $('diag-check'), next = $('diag-next');
+  button.setAttribute('aria-busy', 'true');
+  next.hidden = true;
+  next.onclick = null;
+  summary.textContent = '正在检查本机状态…';
+  try {
+    const state = await rpc('status');
+    const [what, how, page, label] = diagnosticAdvice(state);
+    summary.textContent = what + '\n' + how;
+    if (page) {
+      next.textContent = label; next.hidden = false;
+      next.onclick = () => { view(page); $('heading').focus({preventScroll:true}); };
+    }
+  } catch (_) {
+    summary.textContent = '没有读到当前状态，不能据此判定故障。请稍后重试或查看本次日志。';
+  } finally {
+    diagChecking = false; button.removeAttribute('aria-busy');
+  }
+};
+$('diag-history').addEventListener('toggle', () => {
+  const dir = snapshot?.config?.data_directory;
+  if ($('diag-history').open) $('diag-folder').textContent = dir ? dir.replace(/[\\/]+$/, '') + '\\logs' : '尚未取得本次安装的数据目录。请刷新状态，再展开这里。';
+});
+let logReading = false;
+$('load-logs').onclick = async () => {
+  if (logReading) return;
+  logReading = true;
+  try {
+    const result = await rpc('logs');
+    $('log-output').textContent = result.lines.join('\n') || '本次没有已记录的日志；这不代表上次运行也没有。';
+  } catch (_) { $('log-output').textContent = '本次日志未读取成功。可重新读取，或查看下方历史日志位置。'; }
+  finally { logReading = false; }
+};
 $('diagnose').onclick = () => action(async () => {
-  const report = await rpc('diagnose');
-  $('log-output').textContent = JSON.stringify(report, null, 2);
-  notice('诊断报告已保存：' + report.report_path);
+  const output = $('diag-saved'); output.textContent = '正在保存本机报告…';
+  try {
+    const report = await rpc('diagnose');
+    output.textContent = '已保存到本机，未发送：' + report.report_path;
+  } catch (_) { output.textContent = '未能确认保存成功。请检查本机日志目录，再决定是否重试。'; }
 });
 
 $('autostart').onchange = () => action(async () => {
+  const box = $('autostart'), label = $('autostart-state'), desired = box.checked;
+  ++autostartReadSequence;
+  autostartChangePending = true; box.disabled = true;
+  let error = null, actual = null;
   try {
-    await invoke('autostart', { enabled: $('autostart').checked });
-  } finally {
+    try { await invoke('autostart', {enabled: desired}); } catch (e) { error = e; }
     await refresh();
+    actual = await readAutostartStatus(snapshot.config);
+  } catch (e) {
+    error = error || e;
+    box.indeterminate = true;
+    label.textContent = '无法确认已保存的登录偏好；点击「刷新状态」重新检查。';
+  } finally {
+    autostartChangePending = false;
+    box.disabled = box.indeterminate;
   }
-  notice('登录启动偏好已保存。');
+  if (error) {
+    label.textContent = '本次更改未成功。' + label.textContent;
+    notice(friendlyError(error), true);
+  } else if (actual === desired) {
+    label.textContent = '已保存。' + label.textContent;
+  } else if (actual !== null) {
+    label.textContent = '尚未确认更改生效。' + label.textContent;
+  }
 });
 
 // Signed updater uses a fixed HTTPS endpoint and an embedded Tauri public key.
 // Unsigned builds never expose the installation command.
+let signedUpdateCandidate = false;
+let updateDiscoveryPending = false;
+let trayRequestedOverview = false;
+
+function setUpdateCurrentVersion(value) {
+  if (typeof value === 'string' && value.trim()) $('desktop-current-version').textContent = value;
+}
+
+function verifiedUpdateReady(gate) {
+  return gate?.ready === true && Array.isArray(gate.active_roles)
+    && gate.active_roles.length === 0 && gate.unfinished_tasks === 0;
+}
+
+async function refreshUpdateReadiness() {
+  if (!signedUpdateCandidate || updateInstalling) return;
+  const install = $('install-signed-update');
+  const preflight = $('desktop-update-preflight');
+  install.hidden = true;
+  preflight.textContent = '安装前检查：正在检查本机服务和后台任务…';
+  try {
+    const gate = await rpc('update_preflight');
+    if (!signedUpdateCandidate) return;
+    const ready = verifiedUpdateReady(gate);
+    preflight.textContent = ready
+      ? '安装前检查通过：本机没有活动服务或待完成的后台任务，安装时会再次确认。'
+      : describeUpdateBlock(gate || {});
+    install.hidden = !ready;
+  } catch (_error) {
+    preflight.textContent = '未能确认本机可以安全升级。请重新检查，或查看日志诊断。';
+  }
+}
+
 async function checkDesktopUpdate(announce = false) {
+  if (updateDiscoveryPending || updateInstalling) return;
+  updateDiscoveryPending = true;
+  try {
+    await discoverDesktopUpdate(announce);
+  } finally {
+    updateDiscoveryPending = false;
+  }
+}
+
+async function discoverDesktopUpdate(announce) {
   const label = $('desktop-update-state');
   const install = $('install-signed-update');
+  const preflight = $('desktop-update-preflight');
+  const recheck = $('check-update-readiness');
+  signedUpdateCandidate = false;
   install.hidden = true;
+  recheck.hidden = true;
+  preflight.textContent = '尚未确认有可安装的签名更新。';
   label.textContent = '正在检查 GitHub 稳定版…';
   let signedError = '';
   try {
     const signed = await invoke('signed_update_check', {});
-    if (signed.status === 'available') {
-      label.textContent = '发现已签名更新 ' + signed.version + '，可在停止服务后安装。';
-      install.hidden = false;
+    setUpdateCurrentVersion(signed.current_version);
+    if (signed.status === 'available' && signed.installable === true) {
+      label.textContent = '发现已签名更新 ' + signed.version + '。';
+      signedUpdateCandidate = true;
+      await refreshUpdateReadiness();
+      recheck.hidden = !signedUpdateCandidate;
       localStorage.setItem('pla-desktop-last-update-check', String(Date.now()));
       if (announce) notice(label.textContent);
       return;
     }
     if (signed.status === 'latest') {
       label.textContent = '已是最新的签名稳定版。';
+      preflight.textContent = '暂无可安装的更新，无需检查本机状态。';
       localStorage.setItem('pla-desktop-last-update-check', String(Date.now()));
       if (announce) notice(label.textContent);
       return;
     }
+    if (signed.status === 'unconfigured') {
+      preflight.textContent = '此构建不支持应用内签名安装，可从官方发布页手动更新。';
+    }
   } catch (e) {
     signedError = String(e);
+    preflight.textContent = '签名更新通道暂未确认，不能从这里安装。';
   }
   // Unconfigured unsigned builds and temporarily unavailable metadata fall
   // back to read-only release discovery, never to an unsigned install.
   try {
     const result = await rpc('update_check');
+    setUpdateCurrentVersion(result.current_version);
     const latest = result.latest_version || '';
     const messages = {
       latest: '已是最新公开稳定版（' + latest + '）。',
@@ -619,19 +1336,128 @@ async function checkDesktopUpdate(announce = false) {
   }
 }
 $('check-desktop-update').onclick = () => action(() => checkDesktopUpdate(true));
+$('check-update-readiness').onclick = () => action(refreshUpdateReadiness);
+function describeUpdateBlock(gate) {
+  const roles = Array.isArray(gate.active_roles) ? gate.active_roles : [];
+  const reasons = [];
+  if (roles.some(role => ['runtime', 'tunnel', 'runner', 'browser', 'agent-pet', 'mode-engine'].includes(role))) {
+    reasons.push('PLA 服务还在运行：在总览点击「停止服务」');
+  }
+  if (roles.some(role => role === 'component_installation_lock' || role.startsWith('installer:'))) {
+    reasons.push('组件正在安装：到组件管理查看进度，完成后再来');
+  }
+  if (roles.includes('unfinished_background_tasks')) {
+    const count = Number.isSafeInteger(gate.unfinished_tasks) && gate.unfinished_tasks > 0 ? gate.unfinished_tasks + ' 项' : '有';
+    reasons.push(count + '后台任务未结束：等待完成，或从原任务入口收尾');
+  }
+  if (roles.includes('task_store_unavailable')) {
+    reasons.push('无法确认后台任务状态：先查看日志诊断，停止服务不一定能修复');
+  }
+  if (!reasons.length) reasons.push('未能确认 PLA 可以安全安装：请刷新状态并查看诊断');
+  return '暂时不能升级。' + reasons.join('；') + '。';
+}
+
 $('install-signed-update').onclick = () => action(async () => {
-  if (!window.confirm('安装更新需要退出 PLA。请先停止 Runtime、Tunnel 和所有任务。确定继续吗？')) return;
-  const gate = await rpc('update_preflight');
-  if (!gate.ready) throw new Error('请先在总览页停止 PLA 服务，并结束运行中的任务，然后再安装更新。');
-  $('desktop-update-state').textContent = '正在下载签名更新并校验，成功后将在 Windows 安装器中完成升级…';
-  await invoke('signed_update_install', {});
+  if (!signedUpdateCandidate || $('install-signed-update').hidden) return;
+  if (!window.confirm('升级时 PLA 会退出。请先保存正在做的工作。继续检查能否安全安装吗？')) return;
+  const label = $('desktop-update-state');
+  const install = $('install-signed-update');
+  let attemptedInstall = false;
+  let unlisten;
+  updateInstalling = true;
+  renderLaunchControls();
+  try {
+    const gate = await rpc('update_preflight');
+    if (!verifiedUpdateReady(gate)) {
+      $('desktop-update-preflight').textContent = describeUpdateBlock(gate || {});
+      install.hidden = true;
+      return;
+    }
+    if (typeof window.__TAURI__?.event?.listen === 'function') {
+      try {
+        unlisten = await window.__TAURI__.event.listen('desktop-update-progress', ({payload}) => {
+          if (!updateInstalling || !payload) return;
+          if (payload.phase === 'downloading') {
+            const percent = payload.total > 0 ? Math.min(100, Math.floor(payload.received * 100 / payload.total)) : null;
+            label.textContent = percent === null ? '正在下载安装包…' : '正在下载安装包：' + percent + '%';
+          } else if (payload.phase === 'validating') {
+            label.textContent = '下载完成，正在校验签名…';
+          } else if (payload.phase === 'installing') {
+            label.textContent = '校验完成，即将打开 Windows 安装器…';
+          }
+        });
+      } catch (_error) {
+        // Lack of a progress listener must never affect signature checking.
+      }
+    }
+    attemptedInstall = true;
+    label.textContent = '正在下载并校验已签名的安装包…';
+    await invoke('signed_update_install', {});
+  } catch (error) {
+    install.hidden = true;
+    if (attemptedInstall) {
+      signedUpdateCandidate = false;
+      $('check-update-readiness').hidden = true;
+      $('desktop-update-preflight').textContent = '安装前检查：重新检查签名更新后再继续。';
+    } else {
+      $('desktop-update-preflight').textContent = '无法确认本机状态。请重新检查。';
+    }
+    label.textContent = attemptedInstall
+      ? '升级未完成。请点击「立即检查」再试；若仍失败，请查看诊断。'
+      : '暂时无法核实能否安全升级，请刷新状态或查看诊断。';
+    notice(friendlyError(error), true);
+  } finally {
+    updateInstalling = false;
+    if (typeof unlisten === 'function') unlisten();
+    renderLaunchControls();
+  }
 });
 setTimeout(() => {
   const previous = Number(localStorage.getItem('pla-desktop-last-update-check')) || 0;
-  if (Date.now() - previous >= 24 * 60 * 60 * 1000) checkDesktopUpdate(false);
+  if (!launchPending && !stopPending && !updateInstalling && Date.now() - previous >= 24 * 60 * 60 * 1000) checkDesktopUpdate(false);
 }, 10000);
 
-$('quit-app').onclick = () => action(() => invoke('quit_app', {}));
+async function quitCurrentApp() {
+  if (stopPending || updateInstalling) return;
+  if (!window.confirm('彻底退出 PLA？本机服务和远程连接都会停止，正在执行的工作可能中断。')) return;
+  ++launchSequence;
+  launchPending = false;
+  stopPending = true;
+  launchMessage = '正在退出 PLA…';
+  renderLaunchControls();
+  try {
+    await invoke('quit_app', {});
+  } catch (error) {
+    stopPending = false;
+    launchMessage = '';
+    renderLaunchControls();
+    notice(friendlyError(error), true);
+  }
+}
+$('quit-app').onclick = quitCurrentApp;
+
+function dispatchDesktopTrayRequest({payload} = {}) {
+  if (payload === 'overview') {
+    trayRequestedOverview = true;
+    view('overview');
+    if (!launchPending && !stopPending && !updateInstalling) {
+      void refresh().catch(error => notice(friendlyError(error), true));
+    }
+    return;
+  }
+  if (payload !== 'stop' && payload !== 'quit') return;
+  // A tray request is not confirmation; an uninitialized window must not
+  // run the operation. Both paths reuse the same UI button handlers.
+  if (!snapshot) {
+    notice('本机状态尚未读取，未停止或退出。请等状态加载后再试。', true);
+    return;
+  }
+  if (payload === 'stop') void stopService();
+  else void quitCurrentApp();
+}
+if (typeof window.__TAURI__?.event?.listen === 'function') {
+  void window.__TAURI__.event.listen('desktop-tray-request', dispatchDesktopTrayRequest).catch(() => {});
+}
 
 // Component Manager Integration
 let componentManagerInstance = null;
@@ -742,13 +1568,23 @@ $('activity-more').onclick = () => {
   renderActivity(activityResponse?.available === true);
 };
 
+function activityState(entry, now = Date.now()) {
+  if (entry?.outcome === 'success') return 'success';
+  if (entry?.outcome === 'failed') return entry.failure_class === 'policy_denied' ? 'blocked' : 'failed';
+  const age = now - Date.parse(entry?.started_at);
+  return entry?.outcome === 'unknown' && Number.isFinite(age) && age >= 0 && age <= 120000
+    ? 'pending' : 'unknown';
+}
 function renderVerification() {
   const badge = $('verified-status');
   const card = $('verification-card');
   let label = '等待Runtime状态';
   let kind = 'neutral';
 
-  if (!snapshot || snapshot.runtime === 'stopped' || snapshot.runtime === 'exited'
+  if (statusReadFailed) {
+    label = '当前未确认';
+    kind = 'warning';
+  } else if (!snapshot || snapshot.runtime === 'stopped' || snapshot.runtime === 'exited'
       || (activityResponse && !activityResponse.runtime_alive)) {
     label = '未连接';
   } else if (snapshot.runtime !== 'ready') {
@@ -758,23 +1594,21 @@ function renderVerification() {
     kind = 'warning';
   } else {
     const start = Date.parse(activityResponse.runtime_started_at);
+    const now = Date.now();
     // Never trust old events or a missing session marker.
     const session = Number.isFinite(start)
       ? activityResponse.activities.filter(entry => {
           const when = Date.parse(entry.started_at);
-          return Number.isFinite(when) && when >= start;
+          return Number.isFinite(when) && when >= start && when <= now;
         })
       : [];
     const latest = session[0];
-    if (latest && latest.outcome === 'failed') {
-      label = '最近调用失败';
-      kind = 'error';
-    } else if (latest && latest.outcome === 'success') {
-      label = '本地调用已验证';
-      kind = 'success';
-    } else if (latest) {
-      label = '调用进行中';
-      kind = 'warning';
+    if (latest) {
+      const state = activityState(latest, now);
+      [label, kind] = ({
+        blocked:['按权限规则未执行','warning'], failed:['最近调用失败','error'],
+        success:['本地调用已验证','success'], pending:['调用进行中','warning'], unknown:['调用状态未知','warning']
+      })[state];
     } else if (snapshot.local_mcp_verified && Number.isFinite(start)) {
       // Keep the explicit diagnostic available as another valid proof.
       label = '本地诊断已通过';
@@ -841,6 +1675,8 @@ function activityDetailLine(container, name, value) {
 
 function renderActivity(available) {
   const list = $('activity-list');
+  const focused = document.activeElement;
+  const focusedId = list.contains(focused) ? focused.closest('details.activity-row')?.dataset.activityId : null;
   const opened = new Set([...list.querySelectorAll('details.activity-row[open]')]
     .map(el => el.dataset.activityId));
   list.replaceChildren();
@@ -859,7 +1695,7 @@ function renderActivity(available) {
       const row = document.createElement('details');
       row.className = 'activity-row';
       row.dataset.activityId = activity.id;
-      row.open = opened.has(activity.id);
+      row.open = opened.has(String(activity.id));
       const summary = document.createElement('summary');
       summary.className = 'activity-summary';
       const meta = document.createElement('div');
@@ -877,14 +1713,26 @@ function renderActivity(available) {
       when.textContent = activityClock(activity.started_at);
       meta.append(tool, detail, when);
       const result = document.createElement('span');
-      const age = Date.now() - new Date(activity.started_at).getTime();
-      result.className = 'activity-outcome ' + activity.outcome;
-      result.textContent = activity.outcome === 'success' ? '成功'
-        : activity.outcome === 'failed' ? '失败'
-        : age > 120000 ? '状态未知' : '进行中';
+      const state = activityState(activity);
+      result.className = 'activity-outcome ' + state;
+      result.textContent = ({
+        success:'成功', failed:'失败', blocked:'按权限规则未执行', pending:'进行中', unknown:'状态未知'
+      })[state];
       summary.append(meta, result);
       const body = document.createElement('div');
       body.className = 'activity-details';
+      if (activity.outcome === 'failed') {
+        const hint = activityRecovery(activity);
+        activityDetailLine(body, '原因', hint.reason);
+        activityDetailLine(body, '下一步', hint.next);
+        const diagnostic = document.createElement('button');
+        diagnostic.type = 'button';
+        diagnostic.className = 'secondary sm';
+        diagnostic.dataset.activityDiagnostic = 'true';
+        diagnostic.textContent = '检查这次调用';
+        diagnostic.onclick = () => openActivityDiagnostic(activity);
+        body.append(diagnostic);
+      }
       activityDetailLine(body, '来源对话', activityConversationLabel(activity.conversation_number));
       activityDetailLine(body, '工具入口', activity.tool);
       activityDetailLine(body, '组件ID', activity.provider);
@@ -896,6 +1744,13 @@ function renderActivity(available) {
       row.append(summary, body);
       list.append(row);
     }
+  }
+  if (focusedId != null) {
+    const same = Array.from(list.querySelectorAll('details.activity-row'))
+      .find(item => item.dataset.activityId === focusedId);
+    const control = focused.dataset.activityDiagnostic === 'true'
+      ? same?.querySelector('[data-activity-diagnostic]') : null;
+    (control || same?.querySelector('summary') || $('activity-filter')).focus({preventScroll: true});
   }
   const more = $('activity-more');
   more.hidden = filtered.length <= ACTIVITY_PREVIEW_COUNT;
@@ -941,7 +1796,7 @@ function renderConversationSummary(conversations) {
     label.textContent = '另' + unlisted + '个未列出';
     identities.append(label);
   } else if (!numbers.length) {
-    identities.textContent = '暂无活跃对话';
+    identities.textContent = '未观察到近期本机调用';
   }
 
   const stoppedCount = Number.isSafeInteger(conversations.recently_stopped_count)
@@ -954,7 +1809,7 @@ function renderConversationSummary(conversations) {
       .filter(number => Number.isSafeInteger(number) && number > 0))];
     const heading = document.createElement('span');
     heading.className = 'conversation-recent-title';
-    heading.textContent = '刚刚停止 ' + String(stoppedCount);
+    heading.textContent = '上一分钟有调用 ' + String(stoppedCount);
     recent.append(heading);
     for (const number of stoppedNumbers) {
       const chip = document.createElement('span');
@@ -1012,15 +1867,15 @@ if (typeof ComponentManager !== 'undefined') {
 action(async () => {
   await refresh();
   if (!$('overview').classList.contains('hidden')) await refreshActivity();
-  if (!snapshot.config.onboarding_complete) {
+  if (!snapshot.config.onboarding_complete && !trayRequestedOverview) {
     view('setup');
   }
 });
 
 // Auto-refresh on overview page
 setInterval(() => {
-  if (!busy && !$('overview').classList.contains('hidden')) {
-    action(refresh);
+  if (!busy && !launchPending && !stopPending && !updateInstalling && !$('overview').classList.contains('hidden')) {
+    refreshReadOnly();
   }
 }, 10000);
 

@@ -547,6 +547,57 @@ Path('main.txt').write_text(sys.argv[3])
     assert private_canary.read_text() == "private-value"
 
 
+def test_sandbox_node_compile_cache_disabled_without_inheriting_host_settings(tmp_path, monkeypatch):
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    source = bundled / "node.exe"
+    source.write_bytes(b"fixture-node")
+    npm_bin = bundled / "node-runtime/node_modules/npm/bin"
+    npm_bin.mkdir(parents=True)
+    (npm_bin / "npm-cli.js").write_text("fixture npm", encoding="utf-8")
+    (npm_bin / "npx-cli.js").write_text("fixture npx", encoding="utf-8")
+    monkeypatch.setenv("PLA_EXECUTION_NODE", str(source))
+    host = {
+        "NODE_DISABLE_COMPILE_CACHE": "host-sentinel",
+        "NODE_OPTIONS": "--host-sentinel",
+        "npm_config_cache": str(tmp_path / "host-cache"),
+        "npm_config_userconfig": str(tmp_path / "host-user-config"),
+        "npm_config_globalconfig": str(tmp_path / "host-global-config"),
+        "NPM_TOKEN": "fixture-host-token",
+    }
+    for name, value in host.items():
+        monkeypatch.setenv(name, value)
+    work = tmp_path / "node-job"
+    work.mkdir()
+    paths, env, staged_sdk = p._toolchains(work, ["node"])
+    target = work / ".pla-sandbox-node"
+    assert paths == [str(target), str(target / "runtime")]
+    assert staged_sdk == (0, 0)
+    assert env["NODE_DISABLE_COMPILE_CACHE"] == "1"
+    assert env["NODE_OPTIONS"] == "--preserve-symlinks --preserve-symlinks-main"
+    assert env["npm_config_offline"] == "true"
+    assert env["npm_config_cache"] == str(work / ".pla-sandbox-npm-cache")
+    assert set(env) == {
+        "NODE_DISABLE_COMPILE_CACHE", "NODE_OPTIONS", "PLA_SANDBOX_NODE_EXE",
+        "PLA_SANDBOX_NPM_CLI", "PLA_SANDBOX_NPX_CLI",
+        "npm_config_offline", "npm_config_cache", "npm_config_userconfig",
+        "npm_config_globalconfig",
+    }
+    assert Path(env["PLA_SANDBOX_NODE_EXE"]).read_bytes() == source.read_bytes()
+    assert Path(env["PLA_SANDBOX_NPM_CLI"]).read_text(encoding="utf-8") == "fixture npm"
+    assert Path(env["PLA_SANDBOX_NPX_CLI"]).read_text(encoding="utf-8") == "fixture npx"
+    assert Path(env["npm_config_userconfig"]) == work / ".pla-sandbox-npmrc-user"
+    assert Path(env["npm_config_globalconfig"]) == work / ".pla-sandbox-npmrc-global"
+    assert Path(env["npm_config_userconfig"]).read_bytes() == b""
+    assert Path(env["npm_config_globalconfig"]).read_bytes() == b""
+    non_node = tmp_path / "non-node-job"
+    non_node.mkdir()
+    # A selected non-Node toolchain must not get the Node-only environment.
+    monkeypatch.setattr(p, "_stage_python", lambda work: work / "python.exe")
+    assert p._toolchains(non_node, ["python"]) == ([str(non_node)], {}, (0, 0))
+    assert {name: os.environ[name] for name in host} == host
+
+
 def test_node_npm_offline_build(project):
     _native()
     if not os.environ.get("PLA_EXECUTION_NODE"):

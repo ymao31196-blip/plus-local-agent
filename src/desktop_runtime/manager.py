@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -148,6 +149,25 @@ class Manager:
                 os.replace(path, path.with_suffix(".previous.log"))
             with path.open("a", encoding="utf-8") as stream:
                 stream.write(clean + "\n")
+
+    @contextmanager
+    def _startup_phase(self, name):
+        # Keep diagnostics useful even when the bridge stops receiving stdout.
+        # Only fixed stage labels, durations, and exception classes are logged.
+        started = time.monotonic()
+        def report(outcome):
+            try:
+                self._record(f"[startup] {name} {outcome} ({time.monotonic() - started:.2f}s)")
+            except OSError:
+                pass  # Diagnostic storage must not decide Runtime availability.
+        report("begin")
+        try:
+            yield
+        except BaseException as exc:
+            report("failed: " + type(exc).__name__)
+            raise
+        else:
+            report("complete")
 
     def _spawn(self, role, command, env):
         process = subprocess.Popen(command, cwd=self.config.root, env=env,
@@ -496,38 +516,54 @@ class Manager:
         # certify a newly launched Runtime, and an exited Runtime never counts.
         started_at = datetime.now(timezone.utc).isoformat()
         try:
-            runtime_command, runtime_env = self._runtime_launch()
-            self._ensure_execution_runner(runtime_env)
-            process = self._spawn("runtime", runtime_command, runtime_env)
+            with self._startup_phase("prepare-runtime"):
+                runtime_command, runtime_env = self._runtime_launch()
+            with self._startup_phase("runner-ready"):
+                self._ensure_execution_runner(runtime_env)
+            with self._startup_phase("spawn-runtime"):
+                process = self._spawn("runtime", runtime_command, runtime_env)
         except BaseException:
             self._stop_locked()
             raise
         self.runtime_started_at = started_at
-        deadline = time.monotonic() + 35
-        while process.poll() is None and time.monotonic() < deadline:
-            try:
-                asyncio.run(self._probe())
-                self.last_error = ""
-                # A visual companion is optional and must never prevent MCP
-                # Runtime from starting successfully.
+        with self._startup_phase("mcp-ready"):
+            deadline = time.monotonic() + 35
+            mcp_ready = False
+            while process.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 try:
-                    self._start_pet_if_selected()
-                except Exception as exc:
-                    self._record(f"[agent-pet] start failed: {type(exc).__name__}")
-                self._start_mode_engine_if_selected()
-                self._lifecycle_supervisor.start()
-                return self.status()
-            except Exception:
-                time.sleep(0.3)
-        self.stop()
-        raise RuntimeError("Runtime failed to become MCP-ready; see logs")
+                    asyncio.run(asyncio.wait_for(self._probe(), timeout=min(remaining, 5)))
+                except Exception:
+                    time.sleep(0.3)
+                    continue
+                mcp_ready = True
+                break
+            if not mcp_ready:
+                self.stop()
+                raise RuntimeError("Runtime failed to become MCP-ready; see logs")
+
+        # The MCP is already ready. A later status/optional-component failure
+        # is not evidence that MCP failed to start: never rerun the MCP wait or
+        # tear down a healthy process when reporting a different phase.
+        self.last_error = ""
+        try:
+            self._start_pet_if_selected()
+        except Exception as exc:
+            self._record(f"[agent-pet] start failed: {type(exc).__name__}")
+        self._start_mode_engine_if_selected()
+        self._lifecycle_supervisor.start()
+        with self._startup_phase("startup-status"):
+            return self.status()
 
     def _start_mode_engine_if_selected(self):
         engine = self.mode_engine
         if engine is None or (engine.child is not None and engine.child.poll() is None):
             return
         try:
-            engine.start()
+            with self._startup_phase("mode-engine-verify-and-start"):
+                engine.start()
             self._mode_engine_error = ""
         except Exception as exc:
             # Mode engine failure must not take down the unrelated MCP runtime.
@@ -634,6 +670,8 @@ class Manager:
             raise RuntimeError(self.last_error)
 
     def start_tunnel(self):
+        if self.config.connection_pending():
+            raise ValueError("Remote connection settings are incomplete; save them again")
         if self._alive("tunnel"):
             return self.status()
         if not self._alive("runtime"):
@@ -712,21 +750,33 @@ class Manager:
                 pass
         elif "tunnel" in self.children:
             tunnel = "exited"
+        # These are optional, read-only observations. A slow provider should not
+        # hold the launch response for a management mutation's 90-second budget.
+        observations = {"browser": "not_observed", "providers": "not_observed"}
         browser = "disabled" if (self.resources / "node.exe").exists() else "component_missing"
         if self.config.value["browser_enabled"]:
             browser = "starting_or_unavailable"
             if ready:
                 try:
-                    browser = asyncio.run(self._browser_probe())
+                    browser = self._status_observation(self._browser_probe())
+                    observations["browser"] = "observed"
+                except TimeoutError:
+                    observations["browser"] = "timed_out"
                 except Exception:
+                    observations["browser"] = "failed"
                     browser = "unavailable"
         observed_providers = {}
         if ready:
             try:
-                inventory = self._invoke_management_capability('runtime.provider_catalog', {})['data']['providers']
+                inventory = self._status_observation(self._management_mcp("capability_invoke", {
+                    "capability_id": "runtime.provider_catalog", "arguments": {}, "confirmation": None,
+                }))["data"]["providers"]
                 observed_providers = {row['provider_id']: row.get('lifecycle') for row in inventory}
-            except Exception as exc:
-                self.last_error = self._redact_secrets(str(exc))
+                observations["providers"] = "observed"
+            except TimeoutError:
+                observations["providers"] = "timed_out"
+            except Exception:
+                observations["providers"] = "failed"
         skill_state = observed_providers.get('skill-library')
         office_states = {name: observed_providers.get(name) for name in ('office', 'pdf')}
         web_api_active = bool(ready and self.config.value["web_api_enabled"] and self._web_api_token)
@@ -746,8 +796,14 @@ class Manager:
                 "browser": browser, "office": office_states,
                 "mode_engine": self._mode_engine_status(),
                 "agent_pet": self.pet.status(runtime_alive=alive, process=self.children.get("agent-pet")),
-                "skills": skill_state or {'state': 'not_connected' if ready else 'not_observed'}, "last_error": self.last_error,
+                "skills": skill_state or {'state': 'not_connected' if observations['providers'] == 'observed' else 'not_observed'},
+                "component_observations": observations, "last_error": self.last_error,
                 "workspaces": workspace_registry_status(self.config.workspace_path, self.resources)}
+
+    @staticmethod
+    def _status_observation(probe, timeout=5):
+        # Bound the whole read, including connection, discovery and teardown.
+        return asyncio.run(asyncio.wait_for(probe, timeout=timeout))
 
     async def _browser_probe(self):
         from fastmcp import Client
@@ -1238,9 +1294,18 @@ class Manager:
         if command == "restart":
             self.stop()
             return self.start()
+        if command == "connection_save":
+            if set(args) != {"tunnel_id", "runtime_port", "health_port", "secret"}:
+                raise ValueError("Expected connection fields")
+            if any(self._alive(role) for role in self.children):
+                raise ValueError("Stop services before changing configuration")
+            return self.config.save_connection({key: value for key, value in args.items() if key != "secret"}, args["secret"])
         if command == "configure":
             if set(args) - {"autostart", "onboarding_complete"} and any(self._alive(role) for role in self.children):
                 raise ValueError("Stop services before changing configuration")
+            if ("tunnel_id" in args and args["tunnel_id"] != self.config.value["tunnel_id"]
+                    and (self.config.secret_path.exists() or self.config.connection_pending())):
+                raise ValueError("Save the Tunnel ID and runtime API key together")
             if "web_api_allowed_roots" in args:
                 available = {"workspace", *workspace_registry_status(
                     self.config.workspace_path, self.resources
@@ -1254,6 +1319,8 @@ class Manager:
                 raise ValueError("Expected secret field")
             if self._alive("tunnel"):
                 raise ValueError("Stop Tunnel before replacing its credential")
+            if self.config.connection_pending():
+                raise ValueError("Remote connection settings are incomplete; save them again")
             self.config.set_secret(args["secret"])
             return {"credential_saved": True}
         if command in {"workspace_save", "workspace_remove"}:
@@ -1293,7 +1360,9 @@ class Manager:
                 self._record("Local sandbox authorization: " + str(result["enabled"]))
                 return result
             if operation == "list" and set(args) == {"operation"}:
+                from execution.reviewed_shell import REQUEST_TTL
                 return {"pending": shell_review_pending(self.config.root),
+                        "review_ttl_seconds": REQUEST_TTL,
                         "errors": shell_review_receipt_errors(self.config.root)}
             if operation == "rules" and set(args) == {"operation"}:
                 return shell_review_rules(self.config.root)
@@ -1319,7 +1388,8 @@ class Manager:
             from execution import host_shell_session as host_shell
             operation = args.get("operation")
             if operation == "list" and set(args) == {"operation"}:
-                return host_shell.desktop_list(self.config.root)
+                return {**host_shell.desktop_list(self.config.root),
+                        "review_ttl_seconds": host_shell.REQUEST_TTL}
             if operation == "decide" and set(args) == {"operation", "request_id", "expected_sha256", "approve"}:
                 result = host_shell.desktop_decide(
                     self.config.root, self.resources, self.config.workspace_path,
