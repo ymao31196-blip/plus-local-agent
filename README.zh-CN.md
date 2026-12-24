@@ -1,29 +1,60 @@
 # PLA · Personal Local Agent
 
-**电脑在家，工作不一定要坐在电脑前。**
+**让 ChatGPT 的电脑工具箱不断扩展，不必一次把它倒进对话。**
 
-在 ChatGPT 里说说你想做的事，PLA 就能帮它调用你电脑上的文件和程序。你来设置工作区和权限，ChatGPT 理解任务，PLA 在这台 Windows 电脑上执行。
+PLA 把你授权的 Windows 文件、程序和专业组件组织成一套按任务发现的本地工具系统；也能独立检索已启用的 Skill，为 ChatGPT 提供工作方法。常用操作直接取用，遇到专业任务再展开相应工具。你用熟悉的 ChatGPT 分析和安排工作，实际操作发生在自己的电脑上。
 
-[下载 PLA Desktop / Releases](https://github.com/ymao31196-blip/plus-local-agent/releases) · [English](README.md) · [源码安装（进阶）](#源码安装进阶)
+[下载 PLA Desktop 2.0.0（Windows x64）](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v2.0.0/PLA.Desktop_2.0.0_x64-setup.exe) · [发布说明与校验](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v2.0.0) · [English](README.md) · [源码安装（进阶）](#源码安装进阶)
 
-此前已公开的桌面 1.4.0：[Desktop v1.4.0](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0) · [Windows x64 安装包](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/PLA.Desktop_1.4.0_x64-setup.exe) · [校验文件](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/SHA256SUMS.txt)。历史版本下载链接保留。
+## 一条请求，工具随着任务展开
 
-## 今天想让它帮你做什么？
+> 把这个文件夹里的几张表汇总，做成一份可编辑的报告。
 
-- 「把这个文件夹里的资料按主题整理一下。」先给读取权限，让 AI 看完资料、给出方案，再决定改哪些文件。
-- 「帮我把这几张表汇总，生成一份可编辑的报告。」装好并启用 Office 组件，就可以和 ChatGPT 一起处理表格、文档或演示稿。
-- 「帮我查查 Python 项目为什么报错。」让 AI 读源码、运行测试，把错误和结果带回来。执行命令的授权方式由你选择。
+ChatGPT 可以先查询列目录、读文件等常用工具的参数，确认资料。发现需要处理表格或生成文档时，再检索 Office 组件，展开相关工具，查看准确的输入结构。如果你有自己的报告写法，它还可以查找匹配的 Skill，读完再安排工作。
 
-出门也能接着做。只要 Windows 电脑上的 PLA 和 Tunnel 保持运行，你就能在手机或另一台设备的 ChatGPT 中使用已授权的连接。
+这个例子用来展示调用流程，未作为一条完整任务单独实测。Office 需要安装和启用，Skill 需要来源获准并处于启用状态。
 
-## 桌面 2.0 有什么变化？
+```mermaid
+flowchart TD
+    A["你：把几张表汇总成可编辑报告"] --> B["ChatGPT：理解任务、安排步骤"]
+    B --> C["常用工具：直接查询实时参数"]
+    B --> D["专业工具：按任务检索组件"]
+    D --> E["展开相关工具 · 查看精确参数"]
+    B -.-> S["独立 Skill 检索 · 读取工作方法"]
+    S -.-> B
+    C --> F["ChatGPT 选择调用"]
+    E --> F
+    F --> G["PLA 调用入口：检查可用性、参数、权限与确认"]
+    G --> H["Windows 本机执行 · 返回可核对结果"]
+```
 
-- 点击一次启动，本机 Runtime 和远程 Tunnel 各有状态显示。启动慢、等待连接或结果待确认时，会给出对应提示。ChatGPT 是否连通，还得调用工具验证。
-- 常用工具能直接查询参数结构，专业能力按组件发现。安装、启用、更新组件或者管理 Skills，都可以在桌面端完成。
-- 独立执行器会保留受控任务的请求状态。HTTP Runtime 重启后可以重新接回已有请求，避免重复执行命令。
-- 工作区的读写和执行权限、Shell 授权、活动记录和诊断，在桌面端就能查看和管理。
+发现阶段提供信息和建议。Skill 的内容回到 ChatGPT 的任务规划中，不等同于执行本地操作，也不会授予权限。真正的文件读写、Office 操作和程序执行要经过各自的调用检查。
 
-这是 Desktop 2.0.0 的发布源码，计划对应 `desktop-v2.0.0`。实际公布的安装包、签名、校验和验收范围见 [Release](https://github.com/ymao31196-blip/plus-local-agent/releases) 与 [2.0 发布说明](docs/desktop-v2.0.0-release-notes.md)。源码版本号不能替代安装、升级或远程连接验收。
+## 今天能拿它做什么？
+
+- 研究资料散在几个目录？先让 ChatGPT 阅读文件名和内容、整理分类方案，再决定改动哪些文件。
+- 手头有几张表和一堆课件？启用 Office 等相关组件，处理可编辑的文档、表格和演示稿，留下能接着用的文件。
+- Python 项目报错？从源码和测试日志查原因；运行程序或 Shell 的授权方式由你选择。
+
+出门也能接着做。只要 Windows 电脑保持 PLA 和 Tunnel 运行，且 ChatGPT 的 MCP 连接已经授权，你就能从支持该连接的手机或另一台设备继续使用。无需切换到一个单独的 Agent 界面。
+
+## 工具多起来之后，怎么管？
+
+**按任务发现。** 常用工具通过 `basic_tool_schemas` 查询当前参数结构，需要专业能力时才使用 `capability_search`、`component_expand` 和具体工具描述。逻辑组件让 AI 先理解一组工具能做什么，再决定要不要展开。组件和 Skill 分轨检索，避免把工作方法与可执行能力混在一起。实时启用状态、组件描述及可热更新的本地路由建议参与发现，选择仍由 ChatGPT 判断。
+
+**把动作交给合适的工具。** PLA 提供文件、Git、Office、浏览器等专用能力，也支持受控程序和 Shell。专用能力能直接检查输入和对应权限；需要运行命令时，仍可由你选择本机审查方式。独立执行器保留受控任务请求状态，HTTP Runtime 重启后可重新接回已有请求；结果未确认时避免重放。
+
+**在桌面上看得见。** 一次启动后，Runtime 和远程 Tunnel 各自显示状态；组件的安装、启用和更新是不同动作，Skills 也有独立管理入口。工作区读写、执行权限、Shell 授权、活动记录和诊断都能在 PLA Desktop 中查看。ChatGPT 的远程授权与真实调用仍需单独验证。
+
+[工具发现设计](docs/discovery_manifest_schema_v1.md) · [路由建议与调用示例](CHAGENT.md) · [Provider 管理](docs/provider_lifecycle.md)
+
+### 发现设计有过怎样的验证？
+
+2026 年 11 月 26 日，项目用 100 条带相关性标签的查询和当时采集的 476 条能力元数据，在重建的合成注册表上进行离线检索回放。相比旧的别名匹配基线，Manifest + BM25 方案的 Recall@3 从 81.6% 提高到 96.5%，Recall@5 从 81.6% 提高到 100%。
+
+这是历史检索结果，数据集和标签均由项目构建；未执行业务工具，也不是 Desktop 2.0 最终端到端重新评测。它不能证明实际任务成功率、节省多少 Token 或使用额度，也不保证每次选中合适工具。[完整离线回放报告](docs/discovery_bm25_report_20261126.md)
+
+Desktop 2.0.0 已正式发布。发布时通过 235 项源码和门禁测试、8 套 UI、33/33 冻结 MCP 验收及安装包解包、Tauri 更新签名验证。真实账户的首次安装、升级、回滚及 ChatGPT/Tunnel 端到端等未在本轮实测。[实际发布与验收范围](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v2.0.0) · [源码发布说明](docs/desktop-v2.0.0-release-notes.md)
 
 ## 开始使用
 
@@ -33,7 +64,7 @@
 
 ### 安装
 
-在 [Releases](https://github.com/ymao31196-blip/plus-local-agent/releases) 中选好已公布的桌面版本，从 Assets 下载 Windows x64 setup EXE 与 `SHA256SUMS.txt`。Source code 压缩包供源码部署使用。可在 PowerShell 核对下载文件的 SHA-256：
+从 [Desktop 2.0.0](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v2.0.0) 下载 Windows x64 setup EXE 与 `SHA256SUMS.txt`。Source code 压缩包供源码部署使用。可在 PowerShell 核对下载文件的 SHA-256：
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '安装包的完整路径')
@@ -80,6 +111,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath (Read-Host '安装包的完整路径
 源码版需要自行准备 [官方 Tunnel client](https://github.com/openai/tunnel-client/releases) 与本机凭据。外部条件不齐时安装可能为 PARTIAL。`config/tunnel.local.yaml`、本机授权、凭据和运行状态留在本机；不要将密钥提交到 Git。
 
 [系统设计](docs/architecture.md) · [按需工具与组件](docs/discovery_manifest_schema_v1.md) · [Provider 管理](docs/provider_lifecycle.md) · [Office 增强](docs/office_enhancement.md) · [Web Invocation API](docs/web_invocation_interface.md)（默认关闭） · [源码目录](docs/source_layout.md) · [历史发布](https://github.com/ymao31196-blip/plus-local-agent/releases)
+
+旧版 Desktop 1.4.0：[发布页](https://github.com/ymao31196-blip/plus-local-agent/releases/tag/desktop-v1.4.0) · [安装包](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/PLA.Desktop_1.4.0_x64-setup.exe) · [校验文件](https://github.com/ymao31196-blip/plus-local-agent/releases/download/desktop-v1.4.0/SHA256SUMS.txt)。
 
 ## 开源许可
 
